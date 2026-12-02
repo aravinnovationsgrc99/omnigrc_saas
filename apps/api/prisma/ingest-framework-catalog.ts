@@ -1,4 +1,5 @@
 import { PrismaClient, FrameworkReferenceType, FrameworkVersionStatus, FrameworkCode } from '@prisma/client';
+import * as crypto from 'crypto';
 
 const prisma = new PrismaClient();
 
@@ -16,6 +17,7 @@ interface FrameworkCatalogSeed {
   versionName: string;
   publisher: string;
   effectiveDate: Date;
+  sourceUrl: string;
   references: RefSeedItem[];
 }
 
@@ -27,6 +29,7 @@ const CATALOG_DATASETS: FrameworkCatalogSeed[] = [
     versionName: 'ISO/IEC 27001:2022 Information Security Management System',
     publisher: 'ISO/IEC',
     effectiveDate: new Date('2022-10-25'),
+    sourceUrl: 'https://www.iso.org/standard/27001',
     references: [
       // Main Clauses 4–10 (14 references)
       { identifier: 'Clause 4', title: 'Context of the organization', type: FrameworkReferenceType.CLAUSE },
@@ -164,6 +167,7 @@ const CATALOG_DATASETS: FrameworkCatalogSeed[] = [
     versionName: 'ISO/IEC 42001:2023 Artificial Intelligence Management System',
     publisher: 'ISO/IEC',
     effectiveDate: new Date('2023-12-18'),
+    sourceUrl: 'https://www.iso.org/standard/81230.html',
     references: [
       // Main Clauses 4–10 (14 references)
       { identifier: 'Clause 4', title: 'Context of the organization', type: FrameworkReferenceType.CLAUSE },
@@ -270,6 +274,7 @@ const CATALOG_DATASETS: FrameworkCatalogSeed[] = [
     versionName: 'SOC 2 Type II Trust Services Criteria (2017)',
     publisher: 'AICPA',
     effectiveDate: new Date('2017-12-15'),
+    sourceUrl: 'https://www.aicpa-cima.com/resources/landing/system-and-organization-controls-soc-suite-of-services',
     references: [
       // Common Criteria (CC1.1 - CC9.9: 33 criteria)
       { identifier: 'CC1.1', title: 'COSO Principle 1 - Integrity and Ethical Values', type: FrameworkReferenceType.CRITERION },
@@ -345,6 +350,7 @@ const CATALOG_DATASETS: FrameworkCatalogSeed[] = [
     versionName: 'General Data Protection Regulation (EU GDPR 2016/679)',
     publisher: 'EU Parliament',
     effectiveDate: new Date('2018-05-25'),
+    sourceUrl: 'https://eur-lex.europa.eu/eli/reg/2016/679/oj',
     references: Array.from({ length: 99 }, (_, i) => {
       const artNum = i + 1;
       const titles: Record<number, string> = {
@@ -373,6 +379,7 @@ const CATALOG_DATASETS: FrameworkCatalogSeed[] = [
     versionName: 'Digital Personal Data Protection Act 2023 (India DPDP)',
     publisher: 'Government of India',
     effectiveDate: new Date('2023-08-11'),
+    sourceUrl: 'https://www.meity.gov.in/data-protection-framework',
     references: Array.from({ length: 44 }, (_, i) => {
       const secNum = i + 1;
       const titles: Record<number, string> = {
@@ -397,6 +404,7 @@ const CATALOG_DATASETS: FrameworkCatalogSeed[] = [
     versionName: 'Health Insurance Portability and Accountability Act (HIPAA)',
     publisher: 'US HHS',
     effectiveDate: new Date('1996-08-21'),
+    sourceUrl: 'https://www.hhs.gov/hipaa/for-professionals/security/index.html',
     references: [
       // 1. Administrative Safeguards (45 CFR § 164.308)
       // Standard: Security management process
@@ -531,7 +539,17 @@ async function ingestCatalog() {
       continue;
     }
 
-    // 1. Upsert FrameworkVersion
+    const canonicalPayload = JSON.stringify(
+      catalog.references.map((r) => ({
+        identifier: r.identifier,
+        title: r.title,
+        description: r.description || r.title,
+        type: r.type,
+      })),
+    );
+    const catalogChecksum = crypto.createHash('sha256').update(canonicalPayload).digest('hex');
+
+    // 1. Upsert FrameworkVersion (leave verifiedAt / verifiedById null until human verification)
     const versionRecord = await prisma.frameworkVersion.upsert({
       where: {
         frameworkId_version: {
@@ -543,6 +561,8 @@ async function ingestCatalog() {
         name: catalog.versionName,
         publisher: catalog.publisher,
         effectiveDate: catalog.effectiveDate,
+        sourceUrl: catalog.sourceUrl,
+        checksum: catalogChecksum,
         status: FrameworkVersionStatus.ACTIVE,
       },
       create: {
@@ -551,6 +571,11 @@ async function ingestCatalog() {
         name: catalog.versionName,
         publisher: catalog.publisher,
         effectiveDate: catalog.effectiveDate,
+        sourceUrl: catalog.sourceUrl,
+        retrievedAt: new Date(),
+        verifiedById: null,
+        verifiedAt: null,
+        checksum: catalogChecksum,
         status: FrameworkVersionStatus.ACTIVE,
         provenance: {
           source: 'Deterministic Framework Catalog Ingestion',

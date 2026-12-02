@@ -106,6 +106,7 @@ enum MappingStatus {
   APPROVED
   OVERRIDDEN
   REJECTED
+  NEEDS_REVIEW
 }
 
 enum ModelTier {
@@ -530,26 +531,35 @@ model Framework {
 }
 
 model FrameworkVersion {
-  id            String                 @id @default(uuid())
-  frameworkId   String
-  version       String
-  name          String
-  status        FrameworkVersionStatus @default(ACTIVE)
-  publisher     String?
-  effectiveDate DateTime?
-  provenance    Json?
-  createdAt     DateTime               @default(now())
-  updatedAt     DateTime               @updatedAt
+  id                  String                 @id @default(uuid())
+  frameworkId         String
+  version             String
+  name                String
+  status              FrameworkVersionStatus @default(ACTIVE)
+  publisher           String?
+  effectiveDate       DateTime?
+  sourceUrl           String?
+  retrievedAt         DateTime?
+  verifiedById        String?
+  verifiedAt          DateTime?
+  checksum            String?
+  supersedesVersionId String?
+  provenance          Json?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
 
-  framework        Framework                          @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
-  references       FrameworkReference[]
-  entitlements     OrganizationFrameworkEntitlement[]
-  documentAnalyses DocumentAnalysis[]
-  auditPlans       AuditPlan[]
+  framework         Framework                          @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
+  supersedesVersion FrameworkVersion?                  @relation("FrameworkVersionSupersedes", fields: [supersedesVersionId], references: [id], onDelete: SetNull)
+  supersededBy      FrameworkVersion[]                 @relation("FrameworkVersionSupersedes")
+  references        FrameworkReference[]
+  entitlements      OrganizationFrameworkEntitlement[]
+  documentAnalyses  DocumentAnalysis[]
+  auditPlans        AuditPlan[]
 
   @@unique([frameworkId, version])
   @@index([frameworkId])
   @@index([status])
+  @@index([supersedesVersionId])
   @@map("framework_versions")
 }
 
@@ -668,6 +678,8 @@ model ControlFrameworkMapping {
   status               MappingStatus @default(SUGGESTED)
   confidenceScore      Float?
   modelTier            ModelTier     @default(TIER_1)
+  reviewReason         String?
+  reviewFlaggedAt      DateTime?
   reviewedById         String?
   reviewedAt           DateTime?
   createdAt            DateTime      @default(now())

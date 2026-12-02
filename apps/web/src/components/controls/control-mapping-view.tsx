@@ -236,9 +236,15 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
       return { label: 'Unmapped', className: 'omni-badge-amber' };
     }
     const approved = control.mappings.filter((m) => m.status === MappingStatus.APPROVED || m.status === MappingStatus.OVERRIDDEN).length;
+    const needsReview = control.mappings.filter((m) => m.status === MappingStatus.NEEDS_REVIEW).length;
     const pending = control.mappings.filter((m) => m.status === MappingStatus.SUGGESTED).length;
 
-    if (approved > 0 && pending > 0) {
+    if (needsReview > 0) {
+      return {
+        label: approved > 0 ? `${approved} approved · ${needsReview} needs review` : `${needsReview} needs review`,
+        className: 'omni-badge-amber',
+      };
+    } else if (approved > 0 && pending > 0) {
       return { label: `${approved} approved · ${pending} pending`, className: 'omni-badge-amber' };
     } else if (approved > 0) {
       return { label: `${approved} approved`, className: 'omni-badge-teal' };
@@ -349,6 +355,7 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
             <option value={MappingStatus.APPROVED}>APPROVED</option>
             <option value={MappingStatus.SUGGESTED}>SUGGESTED</option>
             <option value={MappingStatus.OVERRIDDEN}>OVERRIDDEN</option>
+            <option value={MappingStatus.NEEDS_REVIEW}>NEEDS_REVIEW</option>
           </select>
         </div>
 

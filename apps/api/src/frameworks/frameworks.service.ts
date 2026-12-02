@@ -1,19 +1,135 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger, Optional } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { FrameworkEntitlementsService } from './framework-entitlements.service';
+import { ResourceAuthorizationService, ResourceAuthContext } from '../auth/resource-authorization.service';
+import { TenantContext } from '../tenant/tenant.context';
 import {
   FrameworkItemDto,
   FrameworkClauseItemDto,
+  FrameworkVersionDto,
   CustomFrameworkImportDto,
+  CreateDraftFrameworkVersionDto,
+  FrameworkVersionDiffDto,
+  FrameworkVersionDiffItemDto,
+  PublishFrameworkVersionResultDto,
+  MappingReviewQueueItemDto,
+  ResolveMappingReviewDto,
   FrameworkCode,
+  FrameworkVersionStatus,
+  FrameworkReferenceType,
+  MappingStatus,
 } from '@omnigrc/shared';
+
+export interface PlatformOperatorContext {
+  operatorId?: string;
+  operatorRole?: string;
+  organizationId?: string | null;
+}
+
+/**
+ * Deterministic SHA-256 hash of a reference's substantive fields (title + description + normativeText).
+ */
+export function computeReferenceContentHash(ref: {
+  title?: string | null;
+  description?: string | null;
+  normativeText?: string | null;
+}): string {
+  const payload = JSON.stringify({
+    title: (ref.title || '').trim(),
+    description: (ref.description || '').trim(),
+    normativeText: (ref.normativeText || '').trim(),
+  });
+  return crypto.createHash('sha256').update(payload).digest('hex');
+}
 
 @Injectable()
 export class FrameworksService {
+  private readonly logger = new Logger(FrameworksService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly frameworkEntitlementsService: FrameworkEntitlementsService,
+    @Optional() private readonly auditLogsService?: AuditLogsService,
+    @Optional() private readonly resourceAuthService?: ResourceAuthorizationService,
   ) {}
+
+  private async resolveFrameworkByIdOrCode(idOrCode: string) {
+    const isEnumCode = Object.values(FrameworkCode).includes(idOrCode as FrameworkCode);
+    const fw = await this.prisma.framework.findFirst({
+      where: isEnumCode
+        ? { OR: [{ id: idOrCode }, { code: idOrCode as FrameworkCode }] }
+        : { id: idOrCode },
+    });
+    if (!fw) {
+      throw new NotFoundException(`Framework ${idOrCode} not found.`);
+    }
+    return fw;
+  }
+
+  private mapVersionDto(v: any): FrameworkVersionDto {
+    return {
+      id: v.id,
+      frameworkId: v.frameworkId,
+      version: v.version,
+      name: v.name,
+      status: v.status,
+      publisher: v.publisher ?? null,
+      effectiveDate: v.effectiveDate ? v.effectiveDate.toISOString() : null,
+      sourceUrl: v.sourceUrl ?? null,
+      retrievedAt: v.retrievedAt ? v.retrievedAt.toISOString() : null,
+      verifiedById: v.verifiedById ?? null,
+      verifiedAt: v.verifiedAt ? v.verifiedAt.toISOString() : null,
+      checksum: v.checksum ?? null,
+      supersedesVersionId: v.supersedesVersionId ?? null,
+      provenance: (v.provenance as any) ?? null,
+      createdAt: v.createdAt.toISOString(),
+      updatedAt: v.updatedAt.toISOString(),
+      referencesCount: v._count?.references,
+    };
+  }
+
+  private async writePlatformAuditLog(
+    action: string,
+    entityType: string,
+    entityId: string,
+    metadata: Record<string, any>,
+    operatorMeta?: PlatformOperatorContext,
+  ): Promise<void> {
+    if (!this.auditLogsService) return;
+
+    try {
+      let orgId: string | undefined =
+        operatorMeta?.organizationId || TenantContext.getOrganizationId() || undefined;
+
+      if (!orgId) {
+        const fallbackOrg = await TenantContext.runSystemContext(async () =>
+          this.prisma.organization.findFirst({
+            select: { id: true },
+            orderBy: { createdAt: 'asc' },
+          }),
+        );
+        orgId = fallbackOrg?.id;
+      }
+
+      if (!orgId) return;
+
+      const actorId = operatorMeta?.operatorId || 'PLATFORM_OPERATOR';
+      await TenantContext.runSystemContext(async () => {
+        await this.auditLogsService!.log({
+          organizationId: orgId!,
+          actorId,
+          action,
+          entityType,
+          entityId,
+          metadata,
+        });
+      });
+    } catch (err: any) {
+      this.logger.warn(`Non-fatal audit log error for "${action}": ${err?.message || err}`);
+    }
+  }
 
   async findAll(organizationId?: string): Promise<FrameworkItemDto[]> {
     const frameworks = await this.prisma.framework.findMany({
@@ -59,7 +175,7 @@ export class FrameworksService {
   }
 
   async findOne(organizationId: string, idOrCode: string, versionId?: string): Promise<FrameworkItemDto> {
-    await this.frameworkEntitlementsService.assertEntitled(organizationId, idOrCode);
+    await this.frameworkEntitlementsService.assertEntitled(organizationId, idOrCode, versionId);
 
     const isEnumCode = Object.values(FrameworkCode).includes(idOrCode as FrameworkCode);
     const framework = await this.prisma.framework.findFirst({
@@ -69,7 +185,9 @@ export class FrameworksService {
       include: {
         clauses: { orderBy: { code: 'asc' } },
         versions: {
-          where: versionId ? { id: versionId } : { status: 'ACTIVE' },
+          where: versionId
+            ? { id: versionId, status: { not: FrameworkVersionStatus.DRAFT } }
+            : { status: 'ACTIVE' },
           orderBy: { version: 'desc' },
           include: {
             references: {
@@ -84,6 +202,10 @@ export class FrameworksService {
 
     if (!framework) {
       throw new NotFoundException(`Framework ${idOrCode} not found.`);
+    }
+
+    if (versionId && (!framework.versions || framework.versions.length === 0)) {
+      throw new NotFoundException(`Framework Version with ID ${versionId} not found.`);
     }
 
     const activeVersion = framework.versions?.[0];
@@ -122,40 +244,26 @@ export class FrameworksService {
     };
   }
 
-  async getVersions(organizationId: string, frameworkIdOrCode: string) {
+  /**
+   * Lists non-DRAFT versions for a framework (DRAFT versions are invisible to tenant reads).
+   */
+  async getVersions(organizationId: string, frameworkIdOrCode: string): Promise<FrameworkVersionDto[]> {
     await this.frameworkEntitlementsService.assertEntitled(organizationId, frameworkIdOrCode);
 
-    const isEnumCode = Object.values(FrameworkCode).includes(frameworkIdOrCode as FrameworkCode);
-    const fw = await this.prisma.framework.findFirst({
-      where: isEnumCode
-        ? { OR: [{ id: frameworkIdOrCode }, { code: frameworkIdOrCode as FrameworkCode }] }
-        : { id: frameworkIdOrCode },
-    });
-    if (!fw) {
-      throw new NotFoundException(`Framework ${frameworkIdOrCode} not found.`);
-    }
+    const fw = await this.resolveFrameworkByIdOrCode(frameworkIdOrCode);
 
     const versions = await this.prisma.frameworkVersion.findMany({
-      where: { frameworkId: fw.id },
+      where: {
+        frameworkId: fw.id,
+        status: { not: FrameworkVersionStatus.DRAFT },
+      },
       include: {
         _count: { select: { references: true } },
       },
       orderBy: { version: 'desc' },
     });
 
-    return versions.map((v) => ({
-      id: v.id,
-      frameworkId: v.frameworkId,
-      version: v.version,
-      name: v.name,
-      status: v.status,
-      publisher: v.publisher,
-      effectiveDate: v.effectiveDate ? v.effectiveDate.toISOString() : null,
-      provenance: v.provenance as any,
-      createdAt: v.createdAt.toISOString(),
-      updatedAt: v.updatedAt.toISOString(),
-      referencesCount: v._count.references,
-    }));
+    return versions.map((v) => this.mapVersionDto(v));
   }
 
   async getVersionClauses(
@@ -166,20 +274,12 @@ export class FrameworksService {
   ) {
     await this.frameworkEntitlementsService.assertEntitled(organizationId, frameworkIdOrCode);
 
-    const isEnumCode = Object.values(FrameworkCode).includes(frameworkIdOrCode as FrameworkCode);
-    const fw = await this.prisma.framework.findFirst({
-      where: isEnumCode
-        ? { OR: [{ id: frameworkIdOrCode }, { code: frameworkIdOrCode as FrameworkCode }] }
-        : { id: frameworkIdOrCode },
-    });
-    if (!fw) {
-      throw new NotFoundException(`Framework ${frameworkIdOrCode} not found.`);
-    }
+    const fw = await this.resolveFrameworkByIdOrCode(frameworkIdOrCode);
 
     const version = await this.prisma.frameworkVersion.findUnique({
       where: { id: versionId },
     });
-    if (!version) {
+    if (!version || version.status === FrameworkVersionStatus.DRAFT) {
       throw new NotFoundException(`Framework Version with ID ${versionId} not found.`);
     }
 
@@ -238,7 +338,7 @@ export class FrameworksService {
       where: { id: versionId },
     });
 
-    if (!version) {
+    if (!version || version.status === FrameworkVersionStatus.DRAFT) {
       throw new NotFoundException(`Framework Version with ID ${versionId} not found.`);
     }
 
@@ -285,12 +385,12 @@ export class FrameworksService {
       where: { id: refId },
       include: {
         frameworkVersion: {
-          select: { id: true, frameworkId: true, version: true, name: true },
+          select: { id: true, frameworkId: true, version: true, name: true, status: true },
         },
       },
     });
 
-    if (!ref) {
+    if (!ref || (ref.frameworkVersion as any).status === FrameworkVersionStatus.DRAFT) {
       throw new NotFoundException(`Framework reference "${refId}" not found.`);
     }
 
@@ -314,10 +414,847 @@ export class FrameworksService {
     };
   }
 
+  /**
+   * Computes deterministic diff between two sets of FrameworkReference rows matched by identifier.
+   */
+  public computeReferencesDiff(
+    refsA: Array<{
+      id?: string;
+      identifier: string;
+      type: FrameworkReferenceType | string;
+      title: string;
+      description?: string | null;
+      normativeText?: string | null;
+    }>,
+    refsB: Array<{
+      id?: string;
+      identifier: string;
+      type: FrameworkReferenceType | string;
+      title: string;
+      description?: string | null;
+      normativeText?: string | null;
+    }>,
+  ): {
+    added: FrameworkVersionDiffItemDto[];
+    removed: FrameworkVersionDiffItemDto[];
+    changed: FrameworkVersionDiffItemDto[];
+    unchangedCount: number;
+  } {
+    const mapA = new Map(refsA.map((r) => [r.identifier, r]));
+    const mapB = new Map(refsB.map((r) => [r.identifier, r]));
+
+    const added: FrameworkVersionDiffItemDto[] = [];
+    const removed: FrameworkVersionDiffItemDto[] = [];
+    const changed: FrameworkVersionDiffItemDto[] = [];
+    let unchangedCount = 0;
+
+    for (const refB of refsB) {
+      const refA = mapA.get(refB.identifier);
+      const hashB = computeReferenceContentHash(refB);
+      if (!refA) {
+        added.push({
+          identifier: refB.identifier,
+          type: refB.type,
+          title: refB.title,
+          description: refB.description ?? null,
+          normativeText: refB.normativeText ?? null,
+          hash: hashB,
+        });
+      } else {
+        const hashA = computeReferenceContentHash(refA);
+        if (hashA !== hashB) {
+          const changedFields: string[] = [];
+          if ((refA.title || '').trim() !== (refB.title || '').trim()) changedFields.push('title');
+          if ((refA.description || '').trim() !== (refB.description || '').trim()) changedFields.push('description');
+          if ((refA.normativeText || '').trim() !== (refB.normativeText || '').trim()) changedFields.push('normativeText');
+          changed.push({
+            identifier: refB.identifier,
+            type: refB.type,
+            title: refB.title,
+            description: refB.description ?? null,
+            normativeText: refB.normativeText ?? null,
+            previousTitle: refA.title,
+            previousDescription: refA.description ?? null,
+            previousNormativeText: refA.normativeText ?? null,
+            changedFields,
+            hash: hashB,
+            previousHash: hashA,
+          });
+        } else {
+          unchangedCount++;
+        }
+      }
+    }
+
+    for (const refA of refsA) {
+      if (!mapB.has(refA.identifier)) {
+        removed.push({
+          identifier: refA.identifier,
+          type: refA.type,
+          title: refA.title,
+          description: refA.description ?? null,
+          normativeText: refA.normativeText ?? null,
+          hash: computeReferenceContentHash(refA),
+        });
+      }
+    }
+
+    return { added, removed, changed, unchangedCount };
+  }
+
+  /**
+   * Diff two non-DRAFT versions of an entitled framework.
+   */
+  async diffVersions(
+    organizationId: string,
+    frameworkIdOrCode: string,
+    versionAId: string,
+    versionBId: string,
+  ): Promise<FrameworkVersionDiffDto> {
+    await this.frameworkEntitlementsService.assertEntitled(organizationId, frameworkIdOrCode);
+
+    const fw = await this.resolveFrameworkByIdOrCode(frameworkIdOrCode);
+
+    const [versionA, versionB] = await Promise.all([
+      this.prisma.frameworkVersion.findUnique({
+        where: { id: versionAId },
+        include: { references: { orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }] } },
+      }),
+      this.prisma.frameworkVersion.findUnique({
+        where: { id: versionBId },
+        include: { references: { orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }] } },
+      }),
+    ]);
+
+    if (!versionA || versionA.status === FrameworkVersionStatus.DRAFT) {
+      throw new NotFoundException(`Framework Version "${versionAId}" not found.`);
+    }
+    if (!versionB || versionB.status === FrameworkVersionStatus.DRAFT) {
+      throw new NotFoundException(`Framework Version "${versionBId}" not found.`);
+    }
+    if (versionA.frameworkId !== fw.id || versionB.frameworkId !== fw.id) {
+      throw new BadRequestException('Both versions must belong to the specified framework.');
+    }
+
+    await Promise.all([
+      this.frameworkEntitlementsService.assertEntitled(organizationId, fw.id, versionA.id),
+      this.frameworkEntitlementsService.assertEntitled(organizationId, fw.id, versionB.id),
+    ]);
+
+    const { added, removed, changed, unchangedCount } = this.computeReferencesDiff(
+      versionA.references || [],
+      versionB.references || [],
+    );
+
+    return {
+      frameworkId: fw.id,
+      frameworkCode: fw.code,
+      frameworkName: fw.name,
+      versionA: { id: versionA.id, version: versionA.version, name: versionA.name, status: versionA.status },
+      versionB: { id: versionB.id, version: versionB.version, name: versionB.name, status: versionB.status },
+      counts: {
+        added: added.length,
+        removed: removed.length,
+        changed: changed.length,
+        unchanged: unchangedCount,
+      },
+      added,
+      removed,
+      changed,
+    };
+  }
+
+  /**
+   * Platform-operator only: Creates a new DRAFT FrameworkVersion with a JSON list of references.
+   * Always leaves verifiedAt/verifiedById null unless explicitly passed by operator.
+   */
+  async createDraftVersion(
+    frameworkIdOrCode: string,
+    dto: CreateDraftFrameworkVersionDto,
+    operatorMeta?: PlatformOperatorContext,
+  ): Promise<FrameworkVersionDto> {
+    if (!dto?.version || !dto.version.trim() || !Array.isArray(dto.references) || dto.references.length === 0) {
+      throw new BadRequestException('Draft version requires a non-empty version string and at least one reference.');
+    }
+
+    const fw = await this.resolveFrameworkByIdOrCode(frameworkIdOrCode);
+    const versionStr = dto.version.trim();
+
+    const existingVer = await this.prisma.frameworkVersion.findFirst({
+      where: { frameworkId: fw.id, version: versionStr },
+    });
+    if (existingVer) {
+      throw new BadRequestException(`Version "${versionStr}" already exists for framework ${fw.code}.`);
+    }
+
+    const seenIdentifiers = new Set<string>();
+    for (const ref of dto.references) {
+      if (!ref.identifier || !ref.title) {
+        throw new BadRequestException('Each reference must contain a non-empty identifier and title.');
+      }
+      const idTrimmed = ref.identifier.trim();
+      if (seenIdentifiers.has(idTrimmed)) {
+        throw new BadRequestException(`Duplicate reference identifier "${idTrimmed}" in draft payload.`);
+      }
+      seenIdentifiers.add(idTrimmed);
+    }
+
+    const canonicalPayload = JSON.stringify(
+      [...dto.references]
+        .sort((a, b) => a.identifier.localeCompare(b.identifier))
+        .map((r) => ({
+          identifier: r.identifier.trim(),
+          title: r.title.trim(),
+          description: (r.description || r.title).trim(),
+          normativeText: (r.normativeText || '').trim(),
+          type: r.type || FrameworkReferenceType.CLAUSE,
+        })),
+    );
+    const checksum = dto.checksum || crypto.createHash('sha256').update(canonicalPayload).digest('hex');
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const ver = await tx.frameworkVersion.create({
+        data: {
+          frameworkId: fw.id,
+          version: versionStr,
+          name: dto.name?.trim() || `${fw.name} v${versionStr}`,
+          status: FrameworkVersionStatus.DRAFT,
+          publisher: dto.publisher || 'Platform Operator',
+          effectiveDate: dto.effectiveDate ? new Date(dto.effectiveDate) : null,
+          sourceUrl: dto.sourceUrl || null,
+          retrievedAt: dto.retrievedAt ? new Date(dto.retrievedAt) : new Date(),
+          verifiedById: dto.verifiedById || null,
+          verifiedAt: dto.verifiedAt ? new Date(dto.verifiedAt) : null,
+          checksum,
+          provenance: dto.provenance || {
+            source: 'Platform Operator Draft Version',
+            createdAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      const refIdByIdentifier = new Map<string, string>();
+      for (let idx = 0; idx < dto.references.length; idx++) {
+        const item = dto.references[idx];
+        const refRow = await tx.frameworkReference.create({
+          data: {
+            frameworkVersionId: ver.id,
+            type: (item.type as any) || FrameworkReferenceType.CLAUSE,
+            identifier: item.identifier.trim(),
+            title: item.title.trim(),
+            description: item.description ? item.description.trim() : item.title.trim(),
+            normativeText: item.normativeText ? item.normativeText.trim() : null,
+            sortOrder: item.sortOrder ?? idx + 1,
+          },
+        });
+        refIdByIdentifier.set(item.identifier.trim(), refRow.id);
+      }
+
+      for (const item of dto.references) {
+        if (item.parentIdentifier) {
+          const childId = refIdByIdentifier.get(item.identifier.trim());
+          const parentId = refIdByIdentifier.get(item.parentIdentifier.trim());
+          if (childId && parentId) {
+            await tx.frameworkReference.update({
+              where: { id: childId },
+              data: { parentRefId: parentId },
+            });
+          }
+        }
+      }
+
+      return ver;
+    });
+
+    await this.writePlatformAuditLog(
+      'FRAMEWORK_VERSION_DRAFT_CREATED',
+      'FrameworkVersion',
+      created.id,
+      {
+        code: fw.code,
+        version: created.version,
+        referenceCount: dto.references.length,
+        checksum,
+      },
+      operatorMeta,
+    );
+
+    return {
+      ...this.mapVersionDto(created),
+      referencesCount: dto.references.length,
+    };
+  }
+
+  /**
+   * Platform-operator only: Publishes a DRAFT version to ACTIVE in a single transaction,
+   * sets any previous ACTIVE version to SUPERSEDED, sets supersedesVersionId,
+   * and flags impacted ControlFrameworkMapping records across tenants as NEEDS_REVIEW
+   * using TenantContext.runSystemContext (same cross-tenant mechanism as scheduled jobs).
+   */
+  async publishVersion(
+    frameworkIdOrCode: string,
+    versionId: string,
+    operatorMeta?: PlatformOperatorContext,
+  ): Promise<PublishFrameworkVersionResultDto> {
+    const fw = await this.resolveFrameworkByIdOrCode(frameworkIdOrCode);
+    const now = new Date();
+
+    const txResult = await TenantContext.runSystemContext(async () => {
+      return this.prisma.$transaction(async (tx) => {
+        const draftVersion = await tx.frameworkVersion.findUnique({
+          where: { id: versionId },
+          include: {
+            references: { orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }] },
+          },
+        });
+
+        if (!draftVersion || draftVersion.frameworkId !== fw.id) {
+          throw new NotFoundException(`Framework Version "${versionId}" not found for ${fw.code}.`);
+        }
+
+        if (draftVersion.status !== FrameworkVersionStatus.DRAFT) {
+          throw new BadRequestException(
+            `Only DRAFT versions can be published. Current status is "${draftVersion.status}".`,
+          );
+        }
+
+        const previousActive = await tx.frameworkVersion.findFirst({
+          where: {
+            frameworkId: fw.id,
+            status: FrameworkVersionStatus.ACTIVE,
+          },
+          include: {
+            references: { orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }] },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+
+        let diffResult = {
+          added: [] as FrameworkVersionDiffItemDto[],
+          removed: [] as FrameworkVersionDiffItemDto[],
+          changed: [] as FrameworkVersionDiffItemDto[],
+          unchangedCount: draftVersion.references?.length || 0,
+        };
+        let flaggedMappingsCount = 0;
+        const affectedOrgMap = new Map<
+          string,
+          { mappingIds: string[]; removedIdentifiers: Set<string>; changedIdentifiers: Set<string> }
+        >();
+
+        if (previousActive) {
+          // 1. Supersede all currently ACTIVE versions of this framework
+          await tx.frameworkVersion.updateMany({
+            where: {
+              frameworkId: fw.id,
+              status: FrameworkVersionStatus.ACTIVE,
+            },
+            data: {
+              status: FrameworkVersionStatus.SUPERSEDED,
+            },
+          });
+
+          // 2. Diff references and identify removed or changed reference IDs on previousActive
+          diffResult = this.computeReferencesDiff(
+            previousActive.references || [],
+            draftVersion.references || [],
+          );
+
+          const removedIdentifiers = new Set(diffResult.removed.map((r) => r.identifier));
+          const changedIdentifiers = new Set(diffResult.changed.map((r) => r.identifier));
+
+          const removedPrevRefIds = (previousActive.references || [])
+            .filter((r: any) => removedIdentifiers.has(r.identifier))
+            .map((r: any) => r.id);
+          const changedPrevRefIds = (previousActive.references || [])
+            .filter((r: any) => changedIdentifiers.has(r.identifier))
+            .map((r: any) => r.id);
+          const impactedPrevRefIds = [...removedPrevRefIds, ...changedPrevRefIds];
+
+          if (impactedPrevRefIds.length > 0) {
+            const impactedMappings = await tx.controlFrameworkMapping.findMany({
+              where: {
+                frameworkReferenceId: { in: impactedPrevRefIds },
+                status: {
+                  in: [MappingStatus.APPROVED, MappingStatus.OVERRIDDEN, MappingStatus.SUGGESTED],
+                },
+              },
+              include: {
+                control: { select: { id: true, organizationId: true } },
+                frameworkReference: { select: { id: true, identifier: true } },
+              },
+            });
+
+            if (impactedMappings.length > 0) {
+              const removedMappingIds: string[] = [];
+              const changedMappingIds: string[] = [];
+
+              for (const mapping of impactedMappings) {
+                const refIdentifier = mapping.frameworkReference?.identifier || '';
+                const isRemoved = removedIdentifiers.has(refIdentifier) || removedPrevRefIds.includes(mapping.frameworkReferenceId);
+
+                if (isRemoved) {
+                  removedMappingIds.push(mapping.id);
+                } else {
+                  changedMappingIds.push(mapping.id);
+                }
+
+                const orgId = mapping.control?.organizationId;
+                if (orgId) {
+                  const bucket = affectedOrgMap.get(orgId) || {
+                    mappingIds: [],
+                    removedIdentifiers: new Set<string>(),
+                    changedIdentifiers: new Set<string>(),
+                  };
+                  bucket.mappingIds.push(mapping.id);
+                  if (isRemoved) bucket.removedIdentifiers.add(refIdentifier);
+                  else bucket.changedIdentifiers.add(refIdentifier);
+                  affectedOrgMap.set(orgId, bucket);
+                }
+              }
+
+              if (removedMappingIds.length > 0) {
+                await tx.controlFrameworkMapping.updateMany({
+                  where: { id: { in: removedMappingIds } },
+                  data: {
+                    status: MappingStatus.NEEDS_REVIEW,
+                    reviewReason: `Reference was removed in ${fw.code} v${draftVersion.version}.`,
+                    reviewFlaggedAt: now,
+                  },
+                });
+              }
+
+              if (changedMappingIds.length > 0) {
+                await tx.controlFrameworkMapping.updateMany({
+                  where: { id: { in: changedMappingIds } },
+                  data: {
+                    status: MappingStatus.NEEDS_REVIEW,
+                    reviewReason: `Reference text/normative content changed in ${fw.code} v${draftVersion.version}.`,
+                    reviewFlaggedAt: now,
+                  },
+                });
+              }
+
+              flaggedMappingsCount = impactedMappings.length;
+            }
+          }
+        }
+
+        // 3. Publish DRAFT -> ACTIVE and set supersedesVersionId
+        const publishedVersion = await tx.frameworkVersion.update({
+          where: { id: draftVersion.id },
+          data: {
+            status: FrameworkVersionStatus.ACTIVE,
+            supersedesVersionId: previousActive ? previousActive.id : null,
+          },
+          include: {
+            _count: { select: { references: true } },
+          },
+        });
+
+        // 4. Write metadata-only AuditLogEntry per affected tenant inside the transaction
+        if (this.auditLogsService) {
+          const actorId = operatorMeta?.operatorId || 'PLATFORM_OPERATOR';
+          for (const [orgId, details] of affectedOrgMap.entries()) {
+            await this.auditLogsService.log(
+              {
+                organizationId: orgId,
+                actorId,
+                action: 'CONTROL_MAPPINGS_FLAGGED_FOR_REVIEW',
+                entityType: 'FrameworkVersion',
+                entityId: publishedVersion.id,
+                metadata: {
+                  code: fw.code,
+                  version: publishedVersion.version,
+                  previousVersionId: previousActive?.id || null,
+                  flaggedMappingsCount: details.mappingIds.length,
+                  mappingIds: details.mappingIds,
+                  removedIdentifiers: Array.from(details.removedIdentifiers),
+                  changedIdentifiers: Array.from(details.changedIdentifiers),
+                },
+              },
+              tx,
+            );
+          }
+        }
+
+        return {
+          publishedVersion,
+          supersededVersionId: previousActive ? previousActive.id : null,
+          diffCounts: {
+            added: diffResult.added.length,
+            removed: diffResult.removed.length,
+            changed: diffResult.changed.length,
+            unchanged: diffResult.unchangedCount,
+          },
+          flaggedMappingsCount,
+          affectedOrganizationIds: Array.from(affectedOrgMap.keys()),
+        };
+      });
+    });
+
+    await this.writePlatformAuditLog(
+      'FRAMEWORK_VERSION_PUBLISHED',
+      'FrameworkVersion',
+      txResult.publishedVersion.id,
+      {
+        code: fw.code,
+        version: txResult.publishedVersion.version,
+        supersedesVersionId: txResult.supersededVersionId,
+        referenceCount: txResult.publishedVersion._count?.references || 0,
+        flaggedMappingsCount: txResult.flaggedMappingsCount,
+        diffCounts: txResult.diffCounts,
+      },
+      operatorMeta,
+    );
+
+    return {
+      publishedVersion: this.mapVersionDto(txResult.publishedVersion),
+      supersededVersionId: txResult.supersededVersionId,
+      diffCounts: txResult.diffCounts,
+      flaggedMappingsCount: txResult.flaggedMappingsCount,
+      affectedOrganizationIds: txResult.affectedOrganizationIds,
+    };
+  }
+
+  /**
+   * Platform-operator only: Retires a FrameworkVersion and writes metadata-only audit entry.
+   */
+  async retireVersion(
+    frameworkIdOrCode: string,
+    versionId: string,
+    operatorMeta?: PlatformOperatorContext,
+  ): Promise<FrameworkVersionDto> {
+    const fw = await this.resolveFrameworkByIdOrCode(frameworkIdOrCode);
+    const version = await this.prisma.frameworkVersion.findUnique({
+      where: { id: versionId },
+      include: { _count: { select: { references: true } } },
+    });
+
+    if (!version || version.frameworkId !== fw.id) {
+      throw new NotFoundException(`Framework Version "${versionId}" not found for ${fw.code}.`);
+    }
+
+    if (version.status === FrameworkVersionStatus.RETIRED) {
+      throw new BadRequestException(`Framework Version "${version.version}" is already retired.`);
+    }
+
+    const updated = await this.prisma.frameworkVersion.update({
+      where: { id: version.id },
+      data: { status: FrameworkVersionStatus.RETIRED },
+      include: { _count: { select: { references: true } } },
+    });
+
+    await this.writePlatformAuditLog(
+      'FRAMEWORK_VERSION_RETIRED',
+      'FrameworkVersion',
+      updated.id,
+      {
+        code: fw.code,
+        version: updated.version,
+        previousStatus: version.status,
+        referenceCount: updated._count?.references || 0,
+      },
+      operatorMeta,
+    );
+
+    return this.mapVersionDto(updated);
+  }
+
+  /**
+   * Tenant-scoped review queue: lists ControlFrameworkMapping rows in NEEDS_REVIEW (or requested status)
+   * bounded strictly by ResourceAuthorizationService scope and organizationId.
+   */
+  async getMappingReviewQueue(
+    authCtx: ResourceAuthContext,
+    query?: { status?: MappingStatus; frameworkIdOrCode?: string },
+  ): Promise<MappingReviewQueueItemDto[]> {
+    const scopeWhere = this.resourceAuthService
+      ? await this.resourceAuthService.getScopeWhereClause(authCtx)
+      : { organizationId: authCtx.organizationId };
+
+    const targetStatus = query?.status || MappingStatus.NEEDS_REVIEW;
+    const where: any = {
+      control: { ...scopeWhere, deletedAt: null },
+      status: targetStatus,
+    };
+
+    if (query?.frameworkIdOrCode) {
+      const fw = await this.resolveFrameworkByIdOrCode(query.frameworkIdOrCode);
+      await this.frameworkEntitlementsService.assertEntitled(authCtx.organizationId, fw.id);
+      where.OR = [
+        { frameworkReference: { frameworkVersion: { frameworkId: fw.id } } },
+        { frameworkClause: { frameworkId: fw.id } },
+      ];
+    }
+
+    const mappings = await this.prisma.controlFrameworkMapping.findMany({
+      where,
+      include: {
+        control: {
+          select: { id: true, name: true, category: true },
+        },
+        frameworkClause: {
+          include: { framework: { select: { id: true, code: true, name: true } } },
+        },
+        frameworkReference: {
+          include: {
+            frameworkVersion: {
+              include: { framework: { select: { id: true, code: true, name: true } } },
+            },
+          },
+        },
+      },
+      orderBy: [{ reviewFlaggedAt: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const frameworkIds = Array.from(
+      new Set(
+        mappings
+          .map((m: any) => m.frameworkReference?.frameworkVersion?.framework?.id || m.frameworkClause?.framework?.id)
+          .filter(Boolean),
+      ),
+    ) as string[];
+
+    const activeVersions = frameworkIds.length > 0
+      ? await this.prisma.frameworkVersion.findMany({
+          where: { frameworkId: { in: frameworkIds }, status: FrameworkVersionStatus.ACTIVE },
+          include: {
+            references: { select: { id: true, identifier: true, title: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+        })
+      : [];
+
+    const activeVersionByFwId = new Map<string, any>();
+    for (const v of activeVersions) {
+      if (!activeVersionByFwId.has(v.frameworkId)) {
+        activeVersionByFwId.set(v.frameworkId, v);
+      }
+    }
+
+    return mappings.map((m: any) => {
+      const fw = m.frameworkReference?.frameworkVersion?.framework || m.frameworkClause?.framework || null;
+      const ver = m.frameworkReference?.frameworkVersion || null;
+      const identifier = m.frameworkReference?.identifier || m.frameworkClause?.code || null;
+      const activeVer = fw?.id ? activeVersionByFwId.get(fw.id) : null;
+      const matchedActiveRef =
+        activeVer && identifier
+          ? activeVer.references?.find((r: any) => r.identifier === identifier) || null
+          : null;
+
+      return {
+        id: m.id,
+        controlId: m.controlId,
+        controlName: m.control?.name || 'Control',
+        controlCategory: m.control?.category ?? null,
+        frameworkCode: fw?.code ?? null,
+        frameworkName: fw?.name ?? null,
+        frameworkVersionId: ver?.id ?? null,
+        frameworkVersion: ver?.version ?? null,
+        frameworkReferenceId: m.frameworkReferenceId ?? null,
+        referenceIdentifier: identifier,
+        referenceTitle: m.frameworkReference?.title || m.frameworkClause?.title || null,
+        activeVersionId: activeVer?.id ?? null,
+        activeVersion: activeVer?.version ?? null,
+        suggestedTargetReferenceId: matchedActiveRef?.id ?? null,
+        suggestedTargetReferenceTitle: matchedActiveRef?.title ?? null,
+        status: m.status as MappingStatus,
+        reviewReason: m.reviewReason ?? null,
+        reviewFlaggedAt: m.reviewFlaggedAt ? m.reviewFlaggedAt.toISOString() : null,
+        reviewedById: m.reviewedById ?? null,
+        reviewedAt: m.reviewedAt ? m.reviewedAt.toISOString() : null,
+        createdAt: m.createdAt.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * Resolves a flagged mapping in the tenant's review queue (CONFIRM / REMAP / REJECT).
+   * Enforces tenant isolation via ResourceAuthorizationService scope.
+   */
+  async resolveMappingReview(
+    authCtx: ResourceAuthContext,
+    mappingId: string,
+    dto: ResolveMappingReviewDto,
+  ): Promise<MappingReviewQueueItemDto> {
+    const scopeWhere = this.resourceAuthService
+      ? await this.resourceAuthService.getScopeWhereClause(authCtx)
+      : { organizationId: authCtx.organizationId };
+
+    const mapping = await this.prisma.controlFrameworkMapping.findFirst({
+      where: {
+        id: mappingId,
+        control: { ...scopeWhere, deletedAt: null },
+      },
+      include: {
+        control: { select: { id: true, name: true, category: true, organizationId: true } },
+        frameworkReference: {
+          include: { frameworkVersion: { include: { framework: { select: { id: true, code: true, name: true } } } } },
+        },
+        frameworkClause: {
+          include: { framework: { select: { id: true, code: true, name: true } } },
+        },
+      },
+    });
+
+    if (!mapping) {
+      throw new NotFoundException(`Mapping "${mappingId}" not found in organization review queue.`);
+    }
+
+    const now = new Date();
+    let updated: any;
+    let auditAction = 'MAPPING_REVIEW_CONFIRMED';
+
+    if (dto.action === 'CONFIRM') {
+      updated = await this.prisma.controlFrameworkMapping.update({
+        where: { id: mapping.id },
+        data: {
+          status: MappingStatus.APPROVED,
+          reviewedById: authCtx.userId,
+          reviewedAt: now,
+          reviewReason: dto.note?.trim() || 'Confirmed by human reviewer',
+          reviewFlaggedAt: null,
+        },
+        include: {
+          control: { select: { id: true, name: true, category: true } },
+          frameworkReference: {
+            include: { frameworkVersion: { include: { framework: { select: { id: true, code: true, name: true } } } } },
+          },
+          frameworkClause: {
+            include: { framework: { select: { id: true, code: true, name: true } } },
+          },
+        },
+      });
+    } else if (dto.action === 'REMAP') {
+      if (!dto.newFrameworkReferenceId) {
+        throw new BadRequestException('newFrameworkReferenceId is required when action is REMAP.');
+      }
+
+      const targetRef = await this.prisma.frameworkReference.findUnique({
+        where: { id: dto.newFrameworkReferenceId },
+        include: {
+          frameworkVersion: { include: { framework: { select: { id: true, code: true, name: true } } } },
+        },
+      });
+
+      if (!targetRef || targetRef.frameworkVersion.status === FrameworkVersionStatus.DRAFT) {
+        throw new NotFoundException(`Target framework reference "${dto.newFrameworkReferenceId}" not found.`);
+      }
+
+      await this.frameworkEntitlementsService.assertEntitled(
+        authCtx.organizationId,
+        targetRef.frameworkVersion.frameworkId,
+        targetRef.frameworkVersionId,
+      );
+
+      auditAction = 'MAPPING_REVIEW_REMAPPED';
+      updated = await this.prisma.controlFrameworkMapping.update({
+        where: { id: mapping.id },
+        data: {
+          frameworkReferenceId: targetRef.id,
+          frameworkClauseId: null,
+          status: MappingStatus.OVERRIDDEN,
+          confidenceScore: null,
+          reviewedById: authCtx.userId,
+          reviewedAt: now,
+          reviewReason: dto.note?.trim() || `Re-mapped to ${targetRef.identifier} (v${targetRef.frameworkVersion.version})`,
+          reviewFlaggedAt: null,
+        },
+        include: {
+          control: { select: { id: true, name: true, category: true } },
+          frameworkReference: {
+            include: { frameworkVersion: { include: { framework: { select: { id: true, code: true, name: true } } } } },
+          },
+          frameworkClause: {
+            include: { framework: { select: { id: true, code: true, name: true } } },
+          },
+        },
+      });
+    } else if (dto.action === 'REJECT') {
+      auditAction = 'MAPPING_REVIEW_REJECTED';
+      updated = await this.prisma.controlFrameworkMapping.update({
+        where: { id: mapping.id },
+        data: {
+          status: MappingStatus.REJECTED,
+          reviewedById: authCtx.userId,
+          reviewedAt: now,
+          reviewReason: dto.note?.trim() || 'Rejected during version change review',
+          reviewFlaggedAt: null,
+        },
+        include: {
+          control: { select: { id: true, name: true, category: true } },
+          frameworkReference: {
+            include: { frameworkVersion: { include: { framework: { select: { id: true, code: true, name: true } } } } },
+          },
+          frameworkClause: {
+            include: { framework: { select: { id: true, code: true, name: true } } },
+          },
+        },
+      });
+    } else {
+      throw new BadRequestException(`Unsupported review action: "${(dto as any).action}"`);
+    }
+
+    if (this.auditLogsService) {
+      await this.auditLogsService.log({
+        organizationId: authCtx.organizationId,
+        actorId: authCtx.userId,
+        action: auditAction,
+        entityType: 'ControlFrameworkMapping',
+        entityId: mapping.id,
+        metadata: {
+          mappingId: mapping.id,
+          controlId: mapping.controlId,
+          previousStatus: mapping.status,
+          newStatus: updated.status,
+          newFrameworkReferenceId: updated.frameworkReferenceId || null,
+          action: dto.action,
+        },
+      });
+    }
+
+    const fw = updated.frameworkReference?.frameworkVersion?.framework || updated.frameworkClause?.framework || null;
+    const ver = updated.frameworkReference?.frameworkVersion || null;
+
+    return {
+      id: updated.id,
+      controlId: updated.controlId,
+      controlName: updated.control?.name || 'Control',
+      controlCategory: updated.control?.category ?? null,
+      frameworkCode: fw?.code ?? null,
+      frameworkName: fw?.name ?? null,
+      frameworkVersionId: ver?.id ?? null,
+      frameworkVersion: ver?.version ?? null,
+      frameworkReferenceId: updated.frameworkReferenceId ?? null,
+      referenceIdentifier: updated.frameworkReference?.identifier || updated.frameworkClause?.code || null,
+      referenceTitle: updated.frameworkReference?.title || updated.frameworkClause?.title || null,
+      status: updated.status as MappingStatus,
+      reviewReason: updated.reviewReason ?? null,
+      reviewFlaggedAt: updated.reviewFlaggedAt ? updated.reviewFlaggedAt.toISOString() : null,
+      reviewedById: updated.reviewedById ?? null,
+      reviewedAt: updated.reviewedAt ? updated.reviewedAt.toISOString() : null,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * Platform-operator only: Imports a custom framework definition and writes metadata-only AuditLogEntry.
+   */
   async importCustomFramework(
     dto: CustomFrameworkImportDto,
+    operatorMeta?: PlatformOperatorContext,
   ): Promise<FrameworkItemDto> {
+    const refCount = Array.isArray(dto?.clauses) ? dto.clauses.length : 0;
+    const versionStr = dto?.version || '1.0';
+
     if (!dto.code || !dto.name || !Array.isArray(dto.clauses) || dto.clauses.length === 0) {
+      await this.writePlatformAuditLog(
+        'FRAMEWORK_IMPORT_FAILED',
+        'Framework',
+        dto?.code || 'UNKNOWN',
+        { code: dto?.code || null, version: versionStr, referenceCount: refCount, outcome: 'FAILED', reason: 'INVALID_PAYLOAD' },
+        operatorMeta,
+      );
       throw new BadRequestException('Framework import payload must contain code, name, and at least one clause.');
     }
 
@@ -327,6 +1264,13 @@ export class FrameworksService {
     });
 
     if (existing) {
+      await this.writePlatformAuditLog(
+        'FRAMEWORK_IMPORT_FAILED',
+        'Framework',
+        existing.id,
+        { code: dto.code, version: versionStr, referenceCount: refCount, outcome: 'FAILED', reason: 'ALREADY_EXISTS' },
+        operatorMeta,
+      );
       throw new BadRequestException(`Framework with code ${dto.code} already exists.`);
     }
 
@@ -334,15 +1278,27 @@ export class FrameworksService {
     const codes = new Set<string>();
     for (const c of dto.clauses) {
       if (!c.code || !c.title) {
+        await this.writePlatformAuditLog(
+          'FRAMEWORK_IMPORT_FAILED',
+          'Framework',
+          dto.code,
+          { code: dto.code, version: versionStr, referenceCount: refCount, outcome: 'FAILED', reason: 'INVALID_CLAUSE' },
+          operatorMeta,
+        );
         throw new BadRequestException('Each clause must contain a non-empty code and title.');
       }
       if (codes.has(c.code)) {
+        await this.writePlatformAuditLog(
+          'FRAMEWORK_IMPORT_FAILED',
+          'Framework',
+          dto.code,
+          { code: dto.code, version: versionStr, referenceCount: refCount, outcome: 'FAILED', reason: 'DUPLICATE_CLAUSE' },
+          operatorMeta,
+        );
         throw new BadRequestException(`Duplicate clause code ${c.code} in import payload.`);
       }
       codes.add(c.code);
     }
-
-    const versionStr = dto.version || '1.0';
 
     const created = await this.prisma.$transaction(async (tx) => {
       const fw = await tx.framework.create({
@@ -360,8 +1316,15 @@ export class FrameworksService {
               version: versionStr,
               name: `${dto.name} v${versionStr}`,
               status: 'ACTIVE',
-              publisher: 'Custom Import',
-              provenance: { source: 'Custom Import' },
+              publisher: 'Platform Import',
+              retrievedAt: new Date(),
+              verifiedById: null,
+              verifiedAt: null,
+              checksum: crypto
+                .createHash('sha256')
+                .update(JSON.stringify(dto.clauses.map((c) => ({ code: c.code, title: c.title }))))
+                .digest('hex'),
+              provenance: { source: 'Platform Operator Import' },
               references: {
                 create: dto.clauses.map((c) => ({
                   type: 'CLAUSE',
@@ -380,6 +1343,19 @@ export class FrameworksService {
       });
       return fw;
     });
+
+    await this.writePlatformAuditLog(
+      'FRAMEWORK_IMPORTED',
+      'Framework',
+      created.id,
+      {
+        code: created.code,
+        version: versionStr,
+        referenceCount: created._count.clauses,
+        outcome: 'SUCCESS',
+      },
+      operatorMeta,
+    );
 
     return {
       id: created.id,

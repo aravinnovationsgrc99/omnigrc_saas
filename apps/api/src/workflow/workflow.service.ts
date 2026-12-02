@@ -493,6 +493,8 @@ export class WorkflowService {
           isSatisfied: isMapped,
           reason: isMapped
             ? `Mapped to ${frameworkReference?.frameworkCode} (${frameworkReference?.identifier})`
+            : controlMappings.some((m: any) => m.status === 'NEEDS_REVIEW')
+            ? 'Framework mapping requires re-review after a framework version update.'
             : controlMappings.some((m: any) => m.status === 'SUGGESTED')
             ? 'Framework mapping is suggested and requires governance approval.'
             : controlMappings.some((m: any) => m.status === 'REJECTED')

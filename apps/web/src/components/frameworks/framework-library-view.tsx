@@ -1,8 +1,28 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { FrameworkItemDto, CustomFrameworkImportDto, FrameworkVersionDto, FrameworkReferenceDto } from '@omnigrc/shared';
-import { Library, Search, Shield, X, Upload, ShieldCheck, ChevronDown, Filter, FileText, CheckCircle2 } from 'lucide-react';
+import {
+  FrameworkItemDto,
+  FrameworkVersionDto,
+  FrameworkReferenceDto,
+  FrameworkVersionDiffDto,
+  MappingReviewQueueItemDto,
+  MappingStatus,
+} from '@omnigrc/shared';
+import {
+  Library,
+  Search,
+  Shield,
+  ShieldCheck,
+  Filter,
+  GitCompare,
+  ExternalLink,
+  Clock,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+} from 'lucide-react';
 import { FrameworkCoverageView } from './framework-coverage-view';
 import { PageHeader } from '@/components/layout/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -13,7 +33,6 @@ const DEMO_FRAMEWORKS: FrameworkItemDto[] = [
   { id: 'fw-soc-2', code: 'SOC2', name: 'SOC 2 Type II AICPA Trust Services Criteria', clausesCount: 64, isSystem: true, version: '2017', createdAt: new Date().toISOString() },
   { id: 'fw-dpdp-2023', code: 'DPDP', name: 'Digital Personal Data Protection Act (India DPDP 2023)', clausesCount: 44, isSystem: true, version: '2023', createdAt: new Date().toISOString() },
   { id: 'fw-hipaa', code: 'HIPAA', name: 'Health Insurance Portability and Accountability Act Security Rule', clausesCount: 54, isSystem: true, version: '2013', createdAt: new Date().toISOString() },
-  { id: 'fw-rbi-itg', code: 'RBI-ITG', name: 'Reserve Bank of India Master Direction on IT Governance & Risk', clausesCount: 38, isSystem: true, version: '2023', createdAt: new Date().toISOString() },
 ];
 
 const DEMO_CLAUSES: Record<string, FrameworkReferenceDto[]> = {
@@ -40,14 +59,25 @@ const DEMO_CLAUSES: Record<string, FrameworkReferenceDto[]> = {
     { id: 'h-1', frameworkVersionId: 'v-2013', parentRefId: null, type: 'SPECIFICATION' as any, identifier: '§ 164.312(a)(1)', title: 'Access Control Requirements', description: 'Implement technical policies and procedures for electronic information systems that maintain electronic protected health information to allow access only to those persons or software programs that have been granted access rights.', normativeText: null, sortOrder: 1, createdAt: new Date() as any, updatedAt: new Date() as any },
     { id: 'h-2', frameworkVersionId: 'v-2013', parentRefId: null, type: 'SPECIFICATION' as any, identifier: '§ 164.312(e)(1)', title: 'Transmission Security & Cryptography', description: 'Implement technical security measures to guard against unauthorized access to electronic protected health information that is being transmitted over an electronic communications network.', normativeText: null, sortOrder: 2, createdAt: new Date() as any, updatedAt: new Date() as any },
   ],
-  'RBI-ITG': [
-    { id: 'r-1', frameworkVersionId: 'v-2023', parentRefId: null, type: 'MANDATE' as any, identifier: 'Sec. 8.2', title: 'Multi-Factor Authentication on All Financial Operations', description: 'Regulated entities shall mandate robust multi-factor authentication for administrative access, customer transactions, and critical gateway endpoints.', normativeText: null, sortOrder: 1, createdAt: new Date() as any, updatedAt: new Date() as any },
-    { id: 'r-2', frameworkVersionId: 'v-2023', parentRefId: null, type: 'MANDATE' as any, identifier: 'Sec. 14.1', title: 'Mandatory 6-Hour Statutory Cyber Incident Reporting', description: 'Any unusual cybersecurity incident or breach shall be reported to the Reserve Bank within six hours of detection.', normativeText: null, sortOrder: 2, createdAt: new Date() as any, updatedAt: new Date() as any },
-  ],
 };
 
+function formatVerificationStatus(verifiedAt?: string | null): { verified: boolean; label: string } {
+  if (!verifiedAt) {
+    return { verified: false, label: 'Not yet verified' };
+  }
+  const parsed = new Date(verifiedAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return { verified: false, label: 'Not yet verified' };
+  }
+  const diffDays = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / (1000 * 60 * 60 * 24)));
+  return {
+    verified: true,
+    label: diffDays === 0 ? 'Verified 0 days ago' : diffDays === 1 ? 'Verified 1 day ago' : `Verified ${diffDays} days ago`,
+  };
+}
+
 export function FrameworkLibraryView() {
-  const [activeTab, setActiveTab] = useState<'catalog' | 'coverage'>('catalog');
+  const [activeTab, setActiveTab] = useState<'catalog' | 'coverage' | 'review-queue'>('catalog');
   const [frameworks, setFrameworks] = useState<FrameworkItemDto[]>([]);
   const [selectedFramework, setSelectedFramework] = useState<FrameworkItemDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,6 +88,13 @@ export function FrameworkLibraryView() {
   const [selectedVersionId, setSelectedVersionId] = useState<string>('');
   const [loadingVersions, setLoadingVersions] = useState(false);
 
+  // Diff panel state
+  const [diffBaseVersionId, setDiffBaseVersionId] = useState<string>('');
+  const [diffTargetVersionId, setDiffTargetVersionId] = useState<string>('');
+  const [diffResult, setDiffResult] = useState<FrameworkVersionDiffDto | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
+
   // Clauses/References state for active version
   const [clauses, setClauses] = useState<FrameworkReferenceDto[]>([]);
   const [loadingClauses, setLoadingClauses] = useState(false);
@@ -66,9 +103,76 @@ export function FrameworkLibraryView() {
   // Filters & Search
   const [searchClause, setSearchClause] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
-  const [isImportOpen, setIsImportOpen] = useState(false);
-  const [importJson, setImportJson] = useState('');
-  const [importing, setImporting] = useState(false);
+
+  // Mapping Review Queue state
+  const [reviewQueue, setReviewQueue] = useState<MappingReviewQueueItemDto[]>([]);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewStatusFilter, setReviewStatusFilter] = useState<string>('NEEDS_REVIEW');
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [remapTargetId, setRemapTargetId] = useState<Record<string, string>>({});
+  const [remapCandidates, setRemapCandidates] = useState<Record<string, FrameworkReferenceDto[]>>({});
+  const [reviewNote, setReviewNote] = useState<Record<string, string>>({});
+
+  const fetchReviewQueue = useCallback(async (statusFilterVal?: string) => {
+    setReviewLoading(true);
+    setReviewError(null);
+    try {
+      const qs = statusFilterVal ? `?status=${encodeURIComponent(statusFilterVal)}` : '';
+      const data = await apiRequest<MappingReviewQueueItemDto[]>(`/frameworks/mappings/review-queue${qs}`);
+      setReviewQueue(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      setReviewError(err?.message || 'Unable to load mapping review queue.');
+      setReviewQueue([]);
+    } finally {
+      setReviewLoading(false);
+    }
+  }, []);
+
+  const loadRemapOptions = async (item: MappingReviewQueueItemDto) => {
+    if (!item.frameworkCode || !item.activeVersionId) return;
+    const cacheKey = `${item.frameworkCode}:${item.activeVersionId}`;
+    if (remapCandidates[cacheKey]) return;
+    try {
+      const refs = await apiRequest<FrameworkReferenceDto[]>(
+        `/frameworks/${item.frameworkCode}/versions/${item.activeVersionId}/clauses`,
+      );
+      if (Array.isArray(refs)) {
+        setRemapCandidates((prev) => ({ ...prev, [cacheKey]: refs }));
+      }
+    } catch {
+      // Non-blocking: operator can still enter a reference ID or confirm/reject
+    }
+  };
+
+  const handleResolveReview = async (
+    mappingId: string,
+    action: 'CONFIRM' | 'REMAP' | 'REJECT',
+  ) => {
+    setResolvingId(mappingId);
+    setReviewError(null);
+    try {
+      const targetId = remapTargetId[mappingId]?.trim();
+      if (action === 'REMAP' && !targetId) {
+        setReviewError('Please choose or enter a target framework reference before re-mapping.');
+        setResolvingId(null);
+        return;
+      }
+      await apiRequest(`/frameworks/mappings/review-queue/${mappingId}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({
+          action,
+          newFrameworkReferenceId: action === 'REMAP' ? targetId : undefined,
+          note: reviewNote[mappingId]?.trim() || undefined,
+        }),
+      });
+      await fetchReviewQueue(reviewStatusFilter);
+    } catch (err: any) {
+      setReviewError(err?.message || 'Failed to resolve mapping review.');
+    } finally {
+      setResolvingId(null);
+    }
+  };
 
   const fetchFrameworks = async () => {
     setLoading(true);
@@ -101,7 +205,7 @@ export function FrameworkLibraryView() {
     setClausesError(null);
     try {
       const data = await apiRequest<FrameworkReferenceDto[]>(
-        `/frameworks/${frameworkIdOrCode}/versions/${versionId}/clauses`
+        `/frameworks/${frameworkIdOrCode}/versions/${versionId}/clauses`,
       );
       if (data && data.length > 0) {
         setClauses(data);
@@ -121,6 +225,8 @@ export function FrameworkLibraryView() {
     setSelectedFramework(fw);
     setSelectedVersionId('');
     setClauses([]);
+    setDiffResult(null);
+    setDiffError(null);
     setSearchClause('');
     setTypeFilter('');
     setLoadingVersions(true);
@@ -130,7 +236,13 @@ export function FrameworkLibraryView() {
       if (versionList && versionList.length > 0) {
         setVersions(versionList);
         const activeVer = versionList.find((v) => v.status === 'ACTIVE') || versionList[0];
+        const previousVer =
+          versionList.find((v) => v.id === activeVer.supersedesVersionId) ||
+          versionList.find((v) => v.id !== activeVer.id) ||
+          activeVer;
         setSelectedVersionId(activeVer.id);
+        setDiffBaseVersionId(previousVer.id);
+        setDiffTargetVersionId(activeVer.id);
         loadVersionClauses(fw.code || fw.id, activeVer.id);
       } else {
         const defaultVersions: FrameworkVersionDto[] = [
@@ -140,13 +252,21 @@ export function FrameworkLibraryView() {
             version: fw.version || '2022',
             name: `${fw.code} Active Standard`,
             status: 'ACTIVE' as any,
-            effectiveDate: new Date().toISOString(),
+            sourceUrl: null,
+            retrievedAt: null,
+            verifiedById: null,
+            verifiedAt: null,
+            checksum: null,
+            supersedesVersionId: null,
+            effectiveDate: null,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           },
         ];
         setVersions(defaultVersions);
         setSelectedVersionId(defaultVersions[0].id);
+        setDiffBaseVersionId(defaultVersions[0].id);
+        setDiffTargetVersionId(defaultVersions[0].id);
         const fallback = DEMO_CLAUSES[fw.code] || DEMO_CLAUSES.ISO27001;
         setClauses(fallback);
       }
@@ -158,13 +278,21 @@ export function FrameworkLibraryView() {
           version: fw.version || '2022',
           name: `${fw.code} Active Standard`,
           status: 'ACTIVE' as any,
-          effectiveDate: new Date().toISOString(),
+          sourceUrl: null,
+          retrievedAt: null,
+          verifiedById: null,
+          verifiedAt: null,
+          checksum: null,
+          supersedesVersionId: null,
+          effectiveDate: null,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         },
       ];
       setVersions(defaultVersions);
       setSelectedVersionId(defaultVersions[0].id);
+      setDiffBaseVersionId(defaultVersions[0].id);
+      setDiffTargetVersionId(defaultVersions[0].id);
       const fallback = DEMO_CLAUSES[fw.code] || DEMO_CLAUSES.ISO27001;
       setClauses(fallback);
     } finally {
@@ -180,32 +308,33 @@ export function FrameworkLibraryView() {
     }
   };
 
-  useEffect(() => {
-    fetchFrameworks();
-  }, []);
-
-  const handleImportSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!importJson.trim()) return;
-
-    setImporting(true);
+  const handleCompareVersions = async () => {
+    if (!selectedFramework || !diffBaseVersionId || !diffTargetVersionId) return;
+    setDiffLoading(true);
+    setDiffError(null);
     try {
-      const parsed: CustomFrameworkImportDto = JSON.parse(importJson);
-
-      await apiRequest('/frameworks/import', {
-        method: 'POST',
-        body: JSON.stringify(parsed),
-      });
-
-      setIsImportOpen(false);
-      setImportJson('');
-      fetchFrameworks();
+      const diff = await apiRequest<FrameworkVersionDiffDto>(
+        `/frameworks/${selectedFramework.code || selectedFramework.id}/versions/${diffBaseVersionId}/diff/${diffTargetVersionId}`,
+      );
+      setDiffResult(diff);
     } catch (err: any) {
-      alert(err.message || 'Invalid JSON format or framework code already exists.');
+      setDiffError(err?.message || 'Unable to compute version diff.');
+      setDiffResult(null);
     } finally {
-      setImporting(false);
+      setDiffLoading(false);
     }
   };
+
+  useEffect(() => {
+    fetchFrameworks();
+    fetchReviewQueue('NEEDS_REVIEW');
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'review-queue') {
+      fetchReviewQueue(reviewStatusFilter);
+    }
+  }, [activeTab, reviewStatusFilter, fetchReviewQueue]);
 
   // Distinct types available in current clauses
   const availableTypes = Array.from(new Set(clauses.map((c) => c.type).filter(Boolean)));
@@ -221,24 +350,20 @@ export function FrameworkLibraryView() {
   });
 
   const activeVersion = versions.find((v) => v.id === selectedVersionId);
+  const verification = formatVerificationStatus(activeVersion?.verifiedAt);
+  const supersededVersion = activeVersion?.supersedesVersionId
+    ? versions.find((v) => v.id === activeVersion.supersedesVersionId)
+    : undefined;
+  const pendingReviewCount = reviewQueue.filter((item) => item.status === MappingStatus.NEEDS_REVIEW).length;
 
   return (
     <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 omni-fade-in space-y-6">
       {/* Standardized Page Header */}
       <PageHeader
         title="Compliance Frameworks"
-        description="Authoritative regulatory baselines, versioned clause hierarchies, and coverage gap assessments."
+        description="Authoritative regulatory baselines, versioned clause hierarchies, source provenance, and change impact review."
         icon={Library}
         currentView="frameworks"
-        actions={
-          <button
-            type="button"
-            onClick={() => setIsImportOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-teal-700 hover:bg-teal-800 text-white shadow-sm transition"
-          >
-            <Upload className="w-4 h-4" /> Import Custom Framework
-          </button>
-        }
       />
 
       {/* Tab Navigation */}
@@ -263,10 +388,191 @@ export function FrameworkLibraryView() {
         >
           <ShieldCheck className="w-4 h-4" /> Coverage & Gap Analysis
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('review-queue')}
+          className={`pb-3 text-sm font-bold border-b-2 transition flex items-center gap-2 ${activeTab === 'review-queue'
+            ? 'border-teal-700 text-teal-800'
+            : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+        >
+          <AlertTriangle className="w-4 h-4" /> Mapping Review Queue
+          {pendingReviewCount > 0 && (
+            <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+              {pendingReviewCount}
+            </span>
+          )}
+        </button>
       </div>
 
       {activeTab === 'coverage' ? (
         <FrameworkCoverageView />
+      ) : activeTab === 'review-queue' ? (
+        <div className="space-y-4">
+          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Control Mapping Re-Review Queue</h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Mappings automatically flagged as NEEDS_REVIEW when a framework update modifies or removes referenced clauses. Confirm, re-map to the active version, or reject.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <select
+                value={reviewStatusFilter}
+                onChange={(e) => setReviewStatusFilter(e.target.value)}
+                className="text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5"
+                aria-label="Filter review queue by status"
+              >
+                <option value="NEEDS_REVIEW">Needs Review</option>
+                <option value="APPROVED">Approved</option>
+                <option value="OVERRIDDEN">Overridden</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => fetchReviewQueue(reviewStatusFilter)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+            </div>
+          </div>
+
+          {reviewError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-medium">
+              {reviewError}
+            </div>
+          )}
+
+          {reviewLoading ? (
+            <div className="py-12 text-center text-slate-500 text-sm font-medium">Loading mapping review queue...</div>
+          ) : reviewQueue.length === 0 ? (
+            <div className="p-10 text-center rounded-2xl bg-white border border-slate-200 text-slate-500 text-sm font-medium">
+              No control mappings currently match filter "{reviewStatusFilter || 'ALL'}".
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {reviewQueue.map((item) => {
+                const candidateKey = `${item.frameworkCode}:${item.activeVersionId}`;
+                const candidates = remapCandidates[candidateKey] || [];
+                return (
+                  <div
+                    key={item.id}
+                    className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
+                            {item.frameworkCode || 'FRAMEWORK'} {item.frameworkVersion ? `v${item.frameworkVersion}` : ''}
+                          </span>
+                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-teal-50 text-teal-900 border border-teal-200">
+                            {item.referenceIdentifier || 'Ref'}
+                          </span>
+                          <StatusBadge
+                            label={item.status}
+                            variant={item.status === MappingStatus.NEEDS_REVIEW ? 'amber' : item.status === MappingStatus.REJECTED ? 'rose' : 'teal'}
+                            size="sm"
+                          />
+                        </div>
+                        <div className="text-sm font-bold text-slate-900">
+                          Control: {item.controlName}
+                          {item.referenceTitle ? ` — ${item.referenceTitle}` : ''}
+                        </div>
+                        {item.reviewReason && (
+                          <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                            {item.reviewReason}
+                          </div>
+                        )}
+                      </div>
+                      {item.reviewFlaggedAt && (
+                        <div className="text-[11px] text-slate-500 shrink-0 font-mono">
+                          Flagged {new Date(item.reviewFlaggedAt).toLocaleDateString()}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2 pt-2 border-t border-slate-100 items-center">
+                      <div className="md:col-span-4">
+                        <input
+                          type="text"
+                          placeholder="Reviewer note (optional)..."
+                          value={reviewNote[item.id] || ''}
+                          onChange={(e) => setReviewNote((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                          className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-800"
+                        />
+                      </div>
+
+                      <div className="md:col-span-4 flex items-center gap-1.5">
+                        {candidates.length > 0 ? (
+                          <select
+                            value={remapTargetId[item.id] || ''}
+                            onChange={(e) => setRemapTargetId((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-800"
+                          >
+                            <option value="">Select target ref in {item.activeVersion ? `v${item.activeVersion}` : 'active version'}...</option>
+                            {candidates.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.identifier} — {c.title}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="flex items-center gap-1.5 w-full">
+                            <input
+                              type="text"
+                              placeholder="Target Reference ID for Re-map..."
+                              value={remapTargetId[item.id] || ''}
+                              onChange={(e) => setRemapTargetId((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                              onFocus={() => loadRemapOptions(item)}
+                              className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-800"
+                            />
+                            {item.activeVersionId && (
+                              <button
+                                type="button"
+                                onClick={() => loadRemapOptions(item)}
+                                className="px-2 py-1.5 text-[11px] font-semibold border border-slate-300 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 shrink-0"
+                              >
+                                Load
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="md:col-span-4 flex flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={resolvingId === item.id}
+                          onClick={() => handleResolveReview(item.id, 'CONFIRM')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-teal-700 hover:bg-teal-800 text-white disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Confirm
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resolvingId === item.id}
+                          onClick={() => handleResolveReview(item.id, 'REMAP')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-900 text-white disabled:opacity-50"
+                        >
+                          <GitCompare className="w-3.5 h-3.5" /> Re-map
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resolvingId === item.id}
+                          onClick={() => handleResolveReview(item.id, 'REJECT')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white disabled:opacity-50"
+                        >
+                          <XCircle className="w-3.5 h-3.5" /> Reject
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       ) : loading ? (
         <div className="py-16 text-center text-slate-500 font-medium">Loading framework catalog...</div>
       ) : error ? (
@@ -356,13 +662,181 @@ export function FrameworkLibraryView() {
                       >
                         {versions.map((v) => (
                           <option key={v.id} value={v.id}>
-                            v{v.version} ({v.name || v.version})
+                            v{v.version} ({v.name || v.version}) — {v.status}
                           </option>
                         ))}
                       </select>
                     </div>
                   )}
                 </div>
+
+                {/* Source and freshness panel */}
+                {activeVersion && (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                        <Clock className="w-3.5 h-3.5 text-teal-700" />
+                        Source & Freshness
+                      </div>
+                      <StatusBadge
+                        label={verification.label}
+                        variant={verification.verified ? 'teal' : 'amber'}
+                        size="sm"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                      <div>
+                        <span className="text-slate-500 block text-[11px]">Authoritative Source URL</span>
+                        {activeVersion.sourceUrl ? (
+                          <a
+                            href={activeVersion.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-teal-800 hover:underline break-all"
+                          >
+                            {activeVersion.sourceUrl}
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        ) : (
+                          <span className="font-medium text-slate-500">Not set</span>
+                        )}
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block text-[11px]">Retrieved / Effective</span>
+                        <span className="font-medium text-slate-800">
+                          {activeVersion.retrievedAt
+                            ? `Retrieved ${new Date(activeVersion.retrievedAt).toLocaleDateString()}`
+                            : 'Retrieved: Not set'}
+                          {activeVersion.effectiveDate
+                            ? ` · Effective ${new Date(activeVersion.effectiveDate).toLocaleDateString()}`
+                            : ''}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block text-[11px]">Checksum / Supersedes</span>
+                        <span className="font-mono text-[11px] text-slate-700">
+                          {activeVersion.checksum ? `${activeVersion.checksum.slice(0, 14)}…` : 'Checksum: Not set'}
+                          {supersededVersion ? ` · Supersedes v${supersededVersion.version}` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Version Diff Panel */}
+                {versions.length >= 2 && (
+                  <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                        <GitCompare className="w-3.5 h-3.5 text-teal-700" />
+                        Compare Versions
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={diffBaseVersionId}
+                          onChange={(e) => setDiffBaseVersionId(e.target.value)}
+                          className="text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1"
+                          aria-label="Base version"
+                        >
+                          {versions.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              From v{v.version}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-xs text-slate-400 font-bold">→</span>
+                        <select
+                          value={diffTargetVersionId}
+                          onChange={(e) => setDiffTargetVersionId(e.target.value)}
+                          className="text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1"
+                          aria-label="Target version"
+                        >
+                          {versions.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              To v{v.version}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={handleCompareVersions}
+                          disabled={diffLoading || !diffBaseVersionId || !diffTargetVersionId}
+                          className="px-3 py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-900 text-white disabled:opacity-50"
+                        >
+                          {diffLoading ? 'Comparing...' : 'Diff'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {diffError && (
+                      <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                        {diffError}
+                      </div>
+                    )}
+
+                    {diffResult && (
+                      <div className="space-y-3 pt-2 border-t border-slate-100">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                          <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                            <div className="text-[11px] font-semibold text-emerald-700">Added</div>
+                            <div className="text-base font-bold text-emerald-900">{diffResult.counts.added}</div>
+                          </div>
+                          <div className="p-2 rounded-lg bg-rose-50 border border-rose-200">
+                            <div className="text-[11px] font-semibold text-rose-700">Removed</div>
+                            <div className="text-base font-bold text-rose-900">{diffResult.counts.removed}</div>
+                          </div>
+                          <div className="p-2 rounded-lg bg-amber-50 border border-amber-200">
+                            <div className="text-[11px] font-semibold text-amber-700">Changed</div>
+                            <div className="text-base font-bold text-amber-900">{diffResult.counts.changed}</div>
+                          </div>
+                          <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                            <div className="text-[11px] font-semibold text-slate-600">Unchanged</div>
+                            <div className="text-base font-bold text-slate-900">{diffResult.counts.unchanged}</div>
+                          </div>
+                        </div>
+
+                        {diffResult.added.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-bold text-emerald-800 uppercase">Added References</div>
+                            <div className="space-y-1 max-h-32 overflow-y-auto omni-scroll">
+                              {diffResult.added.map((item) => (
+                                <div key={`add-${item.identifier}`} className="text-xs px-2.5 py-1 rounded bg-emerald-50/70 border border-emerald-200 flex items-center justify-between gap-2">
+                                  <span><strong className="font-mono">{item.identifier}</strong> — {item.title}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {diffResult.changed.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-bold text-amber-800 uppercase">Changed References</div>
+                            <div className="space-y-1 max-h-32 overflow-y-auto omni-scroll">
+                              {diffResult.changed.map((item) => (
+                                <div key={`chg-${item.identifier}`} className="text-xs px-2.5 py-1 rounded bg-amber-50/70 border border-amber-200">
+                                  <strong className="font-mono">{item.identifier}</strong> — {item.title}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {diffResult.removed.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-bold text-rose-800 uppercase">Removed References</div>
+                            <div className="space-y-1 max-h-32 overflow-y-auto omni-scroll">
+                              {diffResult.removed.map((item) => (
+                                <div key={`rem-${item.identifier}`} className="text-xs px-2.5 py-1 rounded bg-rose-50/70 border border-rose-200">
+                                  <strong className="font-mono">{item.identifier}</strong> — {item.title}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Search & Filter Bar */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -388,7 +862,7 @@ export function FrameworkLibraryView() {
                         <option value="">All Types ({clauses.length})</option>
                         {availableTypes.map((t) => (
                           <option key={t} value={t}>
-                            {t} ({clauses.filter((c) => c.type === t).length})
+                            {t}
                           </option>
                         ))}
                       </select>
@@ -396,37 +870,13 @@ export function FrameworkLibraryView() {
                   )}
                 </div>
 
-                {/* Clauses Count Indicator */}
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 px-1">
-                  <span>
-                    Showing {filteredClauses.length} of {clauses.length} normative references
-                  </span>
-                  {(searchClause || typeFilter) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchClause('');
-                        setTypeFilter('');
-                      }}
-                      className="text-teal-700 hover:text-teal-800 font-medium"
-                    >
-                      Clear filters
-                    </button>
-                  )}
-                </div>
-
-                {/* Clauses Table / Cards List */}
+                {/* Clauses List */}
                 {loadingClauses ? (
-                  <div className="py-16 text-center text-slate-500 font-medium flex items-center justify-center gap-2">
-                    <div className="w-5 h-5 border-2 border-teal-700 border-t-transparent rounded-full animate-spin" />
-                    <span>Loading authoritative clauses...</span>
-                  </div>
+                  <div className="py-12 text-center text-slate-500 text-xs font-medium">Loading version clauses...</div>
                 ) : clausesError ? (
-                  <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-medium">
-                    {clausesError}
-                  </div>
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs">{clausesError}</div>
                 ) : (
-                  <div className="space-y-2 max-h-[520px] overflow-y-auto omni-scroll pr-1">
+                  <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1 omni-scroll">
                     {filteredClauses.length > 0 ? (
                       filteredClauses.map((clause) => (
                         <div
@@ -464,56 +914,6 @@ export function FrameworkLibraryView() {
                 Select a framework from the catalog to inspect clauses.
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Import Modal */}
-      {isImportOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4 text-slate-800">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-lg font-bold text-slate-900">Import Custom Framework (JSON)</h3>
-              <button
-                type="button"
-                onClick={() => setIsImportOpen(false)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleImportSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  JSON Definition (Code, Name, Clauses Array)
-                </label>
-                <textarea
-                  rows={8}
-                  placeholder={`{\n  "code": "CUSTOM_ISO",\n  "name": "Custom ISO Standard",\n  "clauses": [\n    { "code": "A.5.1", "title": "Policies for information security" }\n  ]\n}`}
-                  value={importJson}
-                  onChange={(e) => setImportJson(e.target.value)}
-                  className="w-full font-mono text-xs px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-teal-600"
-                />
-              </div>
-
-              <div className="flex justify-end gap-3 pt-2 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setIsImportOpen(false)}
-                  className="px-4 py-2 text-sm font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg shadow-sm"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={importing}
-                  className="px-4 py-2 text-sm font-semibold bg-teal-700 hover:bg-teal-800 text-white rounded-lg shadow-sm disabled:opacity-50"
-                >
-                  {importing ? 'Importing...' : 'Validate & Import'}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

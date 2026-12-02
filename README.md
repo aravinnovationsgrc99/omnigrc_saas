@@ -288,5 +288,27 @@ If an upgrade encounters critical runtime issues, follow this manual rollback pr
    curl -f http://localhost/health
    ```
 
+---
+
+## Framework Library Versioning, Provenance, Diff & Mapping Review Queue
+
+The Framework Library stores locked global frameworks (`ISO27001`, `SOC2`, `GDPR`, `DPDP`, `ISO42001`, `HIPAA`) with explicit version lifecycles, source provenance stamps, structural reference diffs, and cross-tenant impact re-review queues:
+
+- **Operator Lockdown**: `POST /frameworks/import` and version lifecycle mutations (`POST /frameworks/:idOrCode/versions`, `publish`, `retire`) reject all tenant roles (`403 Forbidden`) via `PlatformOperatorGuard` and require `x-control-plane-secret`. Every attempt (allowed or denied) records a metadata-only `AuditLogEntry` (`code`, `version`, `referenceCount`).
+- **Source & Freshness Stamp**: `FrameworkVersion` tracks `sourceUrl`, `retrievedAt`, `verifiedById`, `verifiedAt`, `checksum`, and `supersedesVersionId`. Seed scripts populate cited `sourceUrl` values and leave `verifiedById`/`verifiedAt` as `null` until explicitly verified.
+- **Version Lifecycle & Visibility**: Versions transition cleanly from `DRAFT` -> `ACTIVE` (superseding prior `ACTIVE` versions to `SUPERSEDED` inside a single transaction) and `RETIRED`. `DRAFT` versions are hidden from all tenant endpoints.
+- **Version Diffing**: `GET /frameworks/:idOrCode/versions/:versionAId/diff/:versionBId` compares references by `identifier` and detects changes using a deterministic SHA-256 hash of `title + description + normativeText`.
+- **Change Impact & Re-Review Queue**: Publishing a new version flags affected tenant `ControlFrameworkMapping` records on removed or changed references to `MappingStatus.NEEDS_REVIEW` inside `TenantContext.runSystemContext` (never auto-migrating mappings). All coverage and compliance counters exclude `NEEDS_REVIEW` from approved/covered counts until reviewed via `GET /frameworks/mappings/review-queue` and `POST /frameworks/mappings/review-queue/:mappingId/resolve` (`CONFIRM` | `REMAP` | `REJECT`).
+
+### Commands (Migration, Seed, Build & Verification)
+
+```powershell
+npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma
+npx ts-node apps/api/prisma/ingest-framework-catalog.ts
+npm run build --workspace=packages/shared ; npm run build --workspace=apps/api ; npm run build --workspace=apps/web
+npx --workspace=apps/api jest src/frameworks/ src/controls/controls.service.spec.ts --no-coverage
+```
+
+
 
 

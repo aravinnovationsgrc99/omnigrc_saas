@@ -67,7 +67,7 @@ Expired/Suspended/Revoked entitlements deny new licensed operations while keepin
     title: 'Framework Reference Engine & Clause Structure',
     keywords: ['clause', 'reference', 'subclause', 'criterion', 'requirement', 'normative text', 'section', 'article'],
     content: `Frameworks contain detailed FrameworkVersion and FrameworkReference nodes (Clauses, Subclauses, Articles, Criteria, Requirements).
-Control Framework Mappings link Organization Security Controls to specific Framework References with status (SUGGESTED, APPROVED, OVERRIDDEN, REJECTED) and confidence scores.`,
+Control Framework Mappings link Organization Security Controls to specific Framework References with status (SUGGESTED, APPROVED, OVERRIDDEN, REJECTED, NEEDS_REVIEW) and confidence scores.`,
   },
   {
     id: 'kb-evidence-vault',

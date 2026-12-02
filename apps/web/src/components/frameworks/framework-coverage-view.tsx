@@ -871,6 +871,8 @@ export function FrameworkCoverageView() {
                                     <span
                                       className={`font-semibold px-2 py-0.5 rounded text-[10px] ${c.mappingStatus === 'APPROVED' || c.mappingStatus === 'OVERRIDDEN'
                                         ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                        : c.mappingStatus === 'NEEDS_REVIEW'
+                                        ? 'bg-rose-100 text-rose-800 border border-rose-200'
                                         : 'bg-amber-100 text-amber-800 border border-amber-200'
                                         }`}
                                     >

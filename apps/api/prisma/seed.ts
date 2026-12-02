@@ -312,6 +312,44 @@ async function main() {
     }
   }
 
+  // Ensure FrameworkVersion baseline records carry cited official sourceUrls and unverified initial state
+  const versionSeeds: Array<{
+    code: FrameworkCode;
+    version: string;
+    name: string;
+    publisher: string;
+    effectiveDate: Date;
+    sourceUrl: string;
+  }> = [
+    { code: FrameworkCode.ISO27001, version: '2022', name: 'ISO/IEC 27001:2022', publisher: 'ISO/IEC', effectiveDate: new Date('2022-10-25'), sourceUrl: 'https://www.iso.org/standard/27001' },
+    { code: FrameworkCode.ISO42001, version: '2023', name: 'ISO/IEC 42001:2023', publisher: 'ISO/IEC', effectiveDate: new Date('2023-12-18'), sourceUrl: 'https://www.iso.org/standard/81230.html' },
+    { code: FrameworkCode.SOC2, version: '2017', name: 'SOC 2 Trust Services Criteria (2017)', publisher: 'AICPA', effectiveDate: new Date('2017-12-15'), sourceUrl: 'https://www.aicpa-cima.com/resources/landing/system-and-organization-controls-soc-suite-of-services' },
+    { code: FrameworkCode.GDPR, version: '2016', name: 'EU General Data Protection Regulation (2016/679)', publisher: 'EU Parliament', effectiveDate: new Date('2018-05-25'), sourceUrl: 'https://eur-lex.europa.eu/eli/reg/2016/679/oj' },
+    { code: FrameworkCode.DPDP, version: '2023', name: 'Digital Personal Data Protection Act 2023', publisher: 'Government of India', effectiveDate: new Date('2023-08-11'), sourceUrl: 'https://www.meity.gov.in/data-protection-framework' },
+    { code: FrameworkCode.HIPAA, version: '1996', name: 'Health Insurance Portability and Accountability Act', publisher: 'US HHS', effectiveDate: new Date('1996-08-21'), sourceUrl: 'https://www.hhs.gov/hipaa/for-professionals/security/index.html' },
+  ];
+
+  for (const vs of versionSeeds) {
+    const fwId = frameworkMap.get(vs.code);
+    if (!fwId) continue;
+    await prisma.frameworkVersion.upsert({
+      where: { frameworkId_version: { frameworkId: fwId, version: vs.version } },
+      update: {
+        sourceUrl: vs.sourceUrl,
+      },
+      create: {
+        frameworkId: fwId,
+        version: vs.version,
+        name: vs.name,
+        publisher: vs.publisher,
+        effectiveDate: vs.effectiveDate,
+        sourceUrl: vs.sourceUrl,
+        verifiedById: null,
+        verifiedAt: null,
+      },
+    });
+  }
+
   // Seed Active Framework Entitlements for Meridian Health
   // Meridian Health is licensed for ISO 27001, SOC 2, and HIPAA
   const entitledFrameworkCodes = [

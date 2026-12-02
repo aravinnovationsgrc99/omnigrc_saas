@@ -10,6 +10,7 @@ import {
   CoverageStatus,
   MappingStatus,
   FrameworkCode,
+  FrameworkVersionStatus,
   AuditCheckResult,
   ControlEffectivenessStatus,
   FindingStatus,
@@ -61,29 +62,33 @@ export class FrameworkCoverageService {
       throw new NotFoundException(`Framework "${frameworkIdOrCode}" not found.`);
     }
 
-    // 3. Resolve Applicable Framework Version
-    let targetVersion: { id: string; version: string; name: string } | null = null;
+    // 3. Resolve Applicable Framework Version (DRAFT versions are invisible to tenant reads)
+    let targetVersion: { id: string; version: string; name: string; status?: string } | null = null;
     if (versionId) {
       targetVersion = await this.prisma.frameworkVersion.findFirst({
-        where: { id: versionId, frameworkId: framework.id },
-        select: { id: true, version: true, name: true },
+        where: {
+          id: versionId,
+          frameworkId: framework.id,
+          status: { not: FrameworkVersionStatus.DRAFT },
+        },
+        select: { id: true, version: true, name: true, status: true },
       });
-      if (!targetVersion) {
+      if (!targetVersion || targetVersion.status === FrameworkVersionStatus.DRAFT) {
         throw new NotFoundException(`Framework version "${versionId}" not found for framework "${framework.code}".`);
       }
     } else {
-      // Pick active version or latest
+      // Pick active version or latest non-DRAFT
       targetVersion = await this.prisma.frameworkVersion.findFirst({
-        where: { frameworkId: framework.id, status: 'ACTIVE' },
+        where: { frameworkId: framework.id, status: FrameworkVersionStatus.ACTIVE },
         orderBy: { version: 'desc' },
-        select: { id: true, version: true, name: true },
+        select: { id: true, version: true, name: true, status: true },
       });
 
       if (!targetVersion) {
         targetVersion = await this.prisma.frameworkVersion.findFirst({
-          where: { frameworkId: framework.id },
+          where: { frameworkId: framework.id, status: { not: FrameworkVersionStatus.DRAFT } },
           orderBy: { createdAt: 'desc' },
-          select: { id: true, version: true, name: true },
+          select: { id: true, version: true, name: true, status: true },
         });
       }
     }
@@ -284,10 +289,12 @@ export class FrameworkCoverageService {
         return false;
       });
 
-      // Filter non-rejected mappings
+      // Filter non-rejected mappings; NEEDS_REVIEW is explicitly excluded from approved/valid mappings
       const activeMappings = matchingMappings.filter((m) => m.status !== MappingStatus.REJECTED);
       const validHumanMappings = activeMappings.filter(
-        (m) => m.status === MappingStatus.APPROVED || m.status === MappingStatus.OVERRIDDEN,
+        (m) =>
+          m.status !== MappingStatus.NEEDS_REVIEW &&
+          (m.status === MappingStatus.APPROVED || m.status === MappingStatus.OVERRIDDEN),
       );
 
       // Collect mapped controls with operational testing posture

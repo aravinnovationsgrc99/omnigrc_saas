@@ -1067,7 +1067,12 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
                     <span>Status:</span>
                     <span className="omni-mono" style={{
                       fontWeight: 700,
-                      color: mapping.status === MappingStatus.APPROVED ? '#0F6E6A' : mapping.status === MappingStatus.OVERRIDDEN ? '#B5750A' : '#5B6672',
+                      color:
+                        mapping.status === MappingStatus.APPROVED
+                          ? '#0F6E6A'
+                          : mapping.status === MappingStatus.OVERRIDDEN || mapping.status === MappingStatus.NEEDS_REVIEW
+                          ? '#B5750A'
+                          : '#5B6672',
                     }}>
                       {mapping.status}
                     </span>

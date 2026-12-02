@@ -82,7 +82,7 @@ describe('FrameworksService', () => {
         where: { id: 'ref-a51-2013' },
         include: {
           frameworkVersion: {
-            select: { id: true, frameworkId: true, version: true, name: true },
+            select: { id: true, frameworkId: true, version: true, name: true, status: true },
           },
         },
       });

@@ -54,9 +54,9 @@ export class ControlsService {
     if (query.frameworkVersionId) {
       const ver = await this.prisma.frameworkVersion.findUnique({
         where: { id: query.frameworkVersionId },
-        select: { id: true, frameworkId: true },
+        select: { id: true, frameworkId: true, status: true },
       });
-      if (!ver) {
+      if (!ver || ver.status === 'DRAFT') {
         return { items: [], total: 0, page, limit };
       }
       const isEntitled = await this.frameworkEntitlementsService.isEntitled(
@@ -74,7 +74,7 @@ export class ControlsService {
         where: { id: query.frameworkReferenceId },
         include: { frameworkVersion: true },
       });
-      if (!ref) {
+      if (!ref || ref.frameworkVersion?.status === 'DRAFT') {
         return { items: [], total: 0, page, limit };
       }
       const isEntitled = await this.frameworkEntitlementsService.isEntitled(
@@ -441,7 +441,7 @@ export class ControlsService {
       include: { frameworkVersion: { include: { framework: { select: { id: true, code: true, name: true } } } } },
     });
 
-    if (!ref) {
+    if (!ref || ref.frameworkVersion?.status === 'DRAFT') {
       throw new NotFoundException(`Framework reference with ID "${targetReferenceId}" not found`);
     }
 
@@ -465,12 +465,16 @@ export class ControlsService {
         status: MappingStatus.APPROVED,
         reviewedById: userId,
         reviewedAt: new Date(),
+        reviewReason: null,
+        reviewFlaggedAt: null,
       },
       update: {
         frameworkClauseId: targetClauseId || undefined,
         status: MappingStatus.APPROVED,
         reviewedById: userId,
         reviewedAt: new Date(),
+        reviewReason: null,
+        reviewFlaggedAt: null,
       },
       include: {
         frameworkClause: {
@@ -543,6 +547,7 @@ export class ControlsService {
           status: MappingStatus.APPROVED,
           reviewedById: userId,
           reviewedAt: new Date(),
+          reviewFlaggedAt: null,
         },
         include: {
           frameworkClause: {
@@ -579,7 +584,7 @@ export class ControlsService {
           include: { frameworkVersion: { include: { framework: { select: { id: true, code: true } } } } },
         });
 
-        if (!ref) {
+        if (!ref || ref.frameworkVersion?.status === 'DRAFT') {
           throw new NotFoundException(`Framework reference with ID "${dto.overrideReferenceId}" not found`);
         }
 
@@ -598,6 +603,7 @@ export class ControlsService {
             confidenceScore: null, // Cleared because it is now a human decision
             reviewedById: userId,
             reviewedAt: new Date(),
+            reviewFlaggedAt: null,
           },
           include: {
             frameworkClause: {
@@ -758,6 +764,8 @@ export class ControlsService {
       modelTier: m.modelTier,
       reviewedById: m.reviewedById,
       reviewedAt: m.reviewedAt ? m.reviewedAt.toISOString() : null,
+      reviewReason: m.reviewReason ?? null,
+      reviewFlaggedAt: m.reviewFlaggedAt ? m.reviewFlaggedAt.toISOString() : null,
       createdAt: m.createdAt.toISOString(),
     };
   }

@@ -129,6 +129,7 @@ export enum MappingStatus {
   APPROVED = "APPROVED",
   OVERRIDDEN = "OVERRIDDEN",
   REJECTED = "REJECTED",
+  NEEDS_REVIEW = "NEEDS_REVIEW",
 }
 
 export enum ModelTier {
@@ -629,10 +630,114 @@ export interface FrameworkVersionDto {
   status: FrameworkVersionStatus;
   publisher?: string | null;
   effectiveDate?: string | null;
+  sourceUrl?: string | null;
+  retrievedAt?: string | null;
+  verifiedById?: string | null;
+  verifiedAt?: string | null;
+  checksum?: string | null;
+  supersedesVersionId?: string | null;
   provenance?: Record<string, any> | null;
   createdAt: string;
   updatedAt: string;
   referencesCount?: number;
+}
+
+export interface CreateDraftReferenceItemDto {
+  identifier: string;
+  title: string;
+  description?: string;
+  normativeText?: string;
+  type?: FrameworkReferenceType;
+  parentIdentifier?: string;
+  sortOrder?: number;
+}
+
+export interface CreateDraftFrameworkVersionDto {
+  version: string;
+  name?: string;
+  publisher?: string;
+  effectiveDate?: string;
+  sourceUrl?: string;
+  retrievedAt?: string;
+  verifiedById?: string;
+  verifiedAt?: string;
+  checksum?: string;
+  provenance?: Record<string, any>;
+  references: CreateDraftReferenceItemDto[];
+}
+
+export interface FrameworkVersionDiffItemDto {
+  identifier: string;
+  type: FrameworkReferenceType | string;
+  title: string;
+  description?: string | null;
+  normativeText?: string | null;
+  previousTitle?: string | null;
+  previousDescription?: string | null;
+  previousNormativeText?: string | null;
+  changedFields?: string[];
+  hash: string;
+  previousHash?: string;
+}
+
+export interface FrameworkVersionDiffDto {
+  frameworkId: string;
+  frameworkCode: FrameworkCode | string;
+  frameworkName: string;
+  versionA: { id: string; version: string; name: string; status: FrameworkVersionStatus | string };
+  versionB: { id: string; version: string; name: string; status: FrameworkVersionStatus | string };
+  counts: {
+    added: number;
+    removed: number;
+    changed: number;
+    unchanged: number;
+  };
+  added: FrameworkVersionDiffItemDto[];
+  removed: FrameworkVersionDiffItemDto[];
+  changed: FrameworkVersionDiffItemDto[];
+}
+
+export interface PublishFrameworkVersionResultDto {
+  publishedVersion: FrameworkVersionDto;
+  supersededVersionId: string | null;
+  diffCounts: {
+    added: number;
+    removed: number;
+    changed: number;
+    unchanged: number;
+  };
+  flaggedMappingsCount: number;
+  affectedOrganizationIds: string[];
+}
+
+export interface MappingReviewQueueItemDto {
+  id: string;
+  controlId: string;
+  controlName: string;
+  controlCategory?: string | null;
+  frameworkCode?: FrameworkCode | string | null;
+  frameworkName?: string | null;
+  frameworkVersionId?: string | null;
+  frameworkVersion?: string | null;
+  frameworkReferenceId?: string | null;
+  referenceIdentifier?: string | null;
+  referenceTitle?: string | null;
+  activeVersionId?: string | null;
+  activeVersion?: string | null;
+  suggestedTargetReferenceId?: string | null;
+  suggestedTargetReferenceTitle?: string | null;
+  status: MappingStatus;
+  reviewReason?: string | null;
+  reviewFlaggedAt?: string | null;
+  reviewedById?: string | null;
+  reviewedAt?: string | null;
+  createdAt: string;
+}
+
+export interface ResolveMappingReviewDto {
+  action: 'CONFIRM' | 'REMAP' | 'REJECT';
+  newFrameworkReferenceId?: string;
+  note?: string;
 }
 
 export interface FrameworkReferenceDto {
@@ -674,6 +779,8 @@ export interface ControlFrameworkMappingDto {
   status: MappingStatus;
   confidenceScore?: number | null;
   modelTier: ModelTier;
+  reviewReason?: string | null;
+  reviewFlaggedAt?: string | null;
   reviewedById?: string | null;
   reviewedAt?: string | null;
   createdAt: string;
