@@ -610,10 +610,10 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
         clauses={
           selectedFrameworkForClauses
             ? allClauses.filter(
-                (c) =>
-                  c.frameworkId === selectedFrameworkForClauses.id ||
-                  c.frameworkCode === selectedFrameworkForClauses.code
-              )
+              (c) =>
+                c.frameworkId === selectedFrameworkForClauses.id ||
+                c.frameworkCode === selectedFrameworkForClauses.code
+            )
             : []
         }
         loading={clausesLoading}
