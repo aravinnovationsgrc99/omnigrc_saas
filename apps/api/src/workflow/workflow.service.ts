@@ -17,6 +17,7 @@ import {
   AuditCheckResult,
   ControlEffectivenessStatus,
   FindingStatus,
+  isEffectivelyApproved,
 } from '@omnigrc/shared';
 
 const DOMAIN_CAPABILITY_MAP: Record<string, string> = {
@@ -94,9 +95,7 @@ export class WorkflowService {
         if (!c) throw new NotFoundException(`Control "${resourceId}" not found.`);
         resourceTitle = c.name;
         controlMappings = c.mappings || [];
-        const approvedMapping = controlMappings.find(
-          (m: any) => m.status === 'APPROVED' || m.status === 'OVERRIDDEN',
-        );
+        const approvedMapping = controlMappings.find((m: any) => isEffectivelyApproved(m.status));
         const primaryMapping = approvedMapping || controlMappings[0] || null;
         authoritativeStatus = primaryMapping?.status || 'UNMAPPED';
         frameworkRefId = primaryMapping?.frameworkReferenceId || null;
@@ -469,9 +468,7 @@ export class WorkflowService {
     let prerequisites: WorkflowPrerequisitesDto | null = null;
 
     if (normalizedType === 'CONTROL') {
-      const approvedMapping = controlMappings.find(
-        (m: any) => m.status === 'APPROVED' || m.status === 'OVERRIDDEN',
-      );
+      const approvedMapping = controlMappings.find((m: any) => isEffectivelyApproved(m.status));
       const isMapped = Boolean(
         approvedMapping &&
         frameworkReference &&

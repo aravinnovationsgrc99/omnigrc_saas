@@ -5,7 +5,15 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { FrameworkEntitlementsService } from '../frameworks/framework-entitlements.service';
 import { ResourceAuthorizationService, ResourceAuthContext } from '../auth/resource-authorization.service';
 import { CreateControlDto, UpdateControlDto, ControlQueryDto, SignOffMappingDto, CreateControlMappingDto } from './dto/controls.dto';
-import { ControlDto, PaginatedControlsDto, MappingStatus, ControlFrameworkMappingDto, FrameworkCode, NotificationType } from '@omnigrc/shared';
+import {
+  ControlDto,
+  PaginatedControlsDto,
+  MappingStatus,
+  ControlFrameworkMappingDto,
+  FrameworkCode,
+  NotificationType,
+  EFFECTIVE_APPROVED_MAPPING_STATUSES,
+} from '@omnigrc/shared';
 
 @Injectable()
 export class ControlsService {
@@ -166,7 +174,7 @@ export class ControlsService {
     const count = await this.prisma.controlFrameworkMapping.count({
       where: {
         control: { ...scopeWhere, deletedAt: null },
-        status: MappingStatus.APPROVED,
+        status: { in: [...EFFECTIVE_APPROVED_MAPPING_STATUSES] },
       },
     });
     return { count };

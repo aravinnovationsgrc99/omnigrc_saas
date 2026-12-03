@@ -919,5 +919,35 @@ describe('WorkflowService - Capability and Authorization Enforcement', () => {
       expect(lifecycle.nextAction?.targetView).toBe('evidence');
       expect(lifecycle.nextAction?.priority).toBe('CRITICAL');
     });
+
+    it('treats OVERRIDDEN mapping as effectively approved and NEEDS_REVIEW mapping as unsatisfied prerequisite', async () => {
+      prisma.frameworkReference.findFirst.mockResolvedValue({
+        id: 'ref-1',
+        identifier: 'A.5.1',
+        title: 'Information Security Policies',
+        frameworkVersionId: 'fv-1',
+        frameworkVersion: { frameworkId: 'fw-1', framework: { code: 'ISO27001' } },
+      });
+      prisma.control.findFirst.mockResolvedValue({
+        id: 'c-ov-1',
+        name: 'Override Control',
+        mappings: [{ id: 'm-ov', frameworkReferenceId: 'ref-1', status: 'OVERRIDDEN', frameworkReference: { id: 'ref-1', identifier: 'A.5.1', frameworkVersion: { framework: { code: 'ISO27001' } } } }],
+      });
+      prisma.controlEvidence.findMany.mockResolvedValue([
+        { evidence: { id: 'ev-1', title: 'Clean Proof', fileName: 'proof.pdf', scanStatus: EvidenceScanStatus.CLEAN, status: 'ACTIVE' } },
+      ]);
+      const okLifecycle = await service.getLifecycle('org-1', 'CONTROL', 'c-ov-1');
+      expect(okLifecycle.prerequisites?.items.find((i: any) => i.id === 'prereq-framework-mapping')?.isSatisfied).toBe(true);
+
+      prisma.control.findFirst.mockResolvedValue({
+        id: 'c-nr-1',
+        name: 'Needs Review Control',
+        mappings: [{ id: 'm-nr', frameworkReferenceId: 'ref-1', status: 'NEEDS_REVIEW' }],
+      });
+      const failLifecycle = await service.getLifecycle('org-1', 'CONTROL', 'c-nr-1');
+      const mappingItem = failLifecycle.prerequisites?.items.find((i: any) => i.id === 'prereq-framework-mapping');
+      expect(mappingItem?.isSatisfied).toBe(false);
+      expect(mappingItem?.reason).toContain('re-review');
+    });
   });
 });

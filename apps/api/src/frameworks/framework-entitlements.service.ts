@@ -220,6 +220,7 @@ export class FrameworkEntitlementsService {
     organizationId: string,
     signedEntitlements: Array<{ code: string; enabled: boolean; value?: any }>,
     expiresAtIso?: string,
+    licenseId?: string,
   ): Promise<void> {
     const frameworks = await this.prisma.framework.findMany();
     const expiresAt = expiresAtIso ? new Date(expiresAtIso) : null;
@@ -260,6 +261,7 @@ export class FrameworkEntitlementsService {
           data: {
             status: targetStatus,
             expiresAt,
+            ...(licenseId !== undefined ? { licenseId } : {}),
           },
         });
       } else {
@@ -268,6 +270,7 @@ export class FrameworkEntitlementsService {
             organizationId,
             frameworkId: fw.id,
             versionId: null,
+            licenseId: licenseId ?? null,
             status: targetStatus,
             expiresAt,
             source: 'ARAV_CONTROL_PLANE',

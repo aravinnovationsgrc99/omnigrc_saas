@@ -215,7 +215,7 @@ describe('ControlImportService', () => {
     expect(res.suggestions[0].sourceLocation).toContain('PDF');
   });
 
-  it('should persist accepted controls and mappings into the database', async () => {
+  it('should persist accepted controls and force AI-derived import mappings to SUGGESTED (never auto-approved)', async () => {
     const persistDto = {
       controls: [
         {
@@ -223,7 +223,7 @@ describe('ControlImportService', () => {
           description: 'AES-256 for all stored data',
           category: 'Cryptography',
           frameworkReferenceId: 'ref-a824',
-          status: MappingStatus.APPROVED,
+          status: MappingStatus.APPROVED, // Even if client passes APPROVED on AI import, must persist SUGGESTED
         },
         {
           name: 'Standalone Access Control',
@@ -238,7 +238,14 @@ describe('ControlImportService', () => {
     expect(res.createdCount).toBe(2);
     expect(res.mappedCount).toBe(1);
     expect(prisma.control.create).toHaveBeenCalledTimes(2);
-    expect(prisma.controlFrameworkMapping.create).toHaveBeenCalledTimes(1);
+    expect(prisma.controlFrameworkMapping.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        frameworkReferenceId: 'ref-a824',
+        status: MappingStatus.SUGGESTED,
+        reviewedById: null,
+        reviewedAt: null,
+      }),
+    });
     expect(auditLogsService.log).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'CONTROL_CREATED',
@@ -249,6 +256,9 @@ describe('ControlImportService', () => {
       expect.objectContaining({
         action: 'CONTROL_MAPPING_CREATED',
         organizationId: 'org-1',
+        metadata: expect.objectContaining({
+          status: MappingStatus.SUGGESTED,
+        }),
       }),
     );
   });

@@ -252,7 +252,7 @@ export function ControlImportModal({
         category: i.editedCategory.trim() || undefined,
         frameworkReferenceId:
           i.action === 'MAP' ? i.suggestion.suggestedFrameworkReferenceId : undefined,
-        status: i.action === 'MAP' ? MappingStatus.APPROVED : undefined,
+        status: i.action === 'MAP' ? MappingStatus.SUGGESTED : undefined,
       })),
     };
 
@@ -263,9 +263,9 @@ export function ControlImportModal({
       });
 
       showToast(
-        `Imported ${res.createdCount} custom controls (${res.mappedCount} mapped to ${
+        `Imported ${res.createdCount} custom controls (${res.mappedCount} saved as SUGGESTED mappings for ${
           frameworks.find((f) => f.id === selectedFrameworkId)?.code || 'framework'
-        }).`,
+        } — approve in Control Mapping).`,
       );
       onSuccess();
       onClose();

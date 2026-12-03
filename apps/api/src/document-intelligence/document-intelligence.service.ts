@@ -403,21 +403,29 @@ export class DocumentIntelligenceService {
 
       await this.frameworkEntitlementsService.assertEntitled(organizationId, ref.frameworkVersion.frameworkId, ref.frameworkVersionId);
 
-      // Create or update authoritative mapping with human sign-off status (APPROVED)
+      // Require explicit human controlId + frameworkReferenceId for immediate APPROVED sign-off;
+      // raw AI suggestion fallbacks persist strictly as SUGGESTED without reviewer stamp.
+      const isExplicitHumanTarget = Boolean(dto?.controlId && dto?.frameworkReferenceId);
+      const targetStatus =
+        isExplicitHumanTarget && dto?.approveMapping !== false
+          ? MappingStatus.APPROVED
+          : MappingStatus.SUGGESTED;
+      const now = new Date();
+
       const mapping = await this.prisma.controlFrameworkMapping.upsert({
         where: { controlId_frameworkReferenceId: { controlId: targetControlId, frameworkReferenceId: targetRefId } },
         create: {
           controlId: targetControlId,
           frameworkReferenceId: targetRefId,
-          status: MappingStatus.APPROVED,
+          status: targetStatus,
           confidenceScore: finding.aiConfidence === 'HIGH' ? 0.95 : 0.8,
-          reviewedById: userId,
-          reviewedAt: new Date(),
+          reviewedById: targetStatus === MappingStatus.APPROVED ? userId : null,
+          reviewedAt: targetStatus === MappingStatus.APPROVED ? now : null,
         },
         update: {
-          status: MappingStatus.APPROVED,
-          reviewedById: userId,
-          reviewedAt: new Date(),
+          status: targetStatus,
+          reviewedById: targetStatus === MappingStatus.APPROVED ? userId : null,
+          reviewedAt: targetStatus === MappingStatus.APPROVED ? now : null,
         },
       });
       createdRecordId = mapping.id;

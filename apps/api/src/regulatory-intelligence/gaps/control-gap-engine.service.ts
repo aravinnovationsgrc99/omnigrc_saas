@@ -10,6 +10,7 @@ import {
   ObligationConfidence,
   TaskStatus,
 } from '@prisma/client';
+import { isEffectivelyApproved } from '@omnigrc/shared';
 
 export interface EvaluatedControlRecord {
   id: string;
@@ -106,7 +107,7 @@ export class ControlGapEngineService {
     };
 
     // 1. Case: No approved control mapping exists
-    if (!mapping || mapping.status !== MappingStatus.APPROVED) {
+    if (!mapping || !isEffectivelyApproved(mapping.status)) {
       return {
         gapOutcome: ControlGapOutcome.NO_MAPPING,
         evidenceOutcome: EvidenceSufficiencyOutcome.NOT_ASSESSED,

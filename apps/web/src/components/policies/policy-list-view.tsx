@@ -48,6 +48,7 @@ import {
   PolicyControlAssociationDto,
   PaginatedPolicyControlAssociationsDto,
   ControlDto,
+  isEffectivelyApproved,
 } from '@omnigrc/shared';
 import { useToast } from '@/context/toast-context';
 import { PolicyEditor } from './policy-editor';
@@ -2922,7 +2923,7 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
                               <span className="font-semibold text-slate-900">{mc.controlName}</span>
                               <span
                                 className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                                  mc.status === MappingStatus.APPROVED
+                                  isEffectivelyApproved(mc.status)
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : 'bg-slate-100 text-slate-700'
                                 }`}

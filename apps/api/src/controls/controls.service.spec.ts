@@ -354,5 +354,23 @@ describe('ControlsService', () => {
         }),
       );
     });
+
+    it('getApprovedCount counts APPROVED and OVERRIDDEN using shared EFFECTIVE_APPROVED_MAPPING_STATUSES (excludes NEEDS_REVIEW)', async () => {
+      prisma.controlFrameworkMapping.count = jest.fn().mockResolvedValue(3);
+
+      const res = await service.getApprovedCount({
+        organizationId: 'org-1',
+        userId: 'user-1',
+        role: Role.ADMIN,
+      });
+
+      expect(res).toEqual({ count: 3 });
+      expect(prisma.controlFrameworkMapping.count).toHaveBeenCalledWith({
+        where: {
+          control: { organizationId: 'org-1', deletedAt: null },
+          status: { in: ['APPROVED', 'OVERRIDDEN'] },
+        },
+      });
+    });
   });
 });

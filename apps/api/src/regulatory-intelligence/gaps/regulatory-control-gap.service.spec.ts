@@ -193,6 +193,13 @@ describe('RegulatoryControlGapService (Lifecycle, Tenancy & Audit)', () => {
 
       expect(res.gapOutcome).toBe(ControlGapOutcome.IMPLEMENTED);
       expect(res.evidenceOutcome).toBe(EvidenceSufficiencyOutcome.SUFFICIENT);
+      expect(mockPrisma.regulatoryObligationControlMapping.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            status: { in: ['APPROVED', 'OVERRIDDEN'] },
+          }),
+        }),
+      );
     });
 
     it('should return existing assessment idempotently when outcomes are unchanged and not forced', async () => {

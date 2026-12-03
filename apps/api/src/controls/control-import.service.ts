@@ -313,14 +313,17 @@ export class ControlImportService {
         },
       });
 
-      // 2. Create Mapping if accepted
+      // 2. Persist AI-derived import mapping as SUGGESTED until explicit human governance sign-off
       if (item.frameworkReferenceId) {
         try {
           const mapping = await this.prisma.controlFrameworkMapping.create({
             data: {
               controlId: control.id,
               frameworkReferenceId: item.frameworkReferenceId,
-              status: item.status || MappingStatus.APPROVED,
+              status: MappingStatus.SUGGESTED,
+              confidenceScore: (item as any).confidenceScore ?? null,
+              reviewedById: null,
+              reviewedAt: null,
             },
           });
           mappedCount++;

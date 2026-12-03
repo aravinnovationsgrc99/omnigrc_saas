@@ -13,6 +13,7 @@ import {
   Prisma,
   RegulatoryObligationStatus,
 } from '@prisma/client';
+import { EFFECTIVE_APPROVED_MAPPING_STATUSES } from '@omnigrc/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
 import {
@@ -78,7 +79,7 @@ export class RegulatoryControlGapService {
       where: {
         organizationId,
         obligationId,
-        status: MappingStatus.APPROVED,
+        status: { in: [...EFFECTIVE_APPROVED_MAPPING_STATUSES] as MappingStatus[] },
       },
       include: {
         control: {

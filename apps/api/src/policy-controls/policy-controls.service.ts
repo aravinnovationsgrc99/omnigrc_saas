@@ -4,6 +4,7 @@ import { ResourceAuthorizationService, ResourceAuthContext } from '../auth/resou
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import {
   MappingStatus,
+  EFFECTIVE_APPROVED_MAPPING_STATUSES,
   PolicyControlAssociationDto,
   ControlPolicyAssociationDto,
   PaginatedPolicyControlAssociationsDto,
@@ -78,7 +79,7 @@ export class PolicyControlsService {
             include: {
               mappings: {
                 where: {
-                  status: { in: [MappingStatus.APPROVED, MappingStatus.OVERRIDDEN] },
+                  status: { in: [...EFFECTIVE_APPROVED_MAPPING_STATUSES] },
                 },
                 include: {
                   frameworkReference: {
@@ -297,7 +298,7 @@ export class PolicyControlsService {
             include: {
               mappings: {
                 where: {
-                  status: { in: [MappingStatus.APPROVED, MappingStatus.OVERRIDDEN] },
+                  status: { in: [...EFFECTIVE_APPROVED_MAPPING_STATUSES] },
                 },
                 include: {
                   frameworkReference: {
@@ -426,7 +427,7 @@ export class PolicyControlsService {
             include: {
               mappings: {
                 where: {
-                  status: { in: [MappingStatus.APPROVED, MappingStatus.OVERRIDDEN] },
+                  status: { in: [...EFFECTIVE_APPROVED_MAPPING_STATUSES] },
                 },
                 include: {
                   frameworkReference: {

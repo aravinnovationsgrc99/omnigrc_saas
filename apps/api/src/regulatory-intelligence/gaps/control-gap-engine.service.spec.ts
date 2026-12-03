@@ -56,16 +56,25 @@ describe('ControlGapEngineService (Deterministic Gap & Evidence Logic)', () => {
       expect(res.gapRationale).toContain('has no approved internal control mapping');
     });
 
-    it('should determine NO_MAPPING when mapping exists but status is SUGGESTED or REJECTED', () => {
-      const suggestedMapping: EvaluatedMappingRecord = {
-        ...baseMapping,
-        status: MappingStatus.SUGGESTED,
-      };
+    it('should determine NO_MAPPING when mapping exists but status is SUGGESTED, REJECTED, or NEEDS_REVIEW', () => {
+      for (const status of [MappingStatus.SUGGESTED, MappingStatus.REJECTED, (MappingStatus as any).NEEDS_REVIEW || 'NEEDS_REVIEW']) {
+        const res = engine.evaluateGapAndSufficiency(
+          baseObligation,
+          { ...baseMapping, status },
+          baseControl,
+        );
+        expect(res.gapOutcome).toBe(ControlGapOutcome.NO_MAPPING);
+        expect(res.ruleMatched).toBe('NO_APPROVED_CONTROL_MAPPING');
+      }
+    });
 
-      const res = engine.evaluateGapAndSufficiency(baseObligation, suggestedMapping, baseControl);
-
-      expect(res.gapOutcome).toBe(ControlGapOutcome.NO_MAPPING);
-      expect(res.ruleMatched).toBe('NO_APPROVED_CONTROL_MAPPING');
+    it('should accept OVERRIDDEN mapping via shared isEffectivelyApproved helper', () => {
+      const res = engine.evaluateGapAndSufficiency(
+        baseObligation,
+        { ...baseMapping, status: MappingStatus.OVERRIDDEN },
+        baseControl,
+      );
+      expect(res.gapOutcome).not.toBe(ControlGapOutcome.NO_MAPPING);
     });
 
     it('should determine CONTROL_INELIGIBLE when approved control has been soft-deleted', () => {

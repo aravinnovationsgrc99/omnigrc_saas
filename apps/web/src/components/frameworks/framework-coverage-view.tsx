@@ -7,6 +7,7 @@ import {
   FrameworkCoverageResultDto,
   FrameworkReferenceCoverageDto,
   CoverageStatus,
+  isEffectivelyApproved,
 } from '@omnigrc/shared';
 import {
   ShieldCheck,
@@ -869,7 +870,7 @@ export function FrameworkCoverageView() {
                                   <div className="flex items-center gap-2 flex-wrap">
                                     {/* Mapping Status Badge */}
                                     <span
-                                      className={`font-semibold px-2 py-0.5 rounded text-[10px] ${c.mappingStatus === 'APPROVED' || c.mappingStatus === 'OVERRIDDEN'
+                                      className={`font-semibold px-2 py-0.5 rounded text-[10px] ${isEffectivelyApproved(c.mappingStatus)
                                         ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                                         : c.mappingStatus === 'NEEDS_REVIEW'
                                         ? 'bg-rose-100 text-rose-800 border border-rose-200'

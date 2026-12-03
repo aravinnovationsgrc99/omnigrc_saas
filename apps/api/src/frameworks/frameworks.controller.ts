@@ -22,7 +22,9 @@ import {
   FrameworkItemDto,
   FrameworkVersionDto,
   FrameworkVersionDiffDto,
+  PublishFrameworkVersionDto,
   PublishFrameworkVersionResultDto,
+  RollbackPublishResultDto,
   PreviewPublishResultDto,
   CreateDraftFrameworkVersionDto,
   MappingReviewQueueItemDto,
@@ -147,8 +149,13 @@ export class FrameworksController {
   async previewPublish(
     @Param('idOrCode') idOrCode: string,
     @Param('versionId') versionId: string,
+    @Body() dto?: PublishFrameworkVersionDto,
   ): Promise<PreviewPublishResultDto> {
-    return this.frameworksService.previewPublish(versionId, idOrCode);
+    return this.frameworksService.previewPublish(
+      versionId,
+      idOrCode,
+      dto?.carryEntitlements !== false,
+    );
   }
 
   @Post(':idOrCode/versions/:versionId/publish')
@@ -157,9 +164,26 @@ export class FrameworksController {
   async publishVersion(
     @Param('idOrCode') idOrCode: string,
     @Param('versionId') versionId: string,
+    @Body() dto: PublishFrameworkVersionDto,
     @Req() req: any,
   ): Promise<PublishFrameworkVersionResultDto> {
-    return this.frameworksService.publishVersion(idOrCode, versionId, req?.platformOperator);
+    return this.frameworksService.publishVersion(
+      idOrCode,
+      versionId,
+      dto || {},
+      req?.platformOperator,
+    );
+  }
+
+  @Post(':idOrCode/versions/:versionId/rollback')
+  @BypassLicenseCheck()
+  @UseGuards(PlatformOperatorGuard)
+  async rollbackPublish(
+    @Param('idOrCode') idOrCode: string,
+    @Param('versionId') versionId: string,
+    @Req() req: any,
+  ): Promise<RollbackPublishResultDto> {
+    return this.frameworksService.rollbackPublish(versionId, idOrCode, req?.platformOperator);
   }
 
   @Post(':idOrCode/versions/:versionId/retire')

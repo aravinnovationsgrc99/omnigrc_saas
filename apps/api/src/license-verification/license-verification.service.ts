@@ -199,6 +199,7 @@ export class LicenseVerificationService {
         organizationId,
         payload.entitlements,
         payload.expiresAt,
+        payload.licenseId,
       );
     }
 

@@ -16,6 +16,7 @@ import {
   FindingStatus,
   ReferenceTestingSummaryDto,
   MappedControlSummaryDto,
+  isEffectivelyApproved,
 } from '@omnigrc/shared';
 
 @Injectable()
@@ -289,13 +290,9 @@ export class FrameworkCoverageService {
         return false;
       });
 
-      // Filter non-rejected mappings; NEEDS_REVIEW is explicitly excluded from approved/valid mappings
+      // Filter non-rejected mappings; NEEDS_REVIEW is explicitly excluded via shared isEffectivelyApproved
       const activeMappings = matchingMappings.filter((m) => m.status !== MappingStatus.REJECTED);
-      const validHumanMappings = activeMappings.filter(
-        (m) =>
-          m.status !== MappingStatus.NEEDS_REVIEW &&
-          (m.status === MappingStatus.APPROVED || m.status === MappingStatus.OVERRIDDEN),
-      );
+      const validHumanMappings = activeMappings.filter((m) => isEffectivelyApproved(m.status));
 
       // Collect mapped controls with operational testing posture
       const mappedControls: MappedControlSummaryDto[] = activeMappings.map((m) => {

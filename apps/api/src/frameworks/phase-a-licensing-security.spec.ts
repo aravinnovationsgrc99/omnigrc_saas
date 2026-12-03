@@ -1,22 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ForbiddenException, BadRequestException } from '@nestjs/common';
-import { AppModule } from '../app.module';
+import { ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { LicenseVerificationService } from '../license-verification/license-verification.service';
 import { FrameworkEntitlementsService } from './framework-entitlements.service';
-import {
-  generateDevSignedLicenseArtifact,
-  EntitlementStatus,
-  SignedLicenseArtifact,
-  jcsCanonicalize,
-} from '@omnigrc/shared';
-import * as crypto from 'crypto';
+import { TenantContext } from '../tenant/tenant.context';
+import { generateDevSignedLicenseArtifact, FrameworkCode } from '@omnigrc/shared';
 
 describe('Phase A — Licensing Reconciliation & Supabase Security Remediation Suite', () => {
-  jest.setTimeout(60000);
+  jest.setTimeout(30000);
 
-  let app: INestApplication;
-  let prisma: PrismaService;
   let licenseVerificationService: LicenseVerificationService;
   let frameworkEntitlementsService: FrameworkEntitlementsService;
 
@@ -26,84 +18,145 @@ describe('Phase A — Licensing Reconciliation & Supabase Security Remediation S
   const DEPLOY_A_ID = 'deploy-org-a-cp-001';
   const DEPLOY_B_ID = 'deploy-org-b-cp-002';
 
-  beforeAll(async () => {
+  const frameworksCatalog = [
+    { id: 'fw-iso27001', code: FrameworkCode.ISO27001, name: 'ISO/IEC 27001:2022' },
+    { id: 'fw-soc2', code: FrameworkCode.SOC2, name: 'SOC 2 Type II' },
+    { id: 'fw-gdpr', code: FrameworkCode.GDPR, name: 'EU GDPR' },
+    { id: 'fw-dpdp', code: FrameworkCode.DPDP, name: 'India DPDP 2023' },
+    { id: 'fw-iso42001', code: FrameworkCode.ISO42001, name: 'ISO/IEC 42001:2023' },
+    { id: 'fw-hipaa', code: FrameworkCode.HIPAA, name: 'HIPAA Security Rule' },
+  ];
+
+  let entitlementRows: any[] = [];
+  let systemLicenseStateRows: any[] = [];
+  const deploymentRows = [
+    { id: 'dep-a', organizationId: ORG_A_ID, controlPlaneDeploymentId: DEPLOY_A_ID },
+    { id: 'dep-b', organizationId: ORG_B_ID, controlPlaneDeploymentId: DEPLOY_B_ID },
+  ];
+
+  const enforceTenantContext = (model: string) => {
+    if (!TenantContext.getOrganizationId() && !TenantContext.isSystemContext()) {
+      throw new ForbiddenException(
+        `Tenant context missing: access to tenant-scoped model "${model}" denied.`,
+      );
+    }
+  };
+
+  beforeAll(() => {
     process.env.ENFORCE_LICENSE_IN_TEST = 'true';
+  });
+
+  afterAll(() => {
+    delete process.env.ENFORCE_LICENSE_IN_TEST;
+  });
+
+  beforeEach(async () => {
+    entitlementRows = [];
+    systemLicenseStateRows = [];
+
+    const mockPrisma: any = {
+      framework: {
+        findMany: jest.fn(async () => frameworksCatalog),
+        findFirst: jest.fn(async ({ where }: any) => {
+          if (where?.OR) {
+            return (
+              frameworksCatalog.find((f) =>
+                where.OR.some((c: any) => (c.id && f.id === c.id) || (c.code && f.code === c.code)),
+              ) || null
+            );
+          }
+          return frameworksCatalog.find((f) => f.id === where?.id || f.code === where?.code) || null;
+        }),
+      },
+      deployment: {
+        findFirst: jest.fn(async ({ where }: any) =>
+          deploymentRows.find((d) => d.organizationId === where?.organizationId) || null,
+        ),
+      },
+      systemLicenseState: {
+        findFirst: jest.fn(async ({ where }: any) => {
+          enforceTenantContext('SystemLicenseState');
+          return systemLicenseStateRows.find((s) => s.organizationId === where?.organizationId) || null;
+        }),
+        findUnique: jest.fn(async ({ where }: any) => {
+          enforceTenantContext('SystemLicenseState');
+          if (where?.organizationId) {
+            return systemLicenseStateRows.find((s) => s.organizationId === where.organizationId) || null;
+          }
+          return systemLicenseStateRows.find((s) => s.id === where?.id) || null;
+        }),
+        create: jest.fn(async ({ data }: any) => {
+          enforceTenantContext('SystemLicenseState');
+          const created = { id: `lic-state-${systemLicenseStateRows.length + 1}`, ...data };
+          systemLicenseStateRows.push(created);
+          return created;
+        }),
+        update: jest.fn(async ({ where, data }: any) => {
+          enforceTenantContext('SystemLicenseState');
+          const row = systemLicenseStateRows.find((s) => s.id === where?.id || s.organizationId === where?.organizationId);
+          if (row) Object.assign(row, data);
+          return row;
+        }),
+        upsert: jest.fn(async ({ where, create, update }: any) => {
+          enforceTenantContext('SystemLicenseState');
+          const idx = systemLicenseStateRows.findIndex((s) => s.organizationId === where?.organizationId);
+          if (idx >= 0) {
+            systemLicenseStateRows[idx] = { ...systemLicenseStateRows[idx], ...update };
+            return systemLicenseStateRows[idx];
+          }
+          const created = { id: `lic-state-${systemLicenseStateRows.length + 1}`, ...create };
+          systemLicenseStateRows.push(created);
+          return created;
+        }),
+      },
+      organizationFrameworkEntitlement: {
+        findMany: jest.fn(async ({ where }: any) => {
+          enforceTenantContext('OrganizationFrameworkEntitlement');
+          return entitlementRows.filter(
+            (e) =>
+              (!where?.organizationId || e.organizationId === where.organizationId) &&
+              (!where?.frameworkId || e.frameworkId === where.frameworkId),
+          );
+        }),
+        findFirst: jest.fn(async ({ where }: any) => {
+          enforceTenantContext('OrganizationFrameworkEntitlement');
+          return (
+            entitlementRows.find(
+              (e) =>
+                (!where?.organizationId || e.organizationId === where.organizationId) &&
+                (!where?.frameworkId || e.frameworkId === where.frameworkId) &&
+                (where?.versionId === undefined || e.versionId === where.versionId),
+            ) || null
+          );
+        }),
+        create: jest.fn(async ({ data }: any) => {
+          enforceTenantContext('OrganizationFrameworkEntitlement');
+          const row = { id: `ent-${entitlementRows.length + 1}`, ...data };
+          entitlementRows.push(row);
+          return row;
+        }),
+        update: jest.fn(async ({ where, data }: any) => {
+          enforceTenantContext('OrganizationFrameworkEntitlement');
+          const row = entitlementRows.find((e) => e.id === where.id);
+          if (row) Object.assign(row, data);
+          return row;
+        }),
+      },
+    };
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
+      providers: [
+        FrameworkEntitlementsService,
+        LicenseVerificationService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
-    await app.init();
-
-    prisma = app.get(PrismaService);
-    licenseVerificationService = app.get(LicenseVerificationService);
-    frameworkEntitlementsService = app.get(FrameworkEntitlementsService);
-
-    // Clean up test orgs if needed
-    await prisma.organizationFrameworkEntitlement.deleteMany({
-      where: { organizationId: { in: [ORG_A_ID, ORG_B_ID] } },
-    });
-    await prisma.systemLicenseState.deleteMany({
-      where: { organizationId: { in: [ORG_A_ID, ORG_B_ID] } },
-    });
-    await prisma.deployment.deleteMany({
-      where: { controlPlaneDeploymentId: { in: [DEPLOY_A_ID, DEPLOY_B_ID] } },
-    });
-    await prisma.organization.deleteMany({
-      where: { id: { in: [ORG_A_ID, ORG_B_ID] } },
-    });
-
-    // Create Org A and Org B in DB
-    await prisma.organization.create({
-      data: {
-        id: ORG_A_ID,
-        name: 'Org A (Alpha Enterprises)',
-        deployment: {
-          create: {
-            controlPlaneDeploymentId: DEPLOY_A_ID,
-            modelType: 'SAAS_MULTI_TENANT',
-          },
-        },
-      },
-    });
-
-    await prisma.organization.create({
-      data: {
-        id: ORG_B_ID,
-        name: 'Org B (Beta Solutions)',
-        deployment: {
-          create: {
-            controlPlaneDeploymentId: DEPLOY_B_ID,
-            modelType: 'SAAS_MULTI_TENANT',
-          },
-        },
-      },
-    });
+    licenseVerificationService = moduleFixture.get(LicenseVerificationService);
+    frameworkEntitlementsService = moduleFixture.get(FrameworkEntitlementsService);
   });
 
-  afterAll(async () => {
-    if (prisma) {
-      await prisma.organizationFrameworkEntitlement.deleteMany({
-        where: { organizationId: { in: [ORG_A_ID, ORG_B_ID] } },
-      });
-      await prisma.systemLicenseState.deleteMany({
-        where: { organizationId: { in: [ORG_A_ID, ORG_B_ID] } },
-      });
-      await prisma.deployment.deleteMany({
-        where: { controlPlaneDeploymentId: { in: [DEPLOY_A_ID, DEPLOY_B_ID] } },
-      });
-      await prisma.organization.deleteMany({
-        where: { id: { in: [ORG_A_ID, ORG_B_ID] } },
-      });
-    }
-    delete process.env.ENFORCE_LICENSE_IN_TEST;
-    if (app) {
-      await app.close();
-    }
-  });
-
-  describe('1. Control Plane ↔ Data Plane Licensing Reconciliation', () => {
+  describe('1. Control Plane <-> Data Plane Licensing Reconciliation', () => {
     it('Org A: Reconcile signed Ed25519 artifact (ISO27001=true, SOC2=true, HIPAA=true)', async () => {
       const artifactA = generateDevSignedLicenseArtifact({
         deploymentId: DEPLOY_A_ID,
@@ -116,17 +169,17 @@ describe('Phase A — Licensing Reconciliation & Supabase Security Remediation S
         ],
       });
 
-      await licenseVerificationService.saveVerifiedStateForOrganization(ORG_A_ID, DEPLOY_A_ID, artifactA);
+      await TenantContext.run({ organizationId: ORG_A_ID }, async () => {
+        await licenseVerificationService.saveVerifiedStateForOrganization(ORG_A_ID, DEPLOY_A_ID, artifactA);
 
-      // Verify Org A entitlement projections
-      expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'ISO27001')).toBe(true);
-      expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'SOC2')).toBe(true);
-      expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'HIPAA')).toBe(true);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'ISO27001')).toBe(true);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'SOC2')).toBe(true);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'HIPAA')).toBe(true);
 
-      // Unentitled frameworks for Org A MUST be false
-      expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'GDPR')).toBe(false);
-      expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'DPDP')).toBe(false);
-      expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'ISO42001')).toBe(false);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'GDPR')).toBe(false);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'DPDP')).toBe(false);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'ISO42001')).toBe(false);
+      });
     });
 
     it('Org B: Reconcile signed Ed25519 artifact (ISO27001=true, SOC2=true, NIST_CSF=true)', async () => {
@@ -141,18 +194,16 @@ describe('Phase A — Licensing Reconciliation & Supabase Security Remediation S
         ],
       });
 
-      await licenseVerificationService.saveVerifiedStateForOrganization(ORG_B_ID, DEPLOY_B_ID, artifactB);
+      await TenantContext.run({ organizationId: ORG_B_ID }, async () => {
+        await licenseVerificationService.saveVerifiedStateForOrganization(ORG_B_ID, DEPLOY_B_ID, artifactB);
 
-      // Verify Org B entitlement projections
-      expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'ISO27001')).toBe(true);
-      expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'SOC2')).toBe(true);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'ISO27001')).toBe(true);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'SOC2')).toBe(true);
 
-      // Unentitled frameworks for Org B MUST be false
-      expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'HIPAA')).toBe(false);
-      expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'GDPR')).toBe(false);
-
-      // NIST_CSF is not in Data Plane catalog -> return false
-      expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'NIST_CSF')).toBe(false);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'HIPAA')).toBe(false);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'GDPR')).toBe(false);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_B_ID, 'NIST_CSF')).toBe(false);
+      });
     });
 
     it('Tenant Isolation: Org A signed artifact rejected when submitted for Org B', async () => {
@@ -161,9 +212,11 @@ describe('Phase A — Licensing Reconciliation & Supabase Security Remediation S
         organizationId: ORG_A_ID,
       });
 
-      await expect(
-        licenseVerificationService.saveVerifiedStateForOrganization(ORG_B_ID, DEPLOY_B_ID, artifactA),
-      ).rejects.toThrow(BadRequestException);
+      await TenantContext.run({ organizationId: ORG_B_ID }, async () => {
+        await expect(
+          licenseVerificationService.saveVerifiedStateForOrganization(ORG_B_ID, DEPLOY_B_ID, artifactA),
+        ).rejects.toThrow(BadRequestException);
+      });
     });
 
     it('Signature Protection: Reject tampered signed license artifact', () => {
@@ -172,7 +225,6 @@ describe('Phase A — Licensing Reconciliation & Supabase Security Remediation S
         organizationId: ORG_A_ID,
       });
 
-      // Tamper with payload
       artifact.payload.organizationId = ORG_B_ID;
 
       expect(() => licenseVerificationService.verifyArtifact(artifact)).toThrow(/signature verification failed/i);
@@ -188,12 +240,13 @@ describe('Phase A — Licensing Reconciliation & Supabase Security Remediation S
         entitlements: [{ code: 'ISO27001', name: 'ISO 27001', enabled: true }],
       });
 
-      await licenseVerificationService.saveVerifiedStateForOrganization(ORG_A_ID, DEPLOY_A_ID, expiredArtifact);
+      await TenantContext.run({ organizationId: ORG_A_ID }, async () => {
+        await licenseVerificationService.saveVerifiedStateForOrganization(ORG_A_ID, DEPLOY_A_ID, expiredArtifact);
 
-      const status = await licenseVerificationService.getEvaluatedStateForOrganization(ORG_A_ID);
-      expect(status.state).toBe('EXPIRED');
-
-      expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'ISO27001')).toBe(false);
+        const status = await licenseVerificationService.getEvaluatedStateForOrganization(ORG_A_ID);
+        expect(status.state).toBe('EXPIRED');
+        expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'ISO27001')).toBe(false);
+      });
     });
 
     it('Revoked/Disabled Entitlement: Setting enabled=false produces REVOKED status and denies access', async () => {
@@ -204,9 +257,11 @@ describe('Phase A — Licensing Reconciliation & Supabase Security Remediation S
         entitlements: [{ code: 'SOC2', name: 'SOC 2', enabled: false }],
       });
 
-      await licenseVerificationService.saveVerifiedStateForOrganization(ORG_A_ID, DEPLOY_A_ID, disabledArtifact);
+      await TenantContext.run({ organizationId: ORG_A_ID }, async () => {
+        await licenseVerificationService.saveVerifiedStateForOrganization(ORG_A_ID, DEPLOY_A_ID, disabledArtifact);
 
-      expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'SOC2')).toBe(false);
+        expect(await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'SOC2')).toBe(false);
+      });
     });
   });
 
@@ -217,8 +272,10 @@ describe('Phase A — Licensing Reconciliation & Supabase Security Remediation S
       process.env.NODE_ENV = 'development';
 
       try {
-        const entitled = await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'GDPR');
-        expect(entitled).toBe(false);
+        await TenantContext.run({ organizationId: ORG_A_ID }, async () => {
+          const entitled = await frameworkEntitlementsService.isEntitled(ORG_A_ID, 'GDPR');
+          expect(entitled).toBe(false);
+        });
       } finally {
         process.env.NODE_ENV = originalNodeEnv;
         process.env.ENFORCE_LICENSE_IN_TEST = 'true';

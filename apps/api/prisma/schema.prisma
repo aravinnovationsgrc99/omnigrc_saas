@@ -553,6 +553,7 @@ model FrameworkVersion {
   supersededBy      FrameworkVersion[]                 @relation("FrameworkVersionSupersedes")
   references        FrameworkReference[]
   entitlements      OrganizationFrameworkEntitlement[]
+  publishImpacts    FrameworkVersionPublishImpact[]
   documentAnalyses  DocumentAnalysis[]
   auditPlans        AuditPlan[]
 
@@ -568,6 +569,7 @@ model OrganizationFrameworkEntitlement {
   organizationId String
   frameworkId    String
   versionId      String?
+  licenseId      String?
   status         EntitlementStatus @default(DRAFT)
   grantedAt      DateTime          @default(now())
   expiresAt      DateTime?
@@ -586,6 +588,29 @@ model OrganizationFrameworkEntitlement {
   @@index([versionId])
   @@index([status])
   @@map("organization_framework_entitlements")
+}
+
+model FrameworkVersionPublishImpact {
+  id                  String    @id @default(uuid())
+  frameworkId         String
+  frameworkVersionId  String
+  previousVersionId   String?
+  status              String    @default("PREVIEWED")
+  previewChecksum     String
+  previewedAt         DateTime?
+  publishedAt         DateTime?
+  rolledBackAt        DateTime?
+  carryEntitlements   Boolean   @default(true)
+  impactedRecordsJson Json?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  frameworkVersion FrameworkVersion @relation(fields: [frameworkVersionId], references: [id], onDelete: Cascade)
+
+  @@unique([frameworkVersionId, status])
+  @@index([frameworkId, frameworkVersionId])
+  @@index([status])
+  @@map("framework_version_publish_impacts")
 }
 
 model FrameworkReference {

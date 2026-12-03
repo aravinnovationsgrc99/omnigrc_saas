@@ -132,6 +132,15 @@ export enum MappingStatus {
   NEEDS_REVIEW = "NEEDS_REVIEW",
 }
 
+export const EFFECTIVE_APPROVED_MAPPING_STATUSES = [
+  MappingStatus.APPROVED,
+  MappingStatus.OVERRIDDEN,
+] as const;
+
+export function isEffectivelyApproved(status?: MappingStatus | string | null): boolean {
+  return status === MappingStatus.APPROVED || status === MappingStatus.OVERRIDDEN;
+}
+
 export enum ModelTier {
   TIER_1 = "TIER_1",
   TIER_2 = "TIER_2",
@@ -697,6 +706,10 @@ export interface FrameworkVersionDiffDto {
   changed: FrameworkVersionDiffItemDto[];
 }
 
+export interface PublishFrameworkVersionDto {
+  carryEntitlements?: boolean;
+}
+
 export interface PublishFrameworkVersionResultDto {
   publishedVersion: FrameworkVersionDto;
   supersededVersionId: string | null;
@@ -708,6 +721,16 @@ export interface PublishFrameworkVersionResultDto {
   };
   repointedMappingsCount?: number;
   flaggedMappingsCount: number;
+  carriedEntitlementsCount?: number;
+  affectedOrganizationIds: string[];
+}
+
+export interface RollbackPublishResultDto {
+  rolledBackVersion: FrameworkVersionDto;
+  restoredActiveVersionId: string | null;
+  restoredMappingsCount: number;
+  clearedFlagsCount: number;
+  revokedEntitlementsCount: number;
   affectedOrganizationIds: string[];
 }
 
@@ -716,6 +739,7 @@ export interface PreviewPublishOrganizationImpactDto {
   repointCount: number;
   flagCount: number;
   untouchedCount: number;
+  carryEntitlementCount?: number;
 }
 
 export interface PreviewPublishResultDto {

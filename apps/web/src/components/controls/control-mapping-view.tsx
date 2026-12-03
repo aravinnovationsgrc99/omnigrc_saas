@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { ControlDto, PaginatedControlsDto, MappingStatus } from '@omnigrc/shared';
+import { ControlDto, PaginatedControlsDto, MappingStatus, isEffectivelyApproved } from '@omnigrc/shared';
 import { apiRequest } from '@/lib/api-client';
 import { useToast } from '@/context/toast-context';
 import { SkeletonTable } from '@/components/ui/skeleton';
@@ -235,7 +235,7 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
     if (!control.mappings || control.mappings.length === 0) {
       return { label: 'Unmapped', className: 'omni-badge-amber' };
     }
-    const approved = control.mappings.filter((m) => m.status === MappingStatus.APPROVED || m.status === MappingStatus.OVERRIDDEN).length;
+    const approved = control.mappings.filter((m) => isEffectivelyApproved(m.status)).length;
     const needsReview = control.mappings.filter((m) => m.status === MappingStatus.NEEDS_REVIEW).length;
     const pending = control.mappings.filter((m) => m.status === MappingStatus.SUGGESTED).length;
 

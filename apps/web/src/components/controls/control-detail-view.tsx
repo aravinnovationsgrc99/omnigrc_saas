@@ -7,6 +7,7 @@ import {
   MappingJobStatusDto,
   MappingStatus,
   ModelTier,
+  isEffectivelyApproved,
   FrameworkItemDto,
   FrameworkVersionDto,
   FrameworkReferenceDto,
@@ -1067,12 +1068,11 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
                     <span>Status:</span>
                     <span className="omni-mono" style={{
                       fontWeight: 700,
-                      color:
-                        mapping.status === MappingStatus.APPROVED
-                          ? '#0F6E6A'
-                          : mapping.status === MappingStatus.OVERRIDDEN || mapping.status === MappingStatus.NEEDS_REVIEW
-                            ? '#B5750A'
-                            : '#5B6672',
+                      color: isEffectivelyApproved(mapping.status)
+                        ? '#0F6E6A'
+                        : mapping.status === MappingStatus.NEEDS_REVIEW
+                          ? '#B5750A'
+                          : '#5B6672',
                     }}>
                       {mapping.status}
                     </span>
@@ -1091,7 +1091,7 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
                     >
                       Override Reference
                     </button>
-                    {mapping.status !== MappingStatus.APPROVED && (
+                    {!isEffectivelyApproved(mapping.status) && (
                       <button
                         onClick={() => handleApproveMapping(mapping.id)}
                         className="omni-btn-primary"

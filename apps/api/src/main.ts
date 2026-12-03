@@ -2,10 +2,12 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import helmet from 'helmet';
+import { assertFrameworkOperatorSecretsConfigured } from './frameworks/guards/platform-operator.guard';
 
 const logger = new Logger('DataPlaneBootstrap');
 
 async function bootstrap() {
+  assertFrameworkOperatorSecretsConfigured();
   const app = await NestFactory.create(AppModule);
 
   // Phase 10 Security: Apply HTTP security headers via helmet.
