@@ -14,6 +14,8 @@ import {
   FrameworkVersionDiffDto,
   FrameworkVersionDiffItemDto,
   PublishFrameworkVersionResultDto,
+  PreviewPublishOrganizationImpactDto,
+  PreviewPublishResultDto,
   MappingReviewQueueItemDto,
   ResolveMappingReviewDto,
   FrameworkCode,
@@ -686,9 +688,255 @@ export class FrameworksService {
   }
 
   /**
+   * Computes deterministic transition impact (diff + per-tenant mapping classification)
+   * without performing any database mutations. Shared by previewPublish and publishVersion.
+   */
+  private async analyzePublishTransition(
+    db: any,
+    fw: { id: string; code: any; name: string },
+    draftVersion: any,
+    previousActive: any | null,
+  ): Promise<{
+    diffResult: {
+      added: FrameworkVersionDiffItemDto[];
+      removed: FrameworkVersionDiffItemDto[];
+      changed: FrameworkVersionDiffItemDto[];
+      unchangedCount: number;
+    };
+    repointGroups: Map<string, string[]>;
+    removedMappingIds: string[];
+    changedMappingIds: string[];
+    organizations: PreviewPublishOrganizationImpactDto[];
+    totals: { repointCount: number; flagCount: number; untouchedCount: number };
+  }> {
+    let diffResult = {
+      added: [] as FrameworkVersionDiffItemDto[],
+      removed: [] as FrameworkVersionDiffItemDto[],
+      changed: [] as FrameworkVersionDiffItemDto[],
+      unchangedCount: draftVersion.references?.length || 0,
+    };
+
+    const repointGroups = new Map<string, string[]>();
+    const removedMappingIds: string[] = [];
+    const changedMappingIds: string[] = [];
+    const orgStatsMap = new Map<string, PreviewPublishOrganizationImpactDto>();
+
+    const getOrgBucket = (orgId: string): PreviewPublishOrganizationImpactDto => {
+      const existing = orgStatsMap.get(orgId);
+      if (existing) return existing;
+      const fresh: PreviewPublishOrganizationImpactDto = {
+        organizationId: orgId,
+        repointCount: 0,
+        flagCount: 0,
+        untouchedCount: 0,
+      };
+      orgStatsMap.set(orgId, fresh);
+      return fresh;
+    };
+
+    if (previousActive) {
+      diffResult = this.computeReferencesDiff(
+        previousActive.references || [],
+        draftVersion.references || [],
+      );
+
+      const removedIdentifiers = new Set(diffResult.removed.map((r) => r.identifier));
+      const changedIdentifiers = new Set(diffResult.changed.map((r) => r.identifier));
+      const draftRefIdByIdentifier = new Map<string, string>(
+        (draftVersion.references || []).map((r: any) => [r.identifier, r.id]),
+      );
+
+      const unchangedTargetRefByPrevRefId = new Map<string, string>();
+      for (const prevRef of previousActive.references || []) {
+        if (
+          !removedIdentifiers.has(prevRef.identifier) &&
+          !changedIdentifiers.has(prevRef.identifier)
+        ) {
+          const targetNewRefId = draftRefIdByIdentifier.get(prevRef.identifier);
+          if (targetNewRefId) {
+            unchangedTargetRefByPrevRefId.set(prevRef.id, targetNewRefId);
+          }
+        }
+      }
+
+      const prevAllRefIds = (previousActive.references || []).map((r: any) => r.id);
+      const mappingsOnPrev =
+        prevAllRefIds.length > 0
+          ? ((await db.controlFrameworkMapping.findMany({
+              where: {
+                frameworkReferenceId: { in: prevAllRefIds },
+              },
+              include: {
+                control: { select: { id: true, organizationId: true } },
+                frameworkReference: { select: { id: true, identifier: true } },
+              },
+            })) || [])
+          : [];
+
+      // Guard against duplicate unique (controlId, frameworkReferenceId) when carrying forward
+      const targetNewRefIds = Array.from(new Set(unchangedTargetRefByPrevRefId.values()));
+      const existingDraftMappingKeys = new Set<string>();
+      if (targetNewRefIds.length > 0 && mappingsOnPrev.length > 0) {
+        const candidateControlIds = Array.from(
+          new Set(mappingsOnPrev.map((m: any) => m.controlId).filter(Boolean)),
+        );
+        if (candidateControlIds.length > 0) {
+          const existingOnDraft =
+            (await db.controlFrameworkMapping.findMany({
+              where: {
+                frameworkReferenceId: { in: targetNewRefIds },
+                controlId: { in: candidateControlIds },
+              },
+              select: { controlId: true, frameworkReferenceId: true },
+            })) || [];
+          for (const ex of existingOnDraft) {
+            existingDraftMappingKeys.add(`${ex.controlId}:${ex.frameworkReferenceId}`);
+          }
+        }
+      }
+
+      const activeStatuses = new Set<string>([
+        MappingStatus.APPROVED,
+        MappingStatus.OVERRIDDEN,
+        MappingStatus.SUGGESTED,
+      ]);
+
+      for (const mapping of mappingsOnPrev) {
+        const orgId = mapping.control?.organizationId;
+        const orgStats = orgId ? getOrgBucket(orgId) : null;
+        const refIdentifier = mapping.frameworkReference?.identifier || '';
+
+        if (!activeStatuses.has(mapping.status)) {
+          if (orgStats) orgStats.untouchedCount++;
+          continue;
+        }
+
+        const targetNewRefId = unchangedTargetRefByPrevRefId.get(mapping.frameworkReferenceId);
+        if (targetNewRefId) {
+          const collisionKey = `${mapping.controlId}:${targetNewRefId}`;
+          if (!existingDraftMappingKeys.has(collisionKey)) {
+            const list = repointGroups.get(targetNewRefId) || [];
+            list.push(mapping.id);
+            repointGroups.set(targetNewRefId, list);
+            existingDraftMappingKeys.add(collisionKey);
+            if (orgStats) orgStats.repointCount++;
+          } else if (orgStats) {
+            orgStats.untouchedCount++;
+          }
+          continue;
+        }
+
+        if (removedIdentifiers.has(refIdentifier)) {
+          removedMappingIds.push(mapping.id);
+          if (orgStats) orgStats.flagCount++;
+        } else if (changedIdentifiers.has(refIdentifier)) {
+          changedMappingIds.push(mapping.id);
+          if (orgStats) orgStats.flagCount++;
+        } else if (orgStats) {
+          orgStats.untouchedCount++;
+        }
+      }
+    }
+
+    const organizations = Array.from(orgStatsMap.values()).sort((a, b) =>
+      a.organizationId.localeCompare(b.organizationId),
+    );
+    const totals = organizations.reduce(
+      (acc, org) => ({
+        repointCount: acc.repointCount + org.repointCount,
+        flagCount: acc.flagCount + org.flagCount,
+        untouchedCount: acc.untouchedCount + org.untouchedCount,
+      }),
+      { repointCount: 0, flagCount: 0, untouchedCount: 0 },
+    );
+
+    return {
+      diffResult,
+      repointGroups,
+      removedMappingIds,
+      changedMappingIds,
+      organizations,
+      totals,
+    };
+  }
+
+  /**
+   * Platform-operator only: Read-only dry-run preview of publishing a DRAFT version.
+   * Performs zero database writes and returns per-organization counts only.
+   */
+  async previewPublish(
+    versionId: string,
+    frameworkIdOrCode?: string,
+  ): Promise<PreviewPublishResultDto> {
+    return TenantContext.runSystemContext(async () => {
+      const draftVersion = await this.prisma.frameworkVersion.findUnique({
+        where: { id: versionId },
+        include: {
+          framework: { select: { id: true, code: true, name: true } },
+          references: { orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }] },
+        },
+      });
+
+      if (!draftVersion) {
+        throw new NotFoundException(`Framework Version "${versionId}" not found.`);
+      }
+
+      if (frameworkIdOrCode) {
+        const fw = await this.resolveFrameworkByIdOrCode(frameworkIdOrCode);
+        if (draftVersion.frameworkId !== fw.id) {
+          throw new NotFoundException(`Framework Version "${versionId}" not found for ${fw.code}.`);
+        }
+      }
+
+      if (draftVersion.status !== FrameworkVersionStatus.DRAFT) {
+        throw new BadRequestException(
+          `Only DRAFT versions can be previewed for publish. Current status is "${draftVersion.status}".`,
+        );
+      }
+
+      const previousActive = await this.prisma.frameworkVersion.findFirst({
+        where: {
+          frameworkId: draftVersion.frameworkId,
+          status: FrameworkVersionStatus.ACTIVE,
+        },
+        include: {
+          references: { orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }] },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      const analysis = await this.analyzePublishTransition(
+        this.prisma,
+        draftVersion.framework,
+        draftVersion,
+        previousActive,
+      );
+
+      return {
+        frameworkId: draftVersion.framework.id,
+        frameworkCode: draftVersion.framework.code,
+        frameworkName: draftVersion.framework.name,
+        targetVersionId: draftVersion.id,
+        targetVersion: draftVersion.version,
+        previousActiveVersionId: previousActive?.id ?? null,
+        previousActiveVersion: previousActive?.version ?? null,
+        diffCounts: {
+          added: analysis.diffResult.added.length,
+          removed: analysis.diffResult.removed.length,
+          changed: analysis.diffResult.changed.length,
+          unchanged: analysis.diffResult.unchangedCount,
+        },
+        totals: analysis.totals,
+        organizations: analysis.organizations,
+      };
+    });
+  }
+
+  /**
    * Platform-operator only: Publishes a DRAFT version to ACTIVE in a single transaction,
    * sets any previous ACTIVE version to SUPERSEDED, sets supersedesVersionId,
-   * and flags impacted ControlFrameworkMapping records across tenants as NEEDS_REVIEW
+   * carries forward unchanged ControlFrameworkMapping records (preserving status),
+   * and flags impacted (removed/changed) ControlFrameworkMapping records as NEEDS_REVIEW
    * using TenantContext.runSystemContext (same cross-tenant mechanism as scheduled jobs).
    */
   async publishVersion(
@@ -729,17 +977,7 @@ export class FrameworksService {
           orderBy: { createdAt: 'desc' },
         });
 
-        let diffResult = {
-          added: [] as FrameworkVersionDiffItemDto[],
-          removed: [] as FrameworkVersionDiffItemDto[],
-          changed: [] as FrameworkVersionDiffItemDto[],
-          unchangedCount: draftVersion.references?.length || 0,
-        };
-        let flaggedMappingsCount = 0;
-        const affectedOrgMap = new Map<
-          string,
-          { mappingIds: string[]; removedIdentifiers: Set<string>; changedIdentifiers: Set<string> }
-        >();
+        const analysis = await this.analyzePublishTransition(tx, fw, draftVersion, previousActive);
 
         if (previousActive) {
           // 1. Supersede all currently ACTIVE versions of this framework
@@ -753,89 +991,39 @@ export class FrameworksService {
             },
           });
 
-          // 2. Diff references and identify removed or changed reference IDs on previousActive
-          diffResult = this.computeReferencesDiff(
-            previousActive.references || [],
-            draftVersion.references || [],
-          );
-
-          const removedIdentifiers = new Set(diffResult.removed.map((r) => r.identifier));
-          const changedIdentifiers = new Set(diffResult.changed.map((r) => r.identifier));
-
-          const removedPrevRefIds = (previousActive.references || [])
-            .filter((r: any) => removedIdentifiers.has(r.identifier))
-            .map((r: any) => r.id);
-          const changedPrevRefIds = (previousActive.references || [])
-            .filter((r: any) => changedIdentifiers.has(r.identifier))
-            .map((r: any) => r.id);
-          const impactedPrevRefIds = [...removedPrevRefIds, ...changedPrevRefIds];
-
-          if (impactedPrevRefIds.length > 0) {
-            const impactedMappings = await tx.controlFrameworkMapping.findMany({
-              where: {
-                frameworkReferenceId: { in: impactedPrevRefIds },
-                status: {
-                  in: [MappingStatus.APPROVED, MappingStatus.OVERRIDDEN, MappingStatus.SUGGESTED],
+          // 2a. Carry forward unchanged mappings to the matching identifier in the new version, preserving status
+          for (const [newRefId, mappingIds] of analysis.repointGroups.entries()) {
+            if (mappingIds.length > 0) {
+              await tx.controlFrameworkMapping.updateMany({
+                where: { id: { in: mappingIds } },
+                data: {
+                  frameworkReferenceId: newRefId,
                 },
-              },
-              include: {
-                control: { select: { id: true, organizationId: true } },
-                frameworkReference: { select: { id: true, identifier: true } },
+              });
+            }
+          }
+
+          // 2b. Flag removed/changed mappings as NEEDS_REVIEW (never auto-migrated)
+          if (analysis.removedMappingIds.length > 0) {
+            await tx.controlFrameworkMapping.updateMany({
+              where: { id: { in: analysis.removedMappingIds } },
+              data: {
+                status: MappingStatus.NEEDS_REVIEW,
+                reviewReason: `Reference was removed in ${fw.code} v${draftVersion.version}.`,
+                reviewFlaggedAt: now,
               },
             });
+          }
 
-            if (impactedMappings.length > 0) {
-              const removedMappingIds: string[] = [];
-              const changedMappingIds: string[] = [];
-
-              for (const mapping of impactedMappings) {
-                const refIdentifier = mapping.frameworkReference?.identifier || '';
-                const isRemoved = removedIdentifiers.has(refIdentifier) || removedPrevRefIds.includes(mapping.frameworkReferenceId);
-
-                if (isRemoved) {
-                  removedMappingIds.push(mapping.id);
-                } else {
-                  changedMappingIds.push(mapping.id);
-                }
-
-                const orgId = mapping.control?.organizationId;
-                if (orgId) {
-                  const bucket = affectedOrgMap.get(orgId) || {
-                    mappingIds: [],
-                    removedIdentifiers: new Set<string>(),
-                    changedIdentifiers: new Set<string>(),
-                  };
-                  bucket.mappingIds.push(mapping.id);
-                  if (isRemoved) bucket.removedIdentifiers.add(refIdentifier);
-                  else bucket.changedIdentifiers.add(refIdentifier);
-                  affectedOrgMap.set(orgId, bucket);
-                }
-              }
-
-              if (removedMappingIds.length > 0) {
-                await tx.controlFrameworkMapping.updateMany({
-                  where: { id: { in: removedMappingIds } },
-                  data: {
-                    status: MappingStatus.NEEDS_REVIEW,
-                    reviewReason: `Reference was removed in ${fw.code} v${draftVersion.version}.`,
-                    reviewFlaggedAt: now,
-                  },
-                });
-              }
-
-              if (changedMappingIds.length > 0) {
-                await tx.controlFrameworkMapping.updateMany({
-                  where: { id: { in: changedMappingIds } },
-                  data: {
-                    status: MappingStatus.NEEDS_REVIEW,
-                    reviewReason: `Reference text/normative content changed in ${fw.code} v${draftVersion.version}.`,
-                    reviewFlaggedAt: now,
-                  },
-                });
-              }
-
-              flaggedMappingsCount = impactedMappings.length;
-            }
+          if (analysis.changedMappingIds.length > 0) {
+            await tx.controlFrameworkMapping.updateMany({
+              where: { id: { in: analysis.changedMappingIds } },
+              data: {
+                status: MappingStatus.NEEDS_REVIEW,
+                reviewReason: `Reference text/normative content changed in ${fw.code} v${draftVersion.version}.`,
+                reviewFlaggedAt: now,
+              },
+            });
           }
         }
 
@@ -851,25 +1039,26 @@ export class FrameworksService {
           },
         });
 
-        // 4. Write metadata-only AuditLogEntry per affected tenant inside the transaction
+        // 4. Write metadata-only AuditLogEntry per affected tenant (counts & version identifiers only)
         if (this.auditLogsService) {
           const actorId = operatorMeta?.operatorId || 'PLATFORM_OPERATOR';
-          for (const [orgId, details] of affectedOrgMap.entries()) {
+          for (const orgStats of analysis.organizations) {
             await this.auditLogsService.log(
               {
-                organizationId: orgId,
+                organizationId: orgStats.organizationId,
                 actorId,
-                action: 'CONTROL_MAPPINGS_FLAGGED_FOR_REVIEW',
+                action: 'FRAMEWORK_VERSION_PUBLISH_IMPACT',
                 entityType: 'FrameworkVersion',
                 entityId: publishedVersion.id,
                 metadata: {
                   code: fw.code,
-                  version: publishedVersion.version,
+                  publishedVersionId: publishedVersion.id,
+                  publishedVersion: publishedVersion.version,
                   previousVersionId: previousActive?.id || null,
-                  flaggedMappingsCount: details.mappingIds.length,
-                  mappingIds: details.mappingIds,
-                  removedIdentifiers: Array.from(details.removedIdentifiers),
-                  changedIdentifiers: Array.from(details.changedIdentifiers),
+                  previousVersion: previousActive?.version || null,
+                  repointedCount: orgStats.repointCount,
+                  flaggedCount: orgStats.flagCount,
+                  untouchedCount: orgStats.untouchedCount,
                 },
               },
               tx,
@@ -881,13 +1070,14 @@ export class FrameworksService {
           publishedVersion,
           supersededVersionId: previousActive ? previousActive.id : null,
           diffCounts: {
-            added: diffResult.added.length,
-            removed: diffResult.removed.length,
-            changed: diffResult.changed.length,
-            unchanged: diffResult.unchangedCount,
+            added: analysis.diffResult.added.length,
+            removed: analysis.diffResult.removed.length,
+            changed: analysis.diffResult.changed.length,
+            unchanged: analysis.diffResult.unchangedCount,
           },
-          flaggedMappingsCount,
-          affectedOrganizationIds: Array.from(affectedOrgMap.keys()),
+          repointedMappingsCount: analysis.totals.repointCount,
+          flaggedMappingsCount: analysis.totals.flagCount,
+          affectedOrganizationIds: analysis.organizations.map((o) => o.organizationId),
         };
       });
     });
@@ -901,6 +1091,7 @@ export class FrameworksService {
         version: txResult.publishedVersion.version,
         supersedesVersionId: txResult.supersededVersionId,
         referenceCount: txResult.publishedVersion._count?.references || 0,
+        repointedMappingsCount: txResult.repointedMappingsCount,
         flaggedMappingsCount: txResult.flaggedMappingsCount,
         diffCounts: txResult.diffCounts,
       },
@@ -911,6 +1102,7 @@ export class FrameworksService {
       publishedVersion: this.mapVersionDto(txResult.publishedVersion),
       supersededVersionId: txResult.supersededVersionId,
       diffCounts: txResult.diffCounts,
+      repointedMappingsCount: txResult.repointedMappingsCount,
       flaggedMappingsCount: txResult.flaggedMappingsCount,
       affectedOrganizationIds: txResult.affectedOrganizationIds,
     };

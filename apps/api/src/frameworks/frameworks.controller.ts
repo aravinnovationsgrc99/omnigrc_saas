@@ -23,6 +23,7 @@ import {
   FrameworkVersionDto,
   FrameworkVersionDiffDto,
   PublishFrameworkVersionResultDto,
+  PreviewPublishResultDto,
   CreateDraftFrameworkVersionDto,
   MappingReviewQueueItemDto,
   ResolveMappingReviewDto,
@@ -138,6 +139,16 @@ export class FrameworksController {
     @Req() req: any,
   ): Promise<FrameworkVersionDto> {
     return this.frameworksService.createDraftVersion(idOrCode, dto, req?.platformOperator);
+  }
+
+  @Post(':idOrCode/versions/:versionId/preview-publish')
+  @BypassLicenseCheck()
+  @UseGuards(PlatformOperatorGuard)
+  async previewPublish(
+    @Param('idOrCode') idOrCode: string,
+    @Param('versionId') versionId: string,
+  ): Promise<PreviewPublishResultDto> {
+    return this.frameworksService.previewPublish(versionId, idOrCode);
   }
 
   @Post(':idOrCode/versions/:versionId/publish')

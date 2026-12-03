@@ -706,8 +706,38 @@ export interface PublishFrameworkVersionResultDto {
     changed: number;
     unchanged: number;
   };
+  repointedMappingsCount?: number;
   flaggedMappingsCount: number;
   affectedOrganizationIds: string[];
+}
+
+export interface PreviewPublishOrganizationImpactDto {
+  organizationId: string;
+  repointCount: number;
+  flagCount: number;
+  untouchedCount: number;
+}
+
+export interface PreviewPublishResultDto {
+  frameworkId: string;
+  frameworkCode: FrameworkCode | string;
+  frameworkName: string;
+  targetVersionId: string;
+  targetVersion: string;
+  previousActiveVersionId: string | null;
+  previousActiveVersion: string | null;
+  diffCounts: {
+    added: number;
+    removed: number;
+    changed: number;
+    unchanged: number;
+  };
+  totals: {
+    repointCount: number;
+    flagCount: number;
+    untouchedCount: number;
+  };
+  organizations: PreviewPublishOrganizationImpactDto[];
 }
 
 export interface MappingReviewQueueItemDto {

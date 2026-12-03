@@ -837,4 +837,372 @@ describe('Framework Library Security, Lifecycle, Diff, Impact & Cross-Tenant Rev
       expect(prisma.controlFrameworkMapping.update).not.toHaveBeenCalled();
     });
   });
+
+  describe('6. Carry-Forward of Unchanged Mappings & Per-Org Metadata-Only Audit Logs', () => {
+    it('re-points unchanged mappings to new version keeping status, counts them in coverage, and writes counts-only per-org AuditLogEntry', async () => {
+      const auditLogs = { log: jest.fn().mockResolvedValue(undefined) };
+
+      const prevActive = {
+        id: 'ver-2022',
+        frameworkId: 'fw-iso',
+        version: '2022',
+        status: FrameworkVersionStatus.ACTIVE,
+        references: [
+          {
+            id: 'ref-a51-v1',
+            identifier: 'A.5.1',
+            type: 'CLAUSE',
+            title: 'Policies',
+            description: 'Policies description',
+            normativeText: 'Shall define policies.',
+          },
+          {
+            id: 'ref-a81-v1',
+            identifier: 'A.8.1',
+            type: 'CLAUSE',
+            title: 'Asset inventory',
+            description: 'Old description',
+            normativeText: 'Old text.',
+          },
+        ],
+      };
+
+      const draftVer = {
+        id: 'ver-2026',
+        frameworkId: 'fw-iso',
+        version: '2026',
+        name: 'ISO 27001:2026',
+        status: FrameworkVersionStatus.DRAFT,
+        references: [
+          {
+            id: 'ref-a51-v2',
+            identifier: 'A.5.1',
+            type: 'CLAUSE',
+            title: 'Policies',
+            description: 'Policies description',
+            normativeText: 'Shall define policies.',
+          },
+          {
+            id: 'ref-a81-v2',
+            identifier: 'A.8.1',
+            type: 'CLAUSE',
+            title: 'Asset inventory',
+            description: 'Updated description in 2026',
+            normativeText: 'Updated text in 2026.',
+          },
+        ],
+      };
+
+      // Stateful mapping store to verify carry-forward + coverage integration
+      const mappingStore = [
+        {
+          id: 'map-unchanged-approved',
+          controlId: 'ctrl-policy',
+          frameworkReferenceId: 'ref-a51-v1',
+          frameworkClauseId: null,
+          status: MappingStatus.APPROVED,
+          reviewReason: null as string | null,
+          reviewFlaggedAt: null as Date | null,
+          control: {
+            id: 'ctrl-policy',
+            name: 'Information Security Policy Control',
+            description: 'Policy control',
+            category: 'Governance',
+            organizationId: 'org-meridian',
+            departmentId: null,
+            projectId: null,
+            evidenceAssociations: [
+              {
+                evidence: {
+                  id: 'ev-1',
+                  title: 'Policy PDF',
+                  fileName: 'policy.pdf',
+                  status: 'ACTIVE',
+                  scanStatus: 'CLEAN',
+                  deletedAt: null,
+                },
+              },
+            ],
+            approvalAssociations: [
+              {
+                approvalInstance: {
+                  id: 'app-1',
+                  title: 'Sign-Off',
+                  status: 'APPROVED',
+                  purpose: 'CONTROL_SIGNOFF',
+                },
+              },
+            ],
+          },
+          frameworkReference: { id: 'ref-a51-v1', identifier: 'A.5.1' },
+        },
+        {
+          id: 'map-changed-overridden',
+          controlId: 'ctrl-assets',
+          frameworkReferenceId: 'ref-a81-v1',
+          frameworkClauseId: null,
+          status: MappingStatus.OVERRIDDEN,
+          reviewReason: null as string | null,
+          reviewFlaggedAt: null as Date | null,
+          control: {
+            id: 'ctrl-assets',
+            name: 'Asset Control',
+            description: 'Assets',
+            category: 'Assets',
+            organizationId: 'org-meridian',
+            departmentId: null,
+            projectId: null,
+            evidenceAssociations: [],
+            approvalAssociations: [],
+          },
+          frameworkReference: { id: 'ref-a81-v1', identifier: 'A.8.1' },
+        },
+        {
+          id: 'map-unchanged-rejected',
+          controlId: 'ctrl-rejected',
+          frameworkReferenceId: 'ref-a51-v1',
+          frameworkClauseId: null,
+          status: MappingStatus.REJECTED,
+          reviewReason: null as string | null,
+          reviewFlaggedAt: null as Date | null,
+          control: {
+            id: 'ctrl-rejected',
+            name: 'Legacy Rejected Control',
+            description: 'Rejected',
+            category: 'Governance',
+            organizationId: 'org-meridian',
+            departmentId: null,
+            projectId: null,
+            evidenceAssociations: [],
+            approvalAssociations: [],
+          },
+          frameworkReference: { id: 'ref-a51-v1', identifier: 'A.5.1' },
+        },
+      ];
+
+      const prisma: any = {
+        organization: { findFirst: jest.fn().mockResolvedValue({ id: 'org-meridian' }) },
+        framework: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'fw-iso',
+            code: FrameworkCode.ISO27001,
+            name: 'ISO 27001',
+          }),
+        },
+        frameworkVersion: {
+          findUnique: jest.fn().mockResolvedValue(draftVer),
+          findFirst: jest.fn().mockResolvedValue({
+            ...draftVer,
+            status: FrameworkVersionStatus.ACTIVE,
+            supersedesVersionId: 'ver-2022',
+          }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          update: jest.fn().mockResolvedValue({
+            ...draftVer,
+            status: FrameworkVersionStatus.ACTIVE,
+            supersedesVersionId: 'ver-2022',
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            _count: { references: 2 },
+          }),
+        },
+        frameworkReference: {
+          findMany: jest.fn().mockResolvedValue(draftVer.references),
+        },
+        frameworkClause: { findMany: jest.fn().mockResolvedValue([]) },
+        evidenceFrameworkReference: { findMany: jest.fn().mockResolvedValue([]) },
+        approvalInstance: { findMany: jest.fn().mockResolvedValue([]) },
+        auditCheckItem: { findMany: jest.fn().mockResolvedValue([]) },
+        controlFrameworkMapping: {
+          findMany: jest.fn(async ({ where }: any) => {
+            if (where?.frameworkReferenceId?.in) {
+              return mappingStore.filter((m) => where.frameworkReferenceId.in.includes(m.frameworkReferenceId));
+            }
+            if (where?.OR) {
+              const refFilter = where.OR.find((o: any) => o.frameworkReferenceId?.in);
+              if (refFilter) {
+                return mappingStore.filter((m) => refFilter.frameworkReferenceId.in.includes(m.frameworkReferenceId));
+              }
+            }
+            return [];
+          }),
+          updateMany: jest.fn(async ({ where, data }: any) => {
+            const ids: string[] = where?.id?.in || [];
+            let updated = 0;
+            for (const row of mappingStore) {
+              if (ids.includes(row.id)) {
+                if (data.frameworkReferenceId !== undefined) row.frameworkReferenceId = data.frameworkReferenceId;
+                if (data.status !== undefined) row.status = data.status;
+                if (data.reviewReason !== undefined) row.reviewReason = data.reviewReason;
+                if (data.reviewFlaggedAt !== undefined) row.reviewFlaggedAt = data.reviewFlaggedAt;
+                updated++;
+              }
+            }
+            return { count: updated };
+          }),
+        },
+        $transaction: jest.fn(async (cb: any) => cb(prisma)),
+      };
+
+      // Note: publishVersion calls frameworkVersion.findFirst for previousActive BEFORE updating draftVersion
+      prisma.frameworkVersion.findFirst.mockResolvedValueOnce(prevActive);
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          FrameworksService,
+          FrameworkCoverageService,
+          { provide: PrismaService, useValue: prisma },
+          { provide: FrameworkEntitlementsService, useValue: { assertEntitled: jest.fn().mockResolvedValue(undefined) } },
+          { provide: AuditLogsService, useValue: auditLogs },
+          { provide: ResourceAuthorizationService, useValue: { getScopeWhereClause: jest.fn().mockResolvedValue({ organizationId: 'org-meridian' }) } },
+        ],
+      }).compile();
+
+      const frameworksService = module.get(FrameworksService);
+      const coverageService = module.get(FrameworkCoverageService);
+
+      const pubResult = await frameworksService.publishVersion('ISO27001', 'ver-2026', { operatorId: 'op-1' });
+
+      expect(pubResult.repointedMappingsCount).toBe(1);
+      expect(pubResult.flaggedMappingsCount).toBe(1);
+
+      const carried = mappingStore.find((m) => m.id === 'map-unchanged-approved')!;
+      expect(carried.frameworkReferenceId).toBe('ref-a51-v2');
+      expect(carried.status).toBe(MappingStatus.APPROVED);
+
+      const flagged = mappingStore.find((m) => m.id === 'map-changed-overridden')!;
+      expect(flagged.frameworkReferenceId).toBe('ref-a81-v1');
+      expect(flagged.status).toBe(MappingStatus.NEEDS_REVIEW);
+
+      const rejected = mappingStore.find((m) => m.id === 'map-unchanged-rejected')!;
+      expect(rejected.frameworkReferenceId).toBe('ref-a51-v1');
+      expect(rejected.status).toBe(MappingStatus.REJECTED);
+
+      // Metadata-only per-org impact audit log has counts and version identifiers only
+      expect(auditLogs.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: 'org-meridian',
+          actorId: 'op-1',
+          action: 'FRAMEWORK_VERSION_PUBLISH_IMPACT',
+          entityType: 'FrameworkVersion',
+          entityId: 'ver-2026',
+          metadata: {
+            code: FrameworkCode.ISO27001,
+            publishedVersionId: 'ver-2026',
+            publishedVersion: '2026',
+            previousVersionId: 'ver-2022',
+            previousVersion: '2022',
+            repointedCount: 1,
+            flaggedCount: 1,
+            untouchedCount: 1,
+          },
+        }),
+        expect.anything(),
+      );
+
+      // Verify carried-forward mapping counts against the newly published ACTIVE version in FrameworkCoverageService
+      const coverage = await coverageService.calculateCoverage(
+        { userId: 'u-1', organizationId: 'org-meridian', role: Role.ADMIN },
+        'ISO27001',
+      );
+      expect(coverage.version.id).toBe('ver-2026');
+      expect(coverage.summary.covered).toBe(1);
+      expect(coverage.summary.coveragePercentage).toBe(50);
+      const a51Cov = coverage.references.find((r) => r.code === 'A.5.1')!;
+      expect(a51Cov.status).toBe('COVERED');
+    });
+  });
+
+  describe('7. Operator-Only Dry Run previewPublish(versionId) (No Writes)', () => {
+    it('returns per-organization repoint/flag/untouched counts without performing any database writes', async () => {
+      const systemCtxSpy = jest.spyOn(TenantContext, 'runSystemContext');
+      const auditLogs = { log: jest.fn() };
+
+      const prevActive = {
+        id: 'ver-2022',
+        frameworkId: 'fw-iso',
+        version: '2022',
+        status: FrameworkVersionStatus.ACTIVE,
+        references: [
+          { id: 'ref-a51-v1', identifier: 'A.5.1', type: 'CLAUSE', title: 'Policies', description: 'Desc', normativeText: 'Same' },
+          { id: 'ref-a81-v1', identifier: 'A.8.1', type: 'CLAUSE', title: 'Assets', description: 'Old', normativeText: 'Old' },
+          { id: 'ref-a99-v1', identifier: 'A.99', type: 'CLAUSE', title: 'Deprecated', description: 'Old', normativeText: 'Old' },
+        ],
+      };
+
+      const draftVer = {
+        id: 'ver-2026',
+        frameworkId: 'fw-iso',
+        version: '2026',
+        name: 'ISO 27001:2026',
+        status: FrameworkVersionStatus.DRAFT,
+        framework: { id: 'fw-iso', code: FrameworkCode.ISO27001, name: 'ISO 27001' },
+        references: [
+          { id: 'ref-a51-v2', identifier: 'A.5.1', type: 'CLAUSE', title: 'Policies', description: 'Desc', normativeText: 'Same' },
+          { id: 'ref-a81-v2', identifier: 'A.8.1', type: 'CLAUSE', title: 'Assets', description: 'New', normativeText: 'New' },
+          { id: 'ref-a57-v2', identifier: 'A.5.7', type: 'CLAUSE', title: 'Threat Intel', description: 'New', normativeText: 'New' },
+        ],
+      };
+
+      const mappings = [
+        { id: 'm1', controlId: 'c1', frameworkReferenceId: 'ref-a51-v1', status: MappingStatus.APPROVED, control: { id: 'c1', organizationId: 'org-alpha' }, frameworkReference: { id: 'ref-a51-v1', identifier: 'A.5.1' } },
+        { id: 'm2', controlId: 'c2', frameworkReferenceId: 'ref-a81-v1', status: MappingStatus.OVERRIDDEN, control: { id: 'c2', organizationId: 'org-alpha' }, frameworkReference: { id: 'ref-a81-v1', identifier: 'A.8.1' } },
+        { id: 'm3', controlId: 'c3', frameworkReferenceId: 'ref-a51-v1', status: MappingStatus.REJECTED, control: { id: 'c3', organizationId: 'org-alpha' }, frameworkReference: { id: 'ref-a51-v1', identifier: 'A.5.1' } },
+        { id: 'm4', controlId: 'c4', frameworkReferenceId: 'ref-a51-v1', status: MappingStatus.SUGGESTED, control: { id: 'c4', organizationId: 'org-beta' }, frameworkReference: { id: 'ref-a51-v1', identifier: 'A.5.1' } },
+        { id: 'm5', controlId: 'c5', frameworkReferenceId: 'ref-a99-v1', status: MappingStatus.APPROVED, control: { id: 'c5', organizationId: 'org-beta' }, frameworkReference: { id: 'ref-a99-v1', identifier: 'A.99' } },
+      ];
+
+      const prisma: any = {
+        frameworkVersion: {
+          findUnique: jest.fn().mockResolvedValue(draftVer),
+          findFirst: jest.fn().mockResolvedValue(prevActive),
+          update: jest.fn(),
+          updateMany: jest.fn(),
+        },
+        controlFrameworkMapping: {
+          findMany: jest.fn(async ({ where }: any) => {
+            if (where?.controlId) return [];
+            return mappings;
+          }),
+          update: jest.fn(),
+          updateMany: jest.fn(),
+        },
+        $transaction: jest.fn(),
+      };
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          FrameworksService,
+          { provide: PrismaService, useValue: prisma },
+          { provide: FrameworkEntitlementsService, useValue: { assertEntitled: jest.fn() } },
+          { provide: AuditLogsService, useValue: auditLogs },
+          { provide: ResourceAuthorizationService, useValue: { getScopeWhereClause: jest.fn() } },
+        ],
+      }).compile();
+
+      const service = module.get(FrameworksService);
+      const preview = await service.previewPublish('ver-2026');
+
+      expect(systemCtxSpy).toHaveBeenCalled();
+      expect(preview.frameworkCode).toBe(FrameworkCode.ISO27001);
+      expect(preview.targetVersion).toBe('2026');
+      expect(preview.previousActiveVersion).toBe('2022');
+      expect(preview.diffCounts).toEqual({ added: 1, removed: 1, changed: 1, unchanged: 1 });
+      expect(preview.totals).toEqual({ repointCount: 2, flagCount: 2, untouchedCount: 1 });
+      expect(preview.organizations).toEqual([
+        { organizationId: 'org-alpha', repointCount: 1, flagCount: 1, untouchedCount: 1 },
+        { organizationId: 'org-beta', repointCount: 1, flagCount: 1, untouchedCount: 0 },
+      ]);
+
+      // Zero writes guaranteed
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.frameworkVersion.update).not.toHaveBeenCalled();
+      expect(prisma.frameworkVersion.updateMany).not.toHaveBeenCalled();
+      expect(prisma.controlFrameworkMapping.update).not.toHaveBeenCalled();
+      expect(prisma.controlFrameworkMapping.updateMany).not.toHaveBeenCalled();
+      expect(auditLogs.log).not.toHaveBeenCalled();
+
+      systemCtxSpy.mockRestore();
+    });
+  });
 });

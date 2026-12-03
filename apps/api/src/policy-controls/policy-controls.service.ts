@@ -77,6 +77,9 @@ export class PolicyControlsService {
           control: {
             include: {
               mappings: {
+                where: {
+                  status: { in: [MappingStatus.APPROVED, MappingStatus.OVERRIDDEN] },
+                },
                 include: {
                   frameworkReference: {
                     include: {
@@ -293,6 +296,9 @@ export class PolicyControlsService {
           control: {
             include: {
               mappings: {
+                where: {
+                  status: { in: [MappingStatus.APPROVED, MappingStatus.OVERRIDDEN] },
+                },
                 include: {
                   frameworkReference: {
                     include: {
@@ -419,6 +425,9 @@ export class PolicyControlsService {
           control: {
             include: {
               mappings: {
+                where: {
+                  status: { in: [MappingStatus.APPROVED, MappingStatus.OVERRIDDEN] },
+                },
                 include: {
                   frameworkReference: {
                     include: {
