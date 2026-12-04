@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import { getRequiredSecret } from '@omnigrc/shared';
 
 @Injectable()
 export class ControlPlaneM2MGuard implements CanActivate {
@@ -14,9 +15,10 @@ export class ControlPlaneM2MGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const providedSecret = request.headers['x-control-plane-secret'];
 
-    const expectedSecret =
-      process.env.CONTROL_PLANE_PROVISIONING_SECRET ||
-      'omnigrc-dev-control-plane-secret-change-in-prod';
+    const expectedSecret = getRequiredSecret(
+      'CONTROL_PLANE_PROVISIONING_SECRET',
+      'CONTROL_PLANE_M2M_SECRET',
+    );
 
     if (!providedSecret || providedSecret !== expectedSecret) {
       this.logger.warn(

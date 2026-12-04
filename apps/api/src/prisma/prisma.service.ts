@@ -114,12 +114,23 @@ export const CHILD_TENANT_MODELS: Record<string, string> = {
   UserProject: 'project',
 };
 
+export const SYSTEM_ONLY_MODELS = ['FrameworkVersionPublishImpact'];
+
 export const TENANT_SCOPED_MODELS = [
   ...DIRECT_TENANT_MODELS,
   ...Object.keys(CHILD_TENANT_MODELS),
 ];
 
 export async function tenantScopingMiddleware(params: any, next: (params: any) => Promise<any>) {
+  if (params.model && SYSTEM_ONLY_MODELS.includes(params.model)) {
+    if (!TenantContext.isSystemContext()) {
+      throw new ForbiddenException(
+        `Access denied: "${params.model}" cannot be queried or mutated in tenant context.`,
+      );
+    }
+    return next(params);
+  }
+
   if (!params.model || !TENANT_SCOPED_MODELS.includes(params.model)) {
     return next(params);
   }

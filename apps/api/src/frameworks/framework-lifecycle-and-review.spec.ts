@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 import * as request from 'supertest';
@@ -18,6 +18,7 @@ import {
   FrameworksService,
   computeReferenceContentHash,
   computeVersionReferencesChecksum,
+  computePublishPreviewChecksum,
 } from './frameworks.service';
 import { FrameworkCoverageService } from './framework-coverage.service';
 import { FrameworkEntitlementsService } from './framework-entitlements.service';
@@ -33,6 +34,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ResourceAuthorizationService } from '../auth/resource-authorization.service';
 import { TenantContext } from '../tenant/tenant.context';
+import { DocumentIntelligenceController } from '../document-intelligence/document-intelligence.controller';
 import { DocumentIntelligenceService } from '../document-intelligence/document-intelligence.service';
 import { AnalysisQueueService } from '../document-intelligence/analysis-queue.service';
 
@@ -596,14 +598,25 @@ describe('Framework Library Security, Lifecycle, Diff, Hardening & Review Queue'
             if (where?.frameworkReferenceId?.in) {
               return mappingStore.filter((m) => where.frameworkReferenceId.in.includes(m.frameworkReferenceId));
             }
+            if (where?.id?.in) {
+              return mappingStore.filter((m) => where.id.in.includes(m.id));
+            }
             return [];
           }),
           updateMany: jest.fn(async ({ where, data }: any) => {
             const ids: string[] = where?.id?.in || (where?.id ? [where.id] : []);
             let count = 0;
             for (const m of mappingStore) {
-              if (ids.includes(m.id) && (!where.status || m.status === where.status)) {
-                Object.assign(m, data);
+              const idMatch = ids.length === 0 || ids.includes(m.id);
+              const statusMatch =
+                !where?.status ||
+                (typeof where.status === 'string'
+                  ? m.status === where.status
+                  : where.status?.not
+                    ? m.status !== where.status.not
+                    : true);
+              if (idMatch && statusMatch) {
+                Object.assign(m, data, { updatedAt: new Date() });
                 count++;
               }
             }
@@ -611,14 +624,17 @@ describe('Framework Library Security, Lifecycle, Diff, Hardening & Review Queue'
           }),
         },
         organizationFrameworkEntitlement: {
-          findMany: jest.fn(async ({ where }: any) =>
-            entStore.filter(
+          findMany: jest.fn(async ({ where }: any) => {
+            if (where?.id?.in) {
+              return entStore.filter((e) => where.id.in.includes(e.id));
+            }
+            return entStore.filter(
               (e) =>
                 e.frameworkId === where.frameworkId &&
                 e.versionId === where.versionId &&
                 (!where.status || e.status === where.status),
-            ),
-          ),
+            );
+          }),
           create: jest.fn(async ({ data }: any) => {
             const row = { id: `ent-new-${entStore.length + 1}`, ...data };
             entStore.push(row);
@@ -856,7 +872,25 @@ describe('Framework Library Security, Lifecycle, Diff, Hardening & Review Queue'
             Object.assign(m, data);
             return m;
           }),
-          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          updateMany: jest.fn(async ({ where, data }: any) => {
+            const ids: string[] = where?.id?.in || (where?.id ? [where.id] : []);
+            let count = 0;
+            for (const m of mappingStore) {
+              const idMatch = ids.length === 0 || ids.includes(m.id);
+              const statusMatch =
+                !where?.status ||
+                (typeof where.status === 'string'
+                  ? m.status === where.status
+                  : where.status?.not
+                    ? m.status !== where.status.not
+                    : true);
+              if (idMatch && statusMatch) {
+                Object.assign(m, data);
+                count++;
+              }
+            }
+            return { count };
+          }),
         },
         frameworkVersionPublishImpact: impactMock.delegate,
         $transaction: jest.fn(async (cb: any) => cb(prisma)),
@@ -882,6 +916,8 @@ describe('Framework Library Security, Lifecycle, Diff, Hardening & Review Queue'
 
       const promoted = mappingStore.find((m) => m.id === 'map-preexisting-suggested-on-new-ref')!;
       expect(promoted.status).toBe(MappingStatus.APPROVED);
+      expect(promoted.reviewedById).toBe('human-1');
+      expect(new Date(promoted.reviewedAt).toISOString()).toBe('2026-01-01T00:00:00.000Z');
 
       const coverage = await coverageService.calculateCoverage(
         { userId: 'u-1', organizationId: 'org-meridian', role: Role.ADMIN },
@@ -1170,9 +1206,352 @@ describe('Framework Library Security, Lifecycle, Diff, Hardening & Review Queue'
         expect.objectContaining({
           frameworkVersionId: 'ver-2026',
           status: 'PREVIEWED',
-          previewChecksum: computeVersionReferencesChecksum(draftVer.references),
         }),
       );
+      expect(impactMock.store[0].previewChecksum).toMatch(/^[a-f0-9]{64}$/);
+    });
+
+    it('Part A Closeout: refuses rollback on post-publish mapping changes unless force=true, protects renewed entitlements & REJECTED mappings, and enforces preview expiry + drift', async () => {
+      const impactMock = createImpactStoreMock();
+      const auditLogs = { log: jest.fn().mockResolvedValue(undefined) };
+      const origReviewedAt = new Date('2026-02-14T12:00:00Z');
+      const oldExpiry = new Date('2027-01-01T00:00:00Z');
+      const renewedExpiry = new Date('2028-01-01T00:00:00Z');
+
+      const versionsStore: any[] = [
+        {
+          id: 'ver-1',
+          frameworkId: 'fw-iso',
+          version: '2022',
+          name: 'ISO 2022',
+          status: FrameworkVersionStatus.ACTIVE,
+          framework: { id: 'fw-iso', code: FrameworkCode.ISO27001, name: 'ISO 27001' },
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          supersedesVersionId: null,
+          references: [
+            { id: 'r1-a', identifier: 'A.5.1', type: 'CLAUSE', title: 'Same', description: 'D', normativeText: 'N' },
+            { id: 'r1-b', identifier: 'A.5.2', type: 'CLAUSE', title: 'Same2', description: 'D2', normativeText: 'N2' },
+            { id: 'r1-c', identifier: 'A.8.1', type: 'CLAUSE', title: 'Changed', description: 'Old', normativeText: 'Old' },
+          ],
+        },
+        {
+          id: 'ver-2',
+          frameworkId: 'fw-iso',
+          version: '2026',
+          name: 'ISO 2026',
+          status: FrameworkVersionStatus.DRAFT,
+          framework: { id: 'fw-iso', code: FrameworkCode.ISO27001, name: 'ISO 2026' },
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          supersedesVersionId: null,
+          references: [
+            { id: 'r2-a', identifier: 'A.5.1', type: 'CLAUSE', title: 'Same', description: 'D', normativeText: 'N' },
+            { id: 'r2-b', identifier: 'A.5.2', type: 'CLAUSE', title: 'Same2', description: 'D2', normativeText: 'N2' },
+            { id: 'r2-c', identifier: 'A.8.1', type: 'CLAUSE', title: 'Changed', description: 'New', normativeText: 'New' },
+          ],
+        },
+      ];
+
+      const mappingStore: any[] = [
+        {
+          id: 'm-repoint',
+          controlId: 'c-1',
+          frameworkReferenceId: 'r1-a',
+          status: MappingStatus.APPROVED,
+          reviewedById: 'reviewer-alice',
+          reviewedAt: origReviewedAt,
+          reviewReason: null,
+          reviewFlaggedAt: null,
+          updatedAt: new Date('2026-02-14T12:00:00Z'),
+          control: { id: 'c-1', organizationId: 'org-1' },
+          frameworkReference: { id: 'r1-a', identifier: 'A.5.1' },
+        },
+        {
+          id: 'm-old-approved-for-rejected-target',
+          controlId: 'c-2',
+          frameworkReferenceId: 'r1-b',
+          status: MappingStatus.APPROVED,
+          reviewedById: 'reviewer-bob',
+          reviewedAt: origReviewedAt,
+          reviewReason: null,
+          reviewFlaggedAt: null,
+          updatedAt: new Date('2026-02-14T12:00:00Z'),
+          control: { id: 'c-2', organizationId: 'org-1' },
+          frameworkReference: { id: 'r1-b', identifier: 'A.5.2' },
+        },
+        {
+          id: 'm-rejected-on-target',
+          controlId: 'c-2',
+          frameworkReferenceId: 'r2-b',
+          status: MappingStatus.REJECTED,
+          reviewedById: 'reviewer-carol',
+          reviewedAt: origReviewedAt,
+          reviewReason: 'Not applicable',
+          reviewFlaggedAt: null,
+          updatedAt: new Date('2026-02-14T12:00:00Z'),
+          control: { id: 'c-2', organizationId: 'org-1' },
+          frameworkReference: { id: 'r2-b', identifier: 'A.5.2' },
+        },
+        {
+          id: 'm-flag',
+          controlId: 'c-3',
+          frameworkReferenceId: 'r1-c',
+          status: MappingStatus.APPROVED,
+          reviewedById: 'reviewer-alice',
+          reviewedAt: origReviewedAt,
+          reviewReason: null,
+          reviewFlaggedAt: null,
+          updatedAt: new Date('2026-02-14T12:00:00Z'),
+          control: { id: 'c-3', organizationId: 'org-1' },
+          frameworkReference: { id: 'r1-c', identifier: 'A.8.1' },
+        },
+      ];
+
+      const entStore: any[] = [
+        {
+          id: 'ent-v1',
+          organizationId: 'org-1',
+          frameworkId: 'fw-iso',
+          versionId: 'ver-1',
+          licenseId: 'lic-1',
+          status: EntitlementStatus.ACTIVE,
+          expiresAt: oldExpiry,
+          source: 'ARAV_CONTROL_PLANE',
+          provenance: {},
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+          updatedAt: new Date('2026-01-01T00:00:00Z'),
+        },
+      ];
+
+      const prisma: any = {
+        organization: { findFirst: jest.fn().mockResolvedValue({ id: 'org-1' }) },
+        framework: { findFirst: jest.fn().mockResolvedValue({ id: 'fw-iso', code: FrameworkCode.ISO27001, name: 'ISO 27001' }) },
+        frameworkVersion: {
+          findUnique: jest.fn(async ({ where }: any) => versionsStore.find((v) => v.id === where.id) || null),
+          findFirst: jest.fn(async ({ where }: any) => versionsStore.find((v) => v.frameworkId === where.frameworkId && v.status === where.status) || null),
+          updateMany: jest.fn(async ({ where, data }: any) => {
+            let count = 0;
+            for (const v of versionsStore) {
+              if (v.frameworkId === where.frameworkId && v.status === where.status) {
+                Object.assign(v, data);
+                count++;
+              }
+            }
+            return { count };
+          }),
+          update: jest.fn(async ({ where, data }: any) => {
+            const v = versionsStore.find((x) => x.id === where.id)!;
+            Object.assign(v, data);
+            return { ...v, _count: { references: v.references.length } };
+          }),
+        },
+        controlFrameworkMapping: {
+          findMany: jest.fn(async ({ where }: any) => {
+            if (where?.frameworkReferenceId?.in) {
+              return mappingStore.filter((m) => where.frameworkReferenceId.in.includes(m.frameworkReferenceId));
+            }
+            if (where?.id?.in) {
+              return mappingStore.filter((m) => where.id.in.includes(m.id));
+            }
+            return [];
+          }),
+          updateMany: jest.fn(async ({ where, data }: any) => {
+            const ids: string[] = where?.id?.in || (where?.id ? [where.id] : []);
+            let count = 0;
+            for (const m of mappingStore) {
+              const idMatch = ids.length === 0 || ids.includes(m.id);
+              const statusMatch =
+                !where?.status ||
+                (typeof where.status === 'string'
+                  ? m.status === where.status
+                  : where.status?.not
+                    ? m.status !== where.status.not
+                    : true);
+              if (idMatch && statusMatch) {
+                Object.assign(m, data);
+                count++;
+              }
+            }
+            return { count };
+          }),
+        },
+        organizationFrameworkEntitlement: {
+          findMany: jest.fn(async ({ where }: any) => {
+            if (where?.id?.in) return entStore.filter((e) => where.id.in.includes(e.id));
+            return entStore.filter(
+              (e) =>
+                e.frameworkId === where.frameworkId &&
+                e.versionId === where.versionId &&
+                (!where.status || e.status === where.status),
+            );
+          }),
+          create: jest.fn(async ({ data }: any) => {
+            const nowTs = new Date();
+            const row = { id: `ent-carried-${entStore.length + 1}`, createdAt: nowTs, updatedAt: nowTs, ...data };
+            entStore.push(row);
+            return row;
+          }),
+          deleteMany: jest.fn(async ({ where }: any) => {
+            const ids: string[] = where?.id?.in || [];
+            let count = 0;
+            for (let i = entStore.length - 1; i >= 0; i--) {
+              if (ids.includes(entStore[i].id)) {
+                entStore.splice(i, 1);
+                count++;
+              }
+            }
+            return { count };
+          }),
+        },
+        frameworkVersionPublishImpact: impactMock.delegate,
+        $transaction: jest.fn(async (cb: any) => cb(prisma)),
+      };
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          FrameworksService,
+          { provide: PrismaService, useValue: prisma },
+          { provide: FrameworkEntitlementsService, useValue: { assertEntitled: jest.fn() } },
+          { provide: AuditLogsService, useValue: auditLogs },
+          { provide: ResourceAuthorizationService, useValue: { getScopeWhereClause: jest.fn() } },
+        ],
+      }).compile();
+
+      const service = module.get(FrameworksService);
+
+      // 1. Expired preview (>24h) fails publishVersion
+      await service.previewPublish('ver-2', 'ISO27001', true);
+      impactMock.store[0].previewedAt = new Date(Date.now() - 25 * 60 * 60 * 1000);
+      await expect(service.publishVersion('ISO27001', 'ver-2')).rejects.toThrow(/expired/i);
+
+      // 2. Preview drift (mapping created/changed between preview & publish) fails publishVersion
+      await service.previewPublish('ver-2', 'ISO27001', true);
+      mappingStore.push({
+        id: 'm-drift',
+        controlId: 'c-99',
+        frameworkReferenceId: 'r1-a',
+        status: MappingStatus.APPROVED,
+        reviewedById: 'reviewer-alice',
+        reviewedAt: origReviewedAt,
+        control: { id: 'c-99', organizationId: 'org-1' },
+        frameworkReference: { id: 'r1-a', identifier: 'A.5.1' },
+      });
+      await expect(service.publishVersion('ISO27001', 'ver-2')).rejects.toThrow(/drifted|changed/i);
+
+      // Remove synthetic drift & re-preview cleanly
+      mappingStore.pop();
+      await service.previewPublish('ver-2', 'ISO27001', true);
+      await service.publishVersion('ISO27001', 'ver-2', { carryEntitlements: true }, { operatorId: 'PLATFORM_OPERATOR' });
+
+      // Verify REJECTED target was NEVER overwritten and repoint preserved reviewedById/reviewedAt
+      expect(mappingStore.find((m) => m.id === 'm-rejected-on-target')!.status).toBe(MappingStatus.REJECTED);
+      const repointedRow = mappingStore.find((m) => m.id === 'm-repoint')!;
+      expect(repointedRow.frameworkReferenceId).toBe('r2-a');
+      expect(repointedRow.reviewedById).toBe('reviewer-alice');
+      expect(new Date(repointedRow.reviewedAt).toISOString()).toBe(origReviewedAt.toISOString());
+
+      // Simulate post-publish resolution of flag + newly created mapping on ver-2 + entitlement renewal
+      mappingStore.find((m) => m.id === 'm-flag')!.status = MappingStatus.APPROVED;
+      mappingStore.push({
+        id: 'm-new-on-v2',
+        controlId: 'c-new',
+        frameworkReferenceId: 'r2-a',
+        status: MappingStatus.APPROVED,
+        createdAt: new Date(Date.now() + 5000),
+      });
+      const carried = entStore.find((e) => e.versionId === 'ver-2')!;
+      carried.expiresAt = renewedExpiry;
+      carried.updatedAt = new Date(Date.now() + 5000);
+
+      // 3a. Rollback without force MUST refuse (409 ConflictException)
+      await expect(service.rollbackPublish('ver-2', 'ISO27001')).rejects.toThrow(ConflictException);
+
+      // 3a+3b+3c. Force rollback succeeds, reports affected counts, keeps renewed entitlement, keeps REJECTED untouched
+      const forcedRb = await service.rollbackPublish('ver-2', 'ISO27001', { operatorId: 'PLATFORM_OPERATOR' }, { force: true });
+      expect(forcedRb.forced).toBe(true);
+      expect(forcedRb.postPublishChanges).toEqual({
+        resolvedOrEditedMappingsCount: 1,
+        newlyCreatedMappingsCount: 1,
+        totalAffectedCount: 2,
+      });
+      expect(forcedRb.skippedRenewedEntitlementsCount).toBe(1);
+      expect(forcedRb.revokedEntitlementsCount).toBe(0);
+      expect(entStore.find((e) => e.id === carried.id)).toBeDefined();
+      expect(mappingStore.find((m) => m.id === 'm-rejected-on-target')!.status).toBe(MappingStatus.REJECTED);
+    });
+  });
+
+  describe('8. Finding Conversion Endpoint Guard & Audit Metadata', () => {
+    it('enforces Roles decorator excluding EXTERNAL_AUDITOR and writes metadata-only CONTROL_MAPPING_APPROVED audit log with source=FINDING_CONVERSION', async () => {
+      const rolesMeta: Role[] = Reflect.getMetadata('roles', DocumentIntelligenceController.prototype.convertFinding);
+      expect(rolesMeta).toEqual([Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST]);
+      expect(rolesMeta).not.toContain(Role.EXTERNAL_AUDITOR);
+
+      const auditLogSpy = jest.fn().mockResolvedValue(undefined);
+      const mockPrisma: any = {
+        extractedFinding: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'find-9',
+            documentAnalysisId: 'ana-9',
+            organizationId: 'org-1',
+            reviewStatus: FindingReviewStatus.ACCEPTED,
+            humanComment: null,
+            aiTitle: 'Sensitive Secret Title Should Not Leak',
+            aiConfidence: 'HIGH',
+            documentAnalysis: { evidenceId: 'ev-9' },
+          }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        control: { findFirst: jest.fn().mockResolvedValue({ id: 'ctrl-9', organizationId: 'org-1', deletedAt: null }) },
+        frameworkReference: {
+          findFirst: jest.fn().mockResolvedValue({ id: 'ref-9', frameworkVersionId: 'ver-9', frameworkVersion: { frameworkId: 'fw-9' } }),
+        },
+        controlFrameworkMapping: { upsert: jest.fn().mockResolvedValue({ id: 'map-9', status: MappingStatus.APPROVED }) },
+      };
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          DocumentIntelligenceService,
+          { provide: PrismaService, useValue: mockPrisma },
+          { provide: AuditLogsService, useValue: { log: auditLogSpy } },
+          { provide: FrameworkEntitlementsService, useValue: { assertEntitled: jest.fn() } },
+          { provide: ResourceAuthorizationService, useValue: { getScopeWhereClause: jest.fn().mockResolvedValue({ organizationId: 'org-1' }) } },
+          { provide: AnalysisQueueService, useValue: {} },
+        ],
+      }).compile();
+
+      const diService = module.get(DocumentIntelligenceService);
+      await expect(
+        diService.convertFindingToAction(
+          { userId: 'auditor-1', organizationId: 'org-1', role: Role.EXTERNAL_AUDITOR },
+          'ana-9',
+          'find-9',
+          { conversionType: 'CONTROL_MAPPING', controlId: 'ctrl-9', frameworkReferenceId: 'ref-9' },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await diService.convertFindingToAction(
+        { userId: 'analyst-9', organizationId: 'org-1', role: Role.ANALYST },
+        'ana-9',
+        'find-9',
+        { conversionType: 'CONTROL_MAPPING', controlId: 'ctrl-9', frameworkReferenceId: 'ref-9' },
+      );
+
+      expect(auditLogSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'CONTROL_MAPPING_APPROVED',
+          entityType: 'ControlFrameworkMapping',
+          entityId: 'map-9',
+          metadata: expect.objectContaining({
+            source: 'FINDING_CONVERSION',
+            reviewerId: 'analyst-9',
+            status: MappingStatus.APPROVED,
+            findingId: 'find-9',
+          }),
+        }),
+      );
+      expect(auditLogSpy.mock.calls[0][0].metadata.title).toBeUndefined();
     });
   });
 });

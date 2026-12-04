@@ -1,161 +1,134 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException } from '@nestjs/common';
+import * as crypto from 'crypto';
+import {
+  EntitlementStatus,
+  FrameworkCode,
+  FrameworkVersionStatus,
+  jcsCanonicalize,
+  SignedLicenseArtifact,
+} from '@omnigrc/shared';
 import { FrameworkEntitlementsService } from './framework-entitlements.service';
 import { LicenseVerificationService } from '../license-verification/license-verification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantContext } from '../tenant/tenant.context';
-import { EntitlementStatus, FrameworkCode, jcsCanonicalize, SignedLicenseArtifact } from '@omnigrc/shared';
-import * as crypto from 'crypto';
 
-// Generated Ed25519 keypair for testing
 const E2E_KEYPAIR = crypto.generateKeyPairSync('ed25519', {
   privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   publicKeyEncoding: { type: 'spki', format: 'pem' },
 });
 
-describe('E2E End-to-End Commercial Entitlement Verification Flow', () => {
+describe('E2E End-to-End Commercial Entitlement Verification Flow (Real PostgreSQL)', () => {
   let entitlementsService: FrameworkEntitlementsService;
   let licenseVerificationService: LicenseVerificationService;
-  let prisma: any;
+  let prisma: PrismaService;
 
-  const TEST_ORG_ID = 'org-e2e-test-entitlements';
+  const TEST_ORG_ID = 'org-e2e-entitlements-realdb-001';
+  const DEPLOY_ID = 'deploy-e2e-entitlements-realdb-001';
   const KEY_ID = 'e2e-test-key-id';
 
-  const frameworksStore = [
-    { id: 'fw-iso27001', code: FrameworkCode.ISO27001, name: 'ISO/IEC 27001:2022' },
-    { id: 'fw-soc2', code: FrameworkCode.SOC2, name: 'SOC 2 Type II' },
-    { id: 'fw-hipaa', code: FrameworkCode.HIPAA, name: 'HIPAA Security Rule' },
-  ];
-  const versionsStore = [
-    { id: 'ver-iso-2022', frameworkId: 'fw-iso27001', version: '2022', name: 'ISO/IEC 27001:2022' },
-  ];
-  let entitlementsStore: any[] = [];
-  let orgsStore: any[] = [];
-  let licenseStateStore: any[] = [];
-  let deploymentStore: any[] = [];
-
-  const assertTenantOrSystemContext = (model: string) => {
-    if (!TenantContext.getOrganizationId() && !TenantContext.isSystemContext()) {
-      throw new ForbiddenException(
-        `Tenant context missing: access to tenant-scoped model "${model}" denied.`,
-      );
-    }
-  };
+  let isoFrameworkId = '';
+  let isoVersionId = '';
 
   beforeAll(async () => {
     jest.setTimeout(30000);
     process.env.ENFORCE_LICENSE_IN_TEST = 'true';
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PrismaService,
+        FrameworkEntitlementsService,
+        LicenseVerificationService,
+      ],
+    }).compile();
+
+    prisma = module.get<PrismaService>(PrismaService);
+    await prisma.$connect();
+
+    entitlementsService = module.get<FrameworkEntitlementsService>(FrameworkEntitlementsService);
+    licenseVerificationService = module.get<LicenseVerificationService>(LicenseVerificationService);
+    licenseVerificationService['trustedPublicKeyRegistry'].set(KEY_ID, E2E_KEYPAIR.publicKey);
+
+    await TenantContext.runSystemContext(async () => {
+      const catalog: Array<{ code: FrameworkCode; name: string }> = [
+        { code: FrameworkCode.ISO27001, name: 'ISO/IEC 27001:2022' },
+        { code: FrameworkCode.SOC2, name: 'SOC 2 Type II' },
+        { code: FrameworkCode.HIPAA, name: 'HIPAA Security Rule' },
+        { code: FrameworkCode.GDPR, name: 'EU GDPR' },
+        { code: FrameworkCode.DPDP, name: 'India DPDP 2023' },
+        { code: FrameworkCode.ISO42001, name: 'ISO/IEC 42001:2023' },
+      ];
+      for (const fw of catalog) {
+        await prisma.framework.upsert({
+          where: { code: fw.code },
+          update: {},
+          create: { code: fw.code, name: fw.name },
+        });
+      }
+
+      const iso = await prisma.framework.findUnique({ where: { code: FrameworkCode.ISO27001 } });
+      isoFrameworkId = iso!.id;
+
+      const ver = await prisma.frameworkVersion.upsert({
+        where: { frameworkId_version: { frameworkId: isoFrameworkId, version: '2022' } },
+        update: {},
+        create: {
+          frameworkId: isoFrameworkId,
+          version: '2022',
+          name: 'ISO/IEC 27001:2022',
+          status: FrameworkVersionStatus.ACTIVE,
+        },
+      });
+      isoVersionId = ver.id;
+
+      await prisma.organization.upsert({
+        where: { id: TEST_ORG_ID },
+        update: { name: 'E2E Test Org' },
+        create: { id: TEST_ORG_ID, name: 'E2E Test Org' },
+      });
+
+      await prisma.deployment.upsert({
+        where: { organizationId: TEST_ORG_ID },
+        update: { controlPlaneDeploymentId: DEPLOY_ID, status: 'ACTIVE' },
+        create: {
+          organizationId: TEST_ORG_ID,
+          controlPlaneDeploymentId: DEPLOY_ID,
+          status: 'ACTIVE',
+        },
+      });
+    });
+  });
+
+  beforeEach(async () => {
+    await TenantContext.runSystemContext(async () => {
+      await prisma.organizationFrameworkEntitlement.deleteMany({
+        where: { organizationId: TEST_ORG_ID },
+      });
+      await prisma.systemLicenseState.deleteMany({
+        where: { organizationId: TEST_ORG_ID },
+      });
+    });
   });
 
   afterAll(async () => {
     delete process.env.ENFORCE_LICENSE_IN_TEST;
-  });
-
-  beforeEach(async () => {
-    entitlementsStore = [];
-    orgsStore = [{ id: TEST_ORG_ID, name: 'E2E Test Org' }];
-    licenseStateStore = [];
-    deploymentStore = [];
-
-    const mockPrisma: any = {
-      organization: {
-        upsert: jest.fn(async ({ where, create }: any) => {
-          const existing = orgsStore.find((o) => o.id === where.id);
-          if (existing) return existing;
-          const row = { ...create };
-          orgsStore.push(row);
-          return row;
-        }),
-        deleteMany: jest.fn(async ({ where }: any) => {
-          orgsStore = orgsStore.filter((o) => o.id !== where?.id);
-          return { count: 1 };
-        }),
-      },
-      framework: {
-        findMany: jest.fn(async () => frameworksStore),
-        findUnique: jest.fn(async ({ where }: any) =>
-          frameworksStore.find((f) => (where.code ? f.code === where.code : f.id === where.id)) || null,
-        ),
-        findFirst: jest.fn(async ({ where }: any) => {
-          if (where?.OR) {
-            return (
-              frameworksStore.find((f) =>
-                where.OR.some((c: any) => (c.id && f.id === c.id) || (c.code && f.code === c.code)),
-              ) || null
-            );
-          }
-          return frameworksStore.find((f) => f.id === where?.id || f.code === where?.code) || null;
-        }),
-      },
-      frameworkVersion: {
-        findFirst: jest.fn(async ({ where }: any) =>
-          versionsStore.find((v) => v.frameworkId === where?.frameworkId) || null,
-        ),
-      },
-      systemLicenseState: {
-        findFirst: jest.fn(async ({ where }: any) => {
-          assertTenantOrSystemContext('SystemLicenseState');
-          return licenseStateStore.find((s) => s.organizationId === where?.organizationId) || null;
-        }),
-      },
-      deployment: {
-        findFirst: jest.fn(async ({ where }: any) =>
-          deploymentStore.find((d) => d.organizationId === where?.organizationId) || null,
-        ),
-      },
-      organizationFrameworkEntitlement: {
-        findMany: jest.fn(async ({ where }: any) => {
-          assertTenantOrSystemContext('OrganizationFrameworkEntitlement');
-          return entitlementsStore.filter(
-            (e) =>
-              (!where?.organizationId || e.organizationId === where.organizationId) &&
-              (!where?.frameworkId || e.frameworkId === where.frameworkId),
-          );
-        }),
-        findFirst: jest.fn(async ({ where }: any) => {
-          assertTenantOrSystemContext('OrganizationFrameworkEntitlement');
-          return (
-            entitlementsStore.find(
-              (e) =>
-                (!where?.organizationId || e.organizationId === where.organizationId) &&
-                (!where?.frameworkId || e.frameworkId === where.frameworkId) &&
-                (where?.versionId === undefined || e.versionId === where.versionId),
-            ) || null
-          );
-        }),
-        create: jest.fn(async ({ data }: any) => {
-          assertTenantOrSystemContext('OrganizationFrameworkEntitlement');
-          const row = { id: `ent-${entitlementsStore.length + 1}`, ...data };
-          entitlementsStore.push(row);
-          return row;
-        }),
-        update: jest.fn(async ({ where, data }: any) => {
-          assertTenantOrSystemContext('OrganizationFrameworkEntitlement');
-          const row = entitlementsStore.find((e) => e.id === where.id);
-          if (row) Object.assign(row, data);
-          return row;
-        }),
-        deleteMany: jest.fn(async ({ where }: any) => {
-          assertTenantOrSystemContext('OrganizationFrameworkEntitlement');
-          entitlementsStore = entitlementsStore.filter((e) => e.organizationId !== where?.organizationId);
-          return { count: 1 };
-        }),
-      },
-    };
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        FrameworkEntitlementsService,
-        LicenseVerificationService,
-        { provide: PrismaService, useValue: mockPrisma },
-      ],
-    }).compile();
-
-    entitlementsService = module.get<FrameworkEntitlementsService>(FrameworkEntitlementsService);
-    licenseVerificationService = module.get<LicenseVerificationService>(LicenseVerificationService);
-    prisma = module.get<PrismaService>(PrismaService);
-
-    licenseVerificationService['trustedPublicKeyRegistry'].set(KEY_ID, E2E_KEYPAIR.publicKey);
+    if (prisma) {
+      await TenantContext.runSystemContext(async () => {
+        await prisma.organizationFrameworkEntitlement.deleteMany({
+          where: { organizationId: TEST_ORG_ID },
+        });
+        await prisma.systemLicenseState.deleteMany({
+          where: { organizationId: TEST_ORG_ID },
+        });
+        await prisma.deployment.deleteMany({
+          where: { organizationId: TEST_ORG_ID },
+        });
+        await prisma.organization.deleteMany({
+          where: { id: TEST_ORG_ID },
+        });
+      });
+      await prisma.$disconnect();
+    }
   });
 
   function createSignedLicenseArtifact(opts: {
@@ -170,7 +143,7 @@ describe('E2E End-to-End Commercial Entitlement Verification Flow', () => {
       status: (opts.status as any) || 'ACTIVE',
       customerId: 'cust_e2e',
       commercialAgreementId: 'ca_e2e',
-      deploymentId: 'dep_e2e',
+      deploymentId: DEPLOY_ID,
       organizationId: TEST_ORG_ID,
       startsAt: '2026-01-01T00:00:00.000Z',
       expiresAt: opts.expiresAt || '2027-01-01T00:00:00.000Z',
@@ -281,13 +254,10 @@ describe('E2E End-to-End Commercial Entitlement Verification Flow', () => {
 
   it('E. Conflict Resolution & Version Override: Version-specific REVOKED overrides Framework-wide ACTIVE', async () => {
     await TenantContext.run({ organizationId: TEST_ORG_ID }, async () => {
-      const iso = await prisma.framework.findUnique({ where: { code: 'ISO27001' } });
-      const version = await prisma.frameworkVersion.findFirst({ where: { frameworkId: iso!.id } });
-
       await prisma.organizationFrameworkEntitlement.create({
         data: {
           organizationId: TEST_ORG_ID,
-          frameworkId: iso!.id,
+          frameworkId: isoFrameworkId,
           versionId: null,
           status: EntitlementStatus.ACTIVE,
         },
@@ -296,14 +266,14 @@ describe('E2E End-to-End Commercial Entitlement Verification Flow', () => {
       await prisma.organizationFrameworkEntitlement.create({
         data: {
           organizationId: TEST_ORG_ID,
-          frameworkId: iso!.id,
-          versionId: version!.id,
+          frameworkId: isoFrameworkId,
+          versionId: isoVersionId,
           status: EntitlementStatus.REVOKED,
         },
       });
 
       expect(await entitlementsService.isEntitled(TEST_ORG_ID, 'ISO27001')).toBe(true);
-      expect(await entitlementsService.isEntitled(TEST_ORG_ID, 'ISO27001', version!.id)).toBe(false);
+      expect(await entitlementsService.isEntitled(TEST_ORG_ID, 'ISO27001', isoVersionId)).toBe(false);
     });
   }, 30000);
 
@@ -328,4 +298,10 @@ describe('E2E End-to-End Commercial Entitlement Verification Flow', () => {
       expect(await entitlementsService.isEntitled(TEST_ORG_ID, 'ISO27001')).toBe(true);
     });
   }, 30000);
+
+  it('G. Prisma TenantContext enforcement: accessing entitlements without TenantContext is denied', async () => {
+    await expect(
+      prisma.organizationFrameworkEntitlement.findMany({ where: { organizationId: TEST_ORG_ID } }),
+    ).rejects.toThrow(ForbiddenException);
+  });
 });

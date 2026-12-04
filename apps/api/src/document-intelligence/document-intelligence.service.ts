@@ -379,6 +379,8 @@ export class DocumentIntelligenceService {
     const evidenceId = finding.documentAnalysis.evidenceId;
 
     let createdRecordId = '';
+    let mappingAuditStatus: MappingStatus | null = null;
+    let mappingAuditReviewerId: string | null = null;
     const conversionType = dto.conversionType;
 
     if (conversionType === 'CONTROL_MAPPING') {
@@ -429,6 +431,8 @@ export class DocumentIntelligenceService {
         },
       });
       createdRecordId = mapping.id;
+      mappingAuditStatus = targetStatus;
+      mappingAuditReviewerId = targetStatus === MappingStatus.APPROVED ? userId : null;
     } else if (conversionType === 'EVIDENCE_REFERENCE') {
       if (!evidenceId || !targetRefId) {
         throw new BadRequestException('Both valid evidenceId and frameworkReferenceId are required for EVIDENCE_REFERENCE conversion.');
@@ -561,10 +565,27 @@ export class DocumentIntelligenceService {
     await this.auditLogsService.log({
       organizationId,
       actorId: userId,
-      action: 'AI_FINDING_CONVERTED_TO_ACTION',
-      entityType: 'ExtractedFinding',
-      entityId: finding.id,
-      metadata: { conversionType, createdRecordId, title: dto.title || finding.aiTitle },
+      action:
+        conversionType === 'CONTROL_MAPPING' && mappingAuditStatus === MappingStatus.APPROVED
+          ? 'CONTROL_MAPPING_APPROVED'
+          : 'AI_FINDING_CONVERTED_TO_ACTION',
+      entityType: conversionType === 'CONTROL_MAPPING' ? 'ControlFrameworkMapping' : 'ExtractedFinding',
+      entityId: createdRecordId || finding.id,
+      metadata: {
+        findingId: finding.id,
+        analysisId,
+        conversionType,
+        createdRecordId,
+        source: 'FINDING_CONVERSION',
+        ...(conversionType === 'CONTROL_MAPPING'
+          ? {
+              controlId: targetControlId,
+              frameworkReferenceId: targetRefId,
+              status: mappingAuditStatus,
+              reviewerId: mappingAuditReviewerId,
+            }
+          : {}),
+      },
     });
 
     return {

@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { GlobalServiceSignalDto } from './dto/global-service-signal.dto';
 import { OrgServiceOverrideSignalDto } from './dto/org-service-override-signal.dto';
+import { getRequiredSecret } from '@omnigrc/shared';
 import * as crypto from 'crypto';
 
 @Injectable()
@@ -213,20 +214,10 @@ export class ServiceControlSignalService {
   }
 
   private getM2MSecret(headerSecret?: string): string {
-    const isProduction = process.env.NODE_ENV === 'production';
-    const envSecret = process.env.CONTROL_PLANE_M2M_SECRET || process.env.CONTROL_PLANE_PROVISIONING_SECRET;
-
-    if (isProduction && !envSecret) {
-      this.logger.error('CRITICAL: CONTROL_PLANE_M2M_SECRET environment variable missing in production.');
-      throw new UnauthorizedException({
-        statusCode: 401,
-        error: 'Unauthorized',
-        message: 'M2M authentication configuration error in production environment.',
-        code: 'INVALID_CONTROL_SIGNAL',
-      });
-    }
-
-    const secret = envSecret || 'omnigrc-dev-control-plane-secret-change-in-prod';
+    const secret = getRequiredSecret(
+      'CONTROL_PLANE_M2M_SECRET',
+      'CONTROL_PLANE_PROVISIONING_SECRET',
+    );
 
     if (headerSecret && headerSecret !== secret) {
       throw new UnauthorizedException({

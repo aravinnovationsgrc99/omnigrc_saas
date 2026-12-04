@@ -1,10 +1,18 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
+import { getRequiredSecret } from '@omnigrc/shared';
 import { AppModule } from './app.module';
 
 const logger = new Logger('ControlPlaneBootstrap');
 
+export function assertControlPlaneSecretsConfigured(): void {
+  getRequiredSecret('CONTROL_PLANE_M2M_SECRET', 'CONTROL_PLANE_PROVISIONING_SECRET');
+  getRequiredSecret('CONTROL_PLANE_ADMIN_KEY');
+  getRequiredSecret('OPERATOR_JWT_SECRET', 'JWT_SECRET');
+}
+
 async function bootstrap() {
+  assertControlPlaneSecretsConfigured();
   const app = await NestFactory.create(AppModule);
 
   // Control Plane CORS Configuration:

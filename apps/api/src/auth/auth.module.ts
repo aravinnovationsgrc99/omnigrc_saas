@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
+import { getRequiredSecret } from '@omnigrc/shared';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
@@ -13,9 +14,11 @@ import { ServiceControlModule } from '../service-control/service-control.module'
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
-    JwtModule.register({
-      secret: process.env.JWT_SECRET || 'omnigrc-dev-secret-key-change-in-prod',
-      signOptions: { expiresIn: '15m' },
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: getRequiredSecret('JWT_SECRET'),
+        signOptions: { expiresIn: '15m' },
+      }),
     }),
     ServiceControlModule,
   ],

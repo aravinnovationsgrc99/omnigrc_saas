@@ -11,6 +11,7 @@ import { ControlPlanePrismaService } from '../prisma/prisma.service';
 import { ControlPlaneAuditLogsService } from '../audit/audit-logs.service';
 import { UpdateGlobalServiceStateDto } from './dto/update-global-service-state.dto';
 import { UpdateOrganizationServiceOverrideDto } from './dto/update-organization-service-override.dto';
+import { getRequiredSecret } from '@omnigrc/shared';
 import * as crypto from 'crypto';
 
 export interface OperatorContext {
@@ -580,7 +581,7 @@ export class ServiceControlService implements OnModuleInit {
       throw new Error('PRODUCTION SECURITY ERROR: CONTROL_PLANE_M2M_SECRET is required in production.');
     }
 
-    const secret = envSecret || 'omnigrc-dev-control-plane-secret-change-in-prod';
+    const secret = getRequiredSecret('CONTROL_PLANE_M2M_SECRET', 'CONTROL_PLANE_PROVISIONING_SECRET');
     const dataPlaneUrl = process.env.DATA_PLANE_URL || 'http://localhost:3000';
     const endpoint = `${dataPlaneUrl.replace(/\/$/, '')}/v1/control-signals/global-service-state`;
 
@@ -646,7 +647,7 @@ export class ServiceControlService implements OnModuleInit {
       throw new Error('PRODUCTION SECURITY ERROR: CONTROL_PLANE_M2M_SECRET is required in production.');
     }
 
-    const secret = envSecret || 'omnigrc-dev-control-plane-secret-change-in-prod';
+    const secret = getRequiredSecret('CONTROL_PLANE_M2M_SECRET', 'CONTROL_PLANE_PROVISIONING_SECRET');
     const dataPlaneUrl = process.env.DATA_PLANE_URL || 'http://localhost:3000';
     const endpoint = `${dataPlaneUrl.replace(/\/$/, '')}/v1/control-signals/organization-service-override`;
 

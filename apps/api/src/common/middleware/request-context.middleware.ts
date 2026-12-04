@@ -2,6 +2,7 @@ import { Injectable, NestMiddleware, Logger } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { randomUUID } from 'crypto';
 import * as jwt from 'jsonwebtoken';
+import { getRequiredSecret } from '@omnigrc/shared';
 
 export interface RequestWithId extends Request {
   requestId?: string;
@@ -20,7 +21,7 @@ export class RequestContextMiddleware implements NestMiddleware {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       try {
         const token = authHeader.split(' ')[1];
-        const secret = process.env.JWT_SECRET || 'omnigrc-dev-secret-key-change-in-prod';
+        const secret = getRequiredSecret('JWT_SECRET');
         const verified = jwt.verify(token, secret) as any;
         if (verified && typeof verified === 'object') {
           if (!verified.id && verified.sub) verified.id = verified.sub;

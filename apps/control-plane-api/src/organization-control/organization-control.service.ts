@@ -9,6 +9,7 @@ import { ControlState, OperatorRole } from '@prisma/control-plane-client';
 import { ControlPlanePrismaService } from '../prisma/prisma.service';
 import { ControlPlaneAuditLogsService } from '../audit/audit-logs.service';
 import { OrganizationTransitionDto } from './dto/organization-transition.dto';
+import { getRequiredSecret } from '@omnigrc/shared';
 import * as crypto from 'crypto';
 
 export interface OperatorContext {
@@ -284,17 +285,12 @@ export class OrganizationControlService {
     reason: string;
     correlationId: string;
   }) {
-    const isProduction = process.env.NODE_ENV === 'production';
-    const m2mSecret = process.env.CONTROL_PLANE_M2M_SECRET || process.env.CONTROL_PLANE_PROVISIONING_SECRET;
-
-    if (isProduction && !m2mSecret) {
-      this.logger.error('CRITICAL: CONTROL_PLANE_M2M_SECRET environment variable is missing in production.');
-      throw new Error('PRODUCTION SECURITY ERROR: CONTROL_PLANE_M2M_SECRET is required in production.');
-    }
-
+    const secret = getRequiredSecret(
+      'CONTROL_PLANE_M2M_SECRET',
+      'CONTROL_PLANE_PROVISIONING_SECRET',
+    );
     const dataPlaneUrl = process.env.DATA_PLANE_URL || 'http://localhost:3000';
     const endpoint = `${dataPlaneUrl.replace(/\/$/, '')}/v1/control-signals/organization-state`;
-    const secret = m2mSecret || 'omnigrc-dev-control-plane-secret-change-in-prod';
 
     const signalId = `sig_${crypto.randomUUID()}`;
     const timestamp = new Date().toISOString();

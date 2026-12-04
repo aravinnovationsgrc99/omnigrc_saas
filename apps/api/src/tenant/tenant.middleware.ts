@@ -1,6 +1,7 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { JwtService } from '@nestjs/jwt';
+import { getRequiredSecret } from '@omnigrc/shared';
 import { TenantContext } from './tenant.context';
 
 @Injectable()
@@ -22,7 +23,7 @@ export class TenantMiddleware implements NestMiddleware {
         // Using decode() without verification would allow forged/expired tokens to set the
         // tenant context, bypassing Prisma tenant isolation middleware.
         const payload = this.jwtService.verify(token, {
-          secret: process.env.JWT_SECRET || 'omnigrc-dev-secret-key-change-in-prod',
+          secret: getRequiredSecret('JWT_SECRET'),
         }) as any;
         if (payload && typeof payload === 'object') {
           organizationId = payload.organizationId;

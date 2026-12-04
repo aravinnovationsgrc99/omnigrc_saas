@@ -16,6 +16,7 @@ import { EffectiveServiceStateResolver } from '../service-control/effective-serv
 import { renderInvitationEmailHtml, PriorityLevel } from '../notifications/templates/email-templates';
 import { TenantContext } from '../tenant/tenant.context';
 import * as bcrypt from 'bcrypt';
+import { getRequiredSecret } from '@omnigrc/shared';
 import * as crypto from 'crypto';
 import {
   RegisterDto,
@@ -191,7 +192,7 @@ export class AuthService {
     return TenantContext.runSystemContext(async () => {
       try {
         const payload = this.jwtService.verify(refreshTokenStr, {
-          secret: process.env.JWT_REFRESH_SECRET || 'omnigrc-dev-refresh-secret-key',
+          secret: getRequiredSecret('JWT_REFRESH_SECRET'),
         });
 
         const user = await this.prisma.user.findUnique({
@@ -1127,7 +1128,7 @@ export class AuthService {
     };
 
     const accessToken = this.jwtService.sign(payload, {
-      secret: process.env.JWT_SECRET || 'omnigrc-dev-secret-key-change-in-prod',
+      secret: getRequiredSecret('JWT_SECRET'),
       expiresIn: '15m',
     });
 
@@ -1174,12 +1175,12 @@ export class AuthService {
     const payload = { sub: userId, email, organizationId, role };
 
     const accessToken = this.jwtService.sign(payload, {
-      secret: process.env.JWT_SECRET || 'omnigrc-dev-secret-key-change-in-prod',
+      secret: getRequiredSecret('JWT_SECRET'),
       expiresIn: '15m',
     });
 
     const refreshToken = this.jwtService.sign(payload, {
-      secret: process.env.JWT_REFRESH_SECRET || 'omnigrc-dev-refresh-secret-key',
+      secret: getRequiredSecret('JWT_REFRESH_SECRET'),
       expiresIn: '7d',
     });
 

@@ -1,12 +1,15 @@
 import { Global, Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
+import { getRequiredSecret } from '@omnigrc/shared';
 import { TenantMiddleware } from './tenant.middleware';
 
 @Global()
 @Module({
   imports: [
-    JwtModule.register({
-      secret: process.env.JWT_SECRET || 'omnigrc-dev-secret-key-change-in-prod',
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: getRequiredSecret('JWT_SECRET'),
+      }),
     }),
   ],
   providers: [TenantMiddleware],

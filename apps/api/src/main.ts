@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import helmet from 'helmet';
+import { getRequiredSecret } from '@omnigrc/shared';
 import { assertFrameworkOperatorSecretsConfigured } from './frameworks/guards/platform-operator.guard';
 
 const logger = new Logger('DataPlaneBootstrap');
@@ -69,41 +70,10 @@ async function bootstrap() {
     }),
   );
 
-  // Phase 10 Security: Warn at startup if JWT secrets are at dev defaults.
-  // These warnings ensure that misconfigured production deployments are immediately
-  // visible in startup logs before the first request is processed.
-  const jwtSecret = process.env.JWT_SECRET;
-  const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET;
-  const isProduction =
-    process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
-
-  if (!jwtSecret || jwtSecret === 'omnigrc-dev-secret-key-change-in-prod') {
-    if (isProduction) {
-      logger.error(
-        'SECURITY CRITICAL: JWT_SECRET is not set or is using the dev default. ' +
-          'All issued JWT tokens are vulnerable. Set a strong random secret immediately.',
-      );
-    } else {
-      logger.warn(
-        'SECURITY WARNING: JWT_SECRET is not set. Using dev fallback. ' +
-          'DO NOT use this configuration in production.',
-      );
-    }
-  }
-
-  if (!jwtRefreshSecret || jwtRefreshSecret === 'omnigrc-dev-refresh-secret-key') {
-    if (isProduction) {
-      logger.error(
-        'SECURITY CRITICAL: JWT_REFRESH_SECRET is not set or is using the dev default. ' +
-          'All issued refresh tokens are vulnerable. Set a strong random secret immediately.',
-      );
-    } else {
-      logger.warn(
-        'SECURITY WARNING: JWT_REFRESH_SECRET is not set. Using dev fallback. ' +
-          'DO NOT use this configuration in production.',
-      );
-    }
-  }
+  // Fail fast at startup when required JWT/M2M secrets are unset outside test environments.
+  getRequiredSecret('JWT_SECRET');
+  getRequiredSecret('JWT_REFRESH_SECRET');
+  getRequiredSecret('CONTROL_PLANE_PROVISIONING_SECRET', 'CONTROL_PLANE_M2M_SECRET');
 
   const port = process.env.PORT || 3001;
   await app.listen(port, '0.0.0.0');

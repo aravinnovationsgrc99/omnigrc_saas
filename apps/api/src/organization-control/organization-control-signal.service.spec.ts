@@ -3,16 +3,17 @@ import { OrganizationControlSignalService } from './organization-control-signal.
 import { PrismaService } from '../prisma/prisma.service';
 import { OrganizationControlStateEnum } from '@prisma/client';
 import { BadRequestException, ConflictException } from '@nestjs/common';
+import { getRequiredSecret } from '@omnigrc/shared';
 import * as crypto from 'crypto';
 
 describe('OrganizationControlSignalService (Data Plane Receiver)', () => {
   let service: OrganizationControlSignalService;
   let prisma: PrismaService;
 
-  const m2mSecret =
-    process.env.CONTROL_PLANE_M2M_SECRET ||
-    process.env.CONTROL_PLANE_PROVISIONING_SECRET ||
-    'omnigrc-dev-control-plane-secret-change-in-prod';
+  const m2mSecret = getRequiredSecret(
+    'CONTROL_PLANE_M2M_SECRET',
+    'CONTROL_PLANE_PROVISIONING_SECRET',
+  );
 
   const mockPrisma = {
     organization: {

@@ -9,11 +9,13 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import { ResourceAuthorizationGuard } from '../auth/guards/resource-authorization.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { ResourceAuthContext } from '../auth/resource-authorization.service';
 import { DocumentIntelligenceService } from './document-intelligence.service';
-import { CreateAnalysisDto, ReviewFindingDto } from '@omnigrc/shared';
+import { CreateAnalysisDto, ReviewFindingDto, Role } from '@omnigrc/shared';
 import { RequireCapability } from '../common/decorators/require-capability.decorator';
 
 @Controller('api/v1')
@@ -49,6 +51,8 @@ export class DocumentIntelligenceController {
   }
 
   @Post('analyses/:id/findings/:findingId/review')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   @RequireCapability('AI_DOC_INTELLIGENCE')
   async reviewFinding(
     @CurrentUser() user: ResourceAuthContext,
@@ -60,6 +64,8 @@ export class DocumentIntelligenceController {
   }
 
   @Post('analyses/:id/findings/:findingId/convert')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   @RequireCapability('AI_DOC_INTELLIGENCE')
   async convertFinding(
     @CurrentUser() user: ResourceAuthContext,

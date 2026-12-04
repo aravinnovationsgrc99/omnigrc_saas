@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
-import { Role } from '@omnigrc/shared';
+import { Role, getRequiredSecret } from '@omnigrc/shared';
 import { TenantContext } from '../../tenant/tenant.context';
 
 export function areFrameworkOperatorRoutesEnabled(): boolean {
@@ -29,23 +29,8 @@ export function getConfiguredControlPlaneM2MSecret(): string | undefined {
 }
 
 export function assertFrameworkOperatorSecretsConfigured(): void {
-  if (process.env.NODE_ENV === 'test') {
-    return;
-  }
-
-  const jwtSecret = process.env.JWT_SECRET;
-  const m2mSecret = getConfiguredControlPlaneM2MSecret();
-
-  if (!jwtSecret || jwtSecret.trim().length === 0) {
-    throw new Error(
-      'FATAL STARTUP ERROR: JWT_SECRET must be set outside test environments.',
-    );
-  }
-  if (!m2mSecret || m2mSecret.trim().length === 0) {
-    throw new Error(
-      'FATAL STARTUP ERROR: CONTROL_PLANE_PROVISIONING_SECRET or CONTROL_PLANE_M2M_SECRET must be set outside test environments.',
-    );
-  }
+  getRequiredSecret('JWT_SECRET');
+  getRequiredSecret('CONTROL_PLANE_PROVISIONING_SECRET', 'CONTROL_PLANE_M2M_SECRET');
 }
 
 export function timingSafeSecretMatch(provided: unknown, configured: unknown): boolean {

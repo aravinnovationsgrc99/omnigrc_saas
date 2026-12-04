@@ -24,6 +24,7 @@ import {
   FrameworkVersionDiffDto,
   PublishFrameworkVersionDto,
   PublishFrameworkVersionResultDto,
+  RollbackFrameworkVersionDto,
   RollbackPublishResultDto,
   PreviewPublishResultDto,
   CreateDraftFrameworkVersionDto,
@@ -182,8 +183,9 @@ export class FrameworksController {
     @Param('idOrCode') idOrCode: string,
     @Param('versionId') versionId: string,
     @Req() req: any,
+    @Body() dto?: RollbackFrameworkVersionDto,
   ): Promise<RollbackPublishResultDto> {
-    return this.frameworksService.rollbackPublish(versionId, idOrCode, req?.platformOperator);
+    return this.frameworksService.rollbackPublish(versionId, idOrCode, req?.platformOperator, dto || {});
   }
 
   @Post(':idOrCode/versions/:versionId/retire')

@@ -1,4 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException, Logger, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -15,6 +22,7 @@ import {
   FrameworkVersionDiffItemDto,
   PublishFrameworkVersionDto,
   PublishFrameworkVersionResultDto,
+  RollbackFrameworkVersionDto,
   RollbackPublishResultDto,
   PreviewPublishOrganizationImpactDto,
   PreviewPublishResultDto,
@@ -47,6 +55,62 @@ export function computeReferenceContentHash(ref: {
     normativeText: (ref.normativeText || '').trim(),
   });
   return crypto.createHash('sha256').update(payload).digest('hex');
+}
+
+export const PUBLISH_PREVIEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export function computePublishPreviewChecksum(params: {
+  targetVersionId: string;
+  targetReferences: any[];
+  previousActiveVersionId: string | null;
+  previousActiveReferences: any[];
+  carryEntitlements: boolean;
+  analysis: {
+    repointRecords: Array<{ mappingId: string; previousReferenceId: string; newReferenceId: string }>;
+    promotionRecords: Array<{
+      targetMappingId: string;
+      targetStatus: string;
+      targetReviewedById?: string | null;
+      targetReviewedAt?: string | null;
+    }>;
+    removedFlagRecords: Array<{ mappingId: string }>;
+    changedFlagRecords: Array<{ mappingId: string }>;
+    entitlementCarryCandidates: Array<{
+      organizationId: string;
+      expiresAt?: Date | string | null;
+      licenseId?: string | null;
+    }>;
+  };
+}): string {
+  const canonicalPayload = {
+    targetVersionId: params.targetVersionId,
+    targetReferencesChecksum: computeVersionReferencesChecksum(params.targetReferences),
+    previousActiveVersionId: params.previousActiveVersionId,
+    previousReferencesChecksum: computeVersionReferencesChecksum(params.previousActiveReferences),
+    carryEntitlements: params.carryEntitlements,
+    repoints: [...(params.analysis.repointRecords || [])]
+      .map((r) => `${r.mappingId}:${r.previousReferenceId}->${r.newReferenceId}`)
+      .sort(),
+    promotions: [...(params.analysis.promotionRecords || [])]
+      .map(
+        (p) =>
+          `${p.targetMappingId}:${p.targetStatus}:${p.targetReviewedById || ''}:${p.targetReviewedAt || ''}`,
+      )
+      .sort(),
+    removedFlags: [...(params.analysis.removedFlagRecords || [])]
+      .map((f) => f.mappingId)
+      .sort(),
+    changedFlags: [...(params.analysis.changedFlagRecords || [])]
+      .map((f) => f.mappingId)
+      .sort(),
+    entitlements: [...(params.analysis.entitlementCarryCandidates || [])]
+      .map((e) => {
+        const exp = e.expiresAt ? new Date(e.expiresAt).toISOString() : '';
+        return `${e.organizationId}:${e.licenseId || ''}:${exp}`;
+      })
+      .sort(),
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalPayload)).digest('hex');
 }
 
 export function computeVersionReferencesChecksum(refs: any[]): string {
@@ -720,7 +784,14 @@ export class FrameworksService {
       changed: FrameworkVersionDiffItemDto[];
       unchangedCount: number;
     };
-    repointRecords: Array<{ mappingId: string; previousReferenceId: string; newReferenceId: string; organizationId?: string | null }>;
+    repointRecords: Array<{
+      mappingId: string;
+      previousReferenceId: string;
+      newReferenceId: string;
+      expectedStatus: string;
+      organizationId?: string | null;
+    }>;
+    preExistingTargetMappingIds: string[];
     promotionRecords: Array<{
       targetMappingId: string;
       targetStatus: MappingStatus;
@@ -768,8 +839,10 @@ export class FrameworksService {
       mappingId: string;
       previousReferenceId: string;
       newReferenceId: string;
+      expectedStatus: string;
       organizationId?: string | null;
     }> = [];
+    const preExistingTargetMappingIds: string[] = [];
     const promotionRecords: Array<{
       targetMappingId: string;
       targetStatus: MappingStatus;
@@ -820,6 +893,31 @@ export class FrameworksService {
       return fresh;
     };
 
+    const allDraftRefIds = (draftVersion.references || []).map((r: any) => r.id).filter(Boolean);
+    const existingAllOnDraft =
+      allDraftRefIds.length > 0
+        ? ((await db.controlFrameworkMapping.findMany({
+            where: {
+              frameworkReferenceId: { in: allDraftRefIds },
+            },
+            select: {
+              id: true,
+              controlId: true,
+              frameworkReferenceId: true,
+              status: true,
+              reviewedById: true,
+              reviewedAt: true,
+              reviewReason: true,
+              reviewFlaggedAt: true,
+            },
+          })) || [])
+        : [];
+    for (const ex of existingAllOnDraft) {
+      if (ex?.id) {
+        preExistingTargetMappingIds.push(ex.id);
+      }
+    }
+
     if (previousActive) {
       diffResult = this.computeReferencesDiff(
         previousActive.references || [],
@@ -860,34 +958,9 @@ export class FrameworksService {
           : [];
 
       // Inspect pre-existing mappings on (controlId, targetNewRefId) so skipped mappings never silently lose approved coverage
-      const targetNewRefIds = Array.from(new Set(unchangedTargetRefByPrevRefId.values()));
       const existingDraftMappingByKey = new Map<string, any>();
-      if (targetNewRefIds.length > 0 && mappingsOnPrev.length > 0) {
-        const candidateControlIds = Array.from(
-          new Set(mappingsOnPrev.map((m: any) => m.controlId).filter(Boolean)),
-        );
-        if (candidateControlIds.length > 0) {
-          const existingOnDraft =
-            (await db.controlFrameworkMapping.findMany({
-              where: {
-                frameworkReferenceId: { in: targetNewRefIds },
-                controlId: { in: candidateControlIds },
-              },
-              select: {
-                id: true,
-                controlId: true,
-                frameworkReferenceId: true,
-                status: true,
-                reviewedById: true,
-                reviewedAt: true,
-                reviewReason: true,
-                reviewFlaggedAt: true,
-              },
-            })) || [];
-          for (const ex of existingOnDraft) {
-            existingDraftMappingByKey.set(`${ex.controlId}:${ex.frameworkReferenceId}`, ex);
-          }
-        }
+      for (const ex of existingAllOnDraft) {
+        existingDraftMappingByKey.set(`${ex.controlId}:${ex.frameworkReferenceId}`, ex);
       }
 
       const activeStatuses = new Set<string>([
@@ -915,15 +988,19 @@ export class FrameworksService {
               mappingId: mapping.id,
               previousReferenceId: mapping.frameworkReferenceId,
               newReferenceId: targetNewRefId,
+              expectedStatus: mapping.status,
               organizationId: orgId || null,
             });
             existingDraftMappingByKey.set(collisionKey, mapping);
             if (orgStats) orgStats.repointCount++;
+          } else if (existingDraft.status === MappingStatus.REJECTED) {
+            // Respect explicit human REJECTED decision on target version: never overwrite or promote
+            if (orgStats) orgStats.untouchedCount++;
           } else if (
             isEffectivelyApproved(mapping.status) &&
             !isEffectivelyApproved(existingDraft.status)
           ) {
-            // Existing mapping on target version had weaker/unapproved status: promote it so coverage does not drop
+            // Existing mapping on target version had weaker/unapproved status: promote it while preserving reviewer lineage
             promotionRecords.push({
               targetMappingId: existingDraft.id,
               targetStatus: mapping.status as MappingStatus,
@@ -1045,6 +1122,7 @@ export class FrameworksService {
       removedFlagRecords,
       changedFlagRecords,
       entitlementCarryCandidates,
+      preExistingTargetMappingIds,
       organizations,
       totals,
     };
@@ -1107,7 +1185,14 @@ export class FrameworksService {
         now,
       );
 
-      const previewChecksum = computeVersionReferencesChecksum(draftVersion.references || []);
+      const previewChecksum = computePublishPreviewChecksum({
+        targetVersionId: draftVersion.id,
+        targetReferences: draftVersion.references || [],
+        previousActiveVersionId: previousActive?.id ?? null,
+        previousActiveReferences: previousActive?.references || [],
+        carryEntitlements,
+        analysis,
+      });
       if ((this.prisma as any).frameworkVersionPublishImpact?.upsert) {
         await (this.prisma as any).frameworkVersionPublishImpact.upsert({
           where: {
@@ -1203,7 +1288,6 @@ export class FrameworksService {
           );
         }
 
-        const currentChecksum = computeVersionReferencesChecksum(draftVersion.references || []);
         const impactDelegate = (tx as any).frameworkVersionPublishImpact;
         if (!impactDelegate?.findUnique) {
           throw new BadRequestException(
@@ -1220,9 +1304,18 @@ export class FrameworksService {
           },
         });
 
-        if (!previewRecord || previewRecord.previewChecksum !== currentChecksum) {
+        if (!previewRecord) {
           throw new BadRequestException(
             'previewPublish must be executed for this exact draft version before publishing.',
+          );
+        }
+
+        if (
+          !previewRecord.previewedAt ||
+          now.getTime() - new Date(previewRecord.previewedAt).getTime() > PUBLISH_PREVIEW_MAX_AGE_MS
+        ) {
+          throw new BadRequestException(
+            'Publish preview has expired (exceeded 24-hour validity window). Run previewPublish again before publishing.',
           );
         }
 
@@ -1246,7 +1339,28 @@ export class FrameworksService {
           now,
         );
 
-        const createdEntitlements: Array<{ entitlementId: string; organizationId: string }> = [];
+        const recomputedChecksum = computePublishPreviewChecksum({
+          targetVersionId: draftVersion.id,
+          targetReferences: draftVersion.references || [],
+          previousActiveVersionId: previousActive?.id ?? null,
+          previousActiveReferences: previousActive?.references || [],
+          carryEntitlements,
+          analysis,
+        });
+
+        if (previewRecord.previewChecksum !== recomputedChecksum) {
+          throw new BadRequestException(
+            'Publish impact has changed since previewPublish was run (references, mappings, or entitlements drifted). Run previewPublish again.',
+          );
+        }
+
+        const createdEntitlements: Array<{
+          entitlementId: string;
+          organizationId: string;
+          carriedExpiresAt: string | null;
+          carriedLicenseId: string | null;
+          carriedUpdatedAt: string | null;
+        }> = [];
 
         if (previousActive) {
           // 1. Supersede all currently ACTIVE versions of this framework
@@ -1260,7 +1374,7 @@ export class FrameworksService {
             },
           });
 
-          // 2a. Carry forward unchanged mappings to matching identifier in new version, preserving status
+          // 2a. Carry forward unchanged mappings to matching identifier in new version, preserving status/reviewer lineage (never touch REJECTED)
           const repointByNewRef = new Map<string, string[]>();
           for (const r of analysis.repointRecords) {
             const list = repointByNewRef.get(r.newReferenceId) || [];
@@ -1270,7 +1384,10 @@ export class FrameworksService {
           for (const [newRefId, mappingIds] of repointByNewRef.entries()) {
             if (mappingIds.length > 0) {
               await tx.controlFrameworkMapping.updateMany({
-                where: { id: { in: mappingIds } },
+                where: {
+                  id: { in: mappingIds },
+                  status: { not: MappingStatus.REJECTED },
+                },
                 data: {
                   frameworkReferenceId: newRefId,
                 },
@@ -1278,25 +1395,31 @@ export class FrameworksService {
             }
           }
 
-          // 2b. Promote pre-existing unapproved mappings on target version when superseded mapping was approved
+          // 2b. Promote pre-existing unapproved non-REJECTED mappings on target version while preserving reviewedById and reviewedAt
           for (const promo of analysis.promotionRecords) {
-            await tx.controlFrameworkMapping.update({
-              where: { id: promo.targetMappingId },
+            await tx.controlFrameworkMapping.updateMany({
+              where: {
+                id: promo.targetMappingId,
+                status: { not: MappingStatus.REJECTED },
+              },
               data: {
                 status: promo.targetStatus,
-                reviewedById: promo.targetReviewedById,
-                reviewedAt: promo.targetReviewedAt ? new Date(promo.targetReviewedAt) : now,
+                reviewedById: promo.targetReviewedById ?? null,
+                reviewedAt: promo.targetReviewedAt ? new Date(promo.targetReviewedAt) : null,
                 reviewReason: null,
                 reviewFlaggedAt: null,
               },
             });
           }
 
-          // 2c. Flag removed/changed mappings as NEEDS_REVIEW (never auto-migrated)
+          // 2c. Flag removed/changed mappings as NEEDS_REVIEW (never auto-migrated, never touch REJECTED)
           const removedIds = analysis.removedFlagRecords.map((f) => f.mappingId);
           if (removedIds.length > 0) {
             await tx.controlFrameworkMapping.updateMany({
-              where: { id: { in: removedIds } },
+              where: {
+                id: { in: removedIds },
+                status: { not: MappingStatus.REJECTED },
+              },
               data: {
                 status: MappingStatus.NEEDS_REVIEW,
                 reviewReason: `Reference was removed in ${fw.code} v${draftVersion.version}.`,
@@ -1308,7 +1431,10 @@ export class FrameworksService {
           const changedIds = analysis.changedFlagRecords.map((f) => f.mappingId);
           if (changedIds.length > 0) {
             await tx.controlFrameworkMapping.updateMany({
-              where: { id: { in: changedIds } },
+              where: {
+                id: { in: changedIds },
+                status: { not: MappingStatus.REJECTED },
+              },
               data: {
                 status: MappingStatus.NEEDS_REVIEW,
                 reviewReason: `Reference text/normative content changed in ${fw.code} v${draftVersion.version}.`,
@@ -1336,6 +1462,13 @@ export class FrameworksService {
               createdEntitlements.push({
                 entitlementId: createdEnt.id,
                 organizationId: createdEnt.organizationId,
+                carriedExpiresAt: createdEnt.expiresAt
+                  ? new Date(createdEnt.expiresAt).toISOString()
+                  : null,
+                carriedLicenseId: createdEnt.licenseId ?? null,
+                carriedUpdatedAt: createdEnt.updatedAt
+                  ? new Date(createdEnt.updatedAt).toISOString()
+                  : now.toISOString(),
               });
             }
           }
@@ -1353,6 +1486,9 @@ export class FrameworksService {
           },
         });
 
+        // Capture completion timestamp AFTER mapping & entitlement writes so @updatedAt during publish never exceeds publishedAt
+        const publishCompletedAt = new Date();
+
         // 4. Persist exact rollback payload strictly server-side (never in AuditLogEntry metadata)
         await impactDelegate.deleteMany({
           where: { frameworkVersionId: draftVersion.id, status: 'PUBLISHED' },
@@ -1362,17 +1498,20 @@ export class FrameworksService {
           data: {
             status: 'PUBLISHED',
             previousVersionId: previousActive?.id ?? null,
-            publishedAt: now,
+            publishedAt: publishCompletedAt,
             carryEntitlements,
             impactedRecordsJson: {
               repoints: analysis.repointRecords.map((r) => ({
                 mappingId: r.mappingId,
                 previousReferenceId: r.previousReferenceId,
+                expectedReferenceId: r.newReferenceId,
+                expectedStatus: r.expectedStatus,
                 organizationId: r.organizationId || null,
               })),
               promotions: analysis.promotionRecords,
               flags: [...analysis.removedFlagRecords, ...analysis.changedFlagRecords],
               createdEntitlements,
+              preExistingTargetMappingIds: analysis.preExistingTargetMappingIds,
             },
           },
         });
@@ -1460,7 +1599,9 @@ export class FrameworksService {
     versionId: string,
     frameworkIdOrCode?: string,
     operatorMeta?: PlatformOperatorContext,
+    options: RollbackFrameworkVersionDto = {},
   ): Promise<RollbackPublishResultDto> {
+    const force = Boolean(options?.force);
     const now = new Date();
     const txResult = await TenantContext.runSystemContext(async () => {
       return this.prisma.$transaction(async (tx) => {
@@ -1468,6 +1609,7 @@ export class FrameworksService {
           where: { id: versionId },
           include: {
             framework: { select: { id: true, code: true, name: true } },
+            references: { select: { id: true } },
             _count: { select: { references: true } },
           },
         });
@@ -1504,12 +1646,107 @@ export class FrameworksService {
         }
 
         const records = (impactRecord.impactedRecordsJson as any) || {};
-        const repoints: Array<{ mappingId: string; previousReferenceId: string; organizationId?: string | null }> =
-          Array.isArray(records.repoints) ? records.repoints : [];
+        const repoints: Array<{
+          mappingId: string;
+          previousReferenceId: string;
+          expectedReferenceId?: string;
+          expectedStatus?: string;
+          organizationId?: string | null;
+        }> = Array.isArray(records.repoints) ? records.repoints : [];
         const promotions: Array<any> = Array.isArray(records.promotions) ? records.promotions : [];
         const flags: Array<any> = Array.isArray(records.flags) ? records.flags : [];
-        const createdEntitlements: Array<{ entitlementId: string; organizationId: string }> =
-          Array.isArray(records.createdEntitlements) ? records.createdEntitlements : [];
+        const createdEntitlements: Array<{
+          entitlementId: string;
+          organizationId: string;
+          carriedExpiresAt?: string | null;
+          carriedLicenseId?: string | null;
+          carriedUpdatedAt?: string | null;
+        }> = Array.isArray(records.createdEntitlements) ? records.createdEntitlements : [];
+        const preExistingTargetMappingIds = new Set<string>(
+          Array.isArray(records.preExistingTargetMappingIds) ? records.preExistingTargetMappingIds : [],
+        );
+
+        const publishedAt = impactRecord.publishedAt
+          ? new Date(impactRecord.publishedAt)
+          : impactRecord.updatedAt
+            ? new Date(impactRecord.updatedAt)
+            : null;
+
+        // 0. Check post-publish changes (resolved flags, edited tracked mappings, newly created mappings on target refs)
+        const trackedIds = Array.from(
+          new Set([
+            ...repoints.map((r) => r.mappingId),
+            ...promotions.map((p) => p.targetMappingId),
+            ...flags.map((f) => f.mappingId),
+          ]),
+        );
+        const currentTrackedRows =
+          trackedIds.length > 0
+            ? ((await tx.controlFrameworkMapping.findMany({
+                where: { id: { in: trackedIds } },
+                select: {
+                  id: true,
+                  status: true,
+                  frameworkReferenceId: true,
+                  reviewReason: true,
+                  reviewFlaggedAt: true,
+                  reviewedById: true,
+                  reviewedAt: true,
+                },
+              })) || [])
+            : [];
+        const trackedById = new Map<string, any>(currentTrackedRows.map((m: any) => [m.id, m]));
+
+        const changedTrackedIds = new Set<string>();
+        for (const f of flags) {
+          const cur = trackedById.get(f.mappingId);
+          if (!cur || cur.status !== MappingStatus.NEEDS_REVIEW) {
+            changedTrackedIds.add(f.mappingId);
+          }
+        }
+        for (const r of repoints) {
+          const cur = trackedById.get(r.mappingId);
+          if (
+            !cur ||
+            (r.expectedReferenceId && cur.frameworkReferenceId !== r.expectedReferenceId) ||
+            (r.expectedStatus && cur.status !== r.expectedStatus)
+          ) {
+            changedTrackedIds.add(r.mappingId);
+          }
+        }
+        for (const p of promotions) {
+          const cur = trackedById.get(p.targetMappingId);
+          if (!cur || cur.status !== p.targetStatus) {
+            changedTrackedIds.add(p.targetMappingId);
+          }
+        }
+
+        const targetRefIds = (targetVersion.references || []).map((r: any) => r.id).filter(Boolean);
+        const mappingsOnNewRefs =
+          targetRefIds.length > 0
+            ? ((await tx.controlFrameworkMapping.findMany({
+                where: { frameworkReferenceId: { in: targetRefIds } },
+                select: { id: true, createdAt: true },
+              })) || [])
+            : [];
+        const knownFromPublish = new Set<string>([
+          ...repoints.map((r) => r.mappingId),
+          ...promotions.map((p) => p.targetMappingId),
+          ...Array.from(preExistingTargetMappingIds),
+        ]);
+        const newlyCreatedOnTarget = mappingsOnNewRefs.filter((m: any) => !knownFromPublish.has(m.id));
+
+        const postPublishChanges = {
+          resolvedOrEditedMappingsCount: changedTrackedIds.size,
+          newlyCreatedMappingsCount: newlyCreatedOnTarget.length,
+          totalAffectedCount: changedTrackedIds.size + newlyCreatedOnTarget.length,
+        };
+
+        if (postPublishChanges.totalAffectedCount > 0 && !force) {
+          throw new ConflictException(
+            `Rollback refused: ${postPublishChanges.resolvedOrEditedMappingsCount} mapping(s) from this publish were resolved or edited and ${postPublishChanges.newlyCreatedMappingsCount} new mapping(s) were created on "${targetVersion.version}" since publish. Re-run with force=true to override.`,
+          );
+        }
 
         const orgBuckets = new Map<
           string,
@@ -1526,9 +1763,14 @@ export class FrameworksService {
           return cur;
         };
 
-        // 1. Restore re-pointed mappings back to previousReferenceId
+        // 1. Restore re-pointed mappings back to previousReferenceId (NEVER touch REJECTED mappings)
+        let restoredCount = 0;
         const repointByPrevRef = new Map<string, string[]>();
         for (const r of repoints) {
+          const cur = trackedById.get(r.mappingId);
+          if (cur?.status === MappingStatus.REJECTED) {
+            continue;
+          }
           const list = repointByPrevRef.get(r.previousReferenceId) || [];
           list.push(r.mappingId);
           repointByPrevRef.set(r.previousReferenceId, list);
@@ -1536,16 +1778,23 @@ export class FrameworksService {
           if (b) b.restoredCount++;
         }
         for (const [prevRefId, mappingIds] of repointByPrevRef.entries()) {
-          await tx.controlFrameworkMapping.updateMany({
-            where: { id: { in: mappingIds } },
-            data: { frameworkReferenceId: prevRefId },
-          });
+          if (mappingIds.length > 0) {
+            const res = await tx.controlFrameworkMapping.updateMany({
+              where: { id: { in: mappingIds }, status: { not: MappingStatus.REJECTED } },
+              data: { frameworkReferenceId: prevRefId },
+            });
+            restoredCount += res?.count ?? mappingIds.length;
+          }
         }
 
-        // 2. Restore promoted duplicate mappings back to their prior status
+        // 2. Restore promoted duplicate mappings back to their prior status (NEVER touch REJECTED mappings)
         for (const p of promotions) {
-          await tx.controlFrameworkMapping.update({
-            where: { id: p.targetMappingId },
+          const cur = trackedById.get(p.targetMappingId);
+          if (cur?.status === MappingStatus.REJECTED) {
+            continue;
+          }
+          const res = await tx.controlFrameworkMapping.updateMany({
+            where: { id: p.targetMappingId, status: { not: MappingStatus.REJECTED } },
             data: {
               status: p.previousStatus,
               reviewedById: p.previousReviewedById,
@@ -1554,11 +1803,15 @@ export class FrameworksService {
               reviewFlaggedAt: p.previousReviewFlaggedAt ? new Date(p.previousReviewFlaggedAt) : null,
             },
           });
-          const b = getOrg(p.organizationId);
-          if (b) b.restoredCount++;
+          const count = res?.count ?? 1;
+          restoredCount += count;
+          if (count > 0) {
+            const b = getOrg(p.organizationId);
+            if (b) b.restoredCount++;
+          }
         }
 
-        // 3. Clear ONLY NEEDS_REVIEW flags created by this publish
+        // 3. Clear ONLY NEEDS_REVIEW flags created by this publish (never touches REJECTED or resolved rows)
         let clearedFlagsCount = 0;
         for (const f of flags) {
           const res = await tx.controlFrameworkMapping.updateMany({
@@ -1569,21 +1822,71 @@ export class FrameworksService {
               reviewFlaggedAt: f.previousReviewFlaggedAt ? new Date(f.previousReviewFlaggedAt) : null,
             },
           });
-          clearedFlagsCount += res?.count ?? 1;
-          const b = getOrg(f.organizationId);
-          if (b) b.clearedFlagsCount++;
+          const count = res?.count ?? 0;
+          clearedFlagsCount += count;
+          if (count > 0) {
+            const b = getOrg(f.organizationId);
+            if (b) b.clearedFlagsCount++;
+          }
         }
 
-        // 4. Delete entitlements carried forward by this publish
+        // 4. Delete entitlements carried forward by this publish, NEVER deleting renewed entitlements
+        let revokedEntitlementsCount = 0;
+        let skippedRenewedEntitlementsCount = 0;
+        const deletableEntIds: string[] = [];
         const entIds = createdEntitlements.map((e) => e.entitlementId);
-        if (entIds.length > 0 && tx.organizationFrameworkEntitlement?.deleteMany) {
-          await tx.organizationFrameworkEntitlement.deleteMany({
-            where: { id: { in: entIds } },
-          });
-        }
-        for (const e of createdEntitlements) {
-          const b = getOrg(e.organizationId);
-          if (b) b.revokedEntitlementsCount++;
+        if (entIds.length > 0 && tx.organizationFrameworkEntitlement) {
+          const existingEnts = tx.organizationFrameworkEntitlement.findMany
+            ? await tx.organizationFrameworkEntitlement.findMany({
+                where: { id: { in: entIds } },
+              })
+            : [];
+          const entById = new Map<string, any>((existingEnts || []).map((ent: any) => [ent.id, ent]));
+
+          for (const e of createdEntitlements) {
+            const currentEnt = entById.get(e.entitlementId);
+            if (!currentEnt) continue;
+
+            const currentExpiresIso = currentEnt.expiresAt
+              ? new Date(currentEnt.expiresAt).toISOString()
+              : null;
+            const currentUpdatedMs = currentEnt.updatedAt
+              ? new Date(currentEnt.updatedAt).getTime()
+              : null;
+            const currentCreatedMs = currentEnt.createdAt
+              ? new Date(currentEnt.createdAt).getTime()
+              : null;
+            const carriedUpdatedMs = e.carriedUpdatedAt
+              ? new Date(e.carriedUpdatedAt).getTime()
+              : null;
+
+            const isRenewed =
+              (e.carriedExpiresAt ?? null) !== currentExpiresIso ||
+              (e.carriedLicenseId ?? null) !== (currentEnt.licenseId ?? null) ||
+              Boolean((currentEnt.provenance as any)?.renewed) ||
+              (currentUpdatedMs !== null &&
+                currentCreatedMs !== null &&
+                currentUpdatedMs > currentCreatedMs) ||
+              (currentUpdatedMs !== null &&
+                carriedUpdatedMs !== null &&
+                currentUpdatedMs > carriedUpdatedMs);
+
+            if (isRenewed) {
+              skippedRenewedEntitlementsCount++;
+              continue;
+            }
+
+            deletableEntIds.push(e.entitlementId);
+            const b = getOrg(e.organizationId);
+            if (b) b.revokedEntitlementsCount++;
+          }
+
+          if (deletableEntIds.length > 0 && tx.organizationFrameworkEntitlement.deleteMany) {
+            const delRes = await tx.organizationFrameworkEntitlement.deleteMany({
+              where: { id: { in: deletableEntIds } },
+            });
+            revokedEntitlementsCount = delRes?.count ?? deletableEntIds.length;
+          }
         }
 
         // 5. Return previous version to ACTIVE and published version to DRAFT
@@ -1636,6 +1939,7 @@ export class FrameworksService {
                   restoredMappingsCount: counts.restoredCount,
                   clearedFlagsCount: counts.clearedFlagsCount,
                   revokedEntitlementsCount: counts.revokedEntitlementsCount,
+                  forced: force,
                 },
               },
               tx,
@@ -1647,9 +1951,12 @@ export class FrameworksService {
           frameworkCode: targetVersion.framework.code,
           revertedVersion,
           restoredActiveVersionId: prevVersionId,
-          restoredMappingsCount: repoints.length + promotions.length,
+          restoredMappingsCount: restoredCount,
           clearedFlagsCount,
-          revokedEntitlementsCount: entIds.length,
+          revokedEntitlementsCount,
+          skippedRenewedEntitlementsCount,
+          forced: force,
+          postPublishChanges,
           affectedOrganizationIds: Array.from(orgBuckets.keys()).sort(),
         };
       });
@@ -1666,6 +1973,8 @@ export class FrameworksService {
         restoredMappingsCount: txResult.restoredMappingsCount,
         clearedFlagsCount: txResult.clearedFlagsCount,
         revokedEntitlementsCount: txResult.revokedEntitlementsCount,
+        skippedRenewedEntitlementsCount: txResult.skippedRenewedEntitlementsCount,
+        forced: txResult.forced,
       },
       operatorMeta,
     );
@@ -1676,6 +1985,9 @@ export class FrameworksService {
       restoredMappingsCount: txResult.restoredMappingsCount,
       clearedFlagsCount: txResult.clearedFlagsCount,
       revokedEntitlementsCount: txResult.revokedEntitlementsCount,
+      skippedRenewedEntitlementsCount: txResult.skippedRenewedEntitlementsCount,
+      forced: txResult.forced,
+      postPublishChanges: txResult.postPublishChanges,
       affectedOrganizationIds: txResult.affectedOrganizationIds,
     };
   }

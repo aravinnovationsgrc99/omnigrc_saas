@@ -1,5 +1,40 @@
 import * as crypto from 'crypto';
 
+const ephemeralTestSecrets = new Map<string, string>();
+
+/**
+ * Reads a required secret from environment variables (`name`, then `altNames`).
+ * Throws when unset outside `NODE_ENV=test` and never returns a hardcoded default string.
+ * Inside `NODE_ENV=test`, generates and caches a per-process random CSPRNG secret when unset.
+ */
+export function getRequiredSecret(name: string, ...altNames: string[]): string {
+  const candidates = [name, ...altNames];
+  for (const key of candidates) {
+    const val = process.env[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val;
+    }
+  }
+
+  if (process.env.NODE_ENV === 'test') {
+    for (const key of candidates) {
+      const existing = ephemeralTestSecrets.get(key);
+      if (existing) {
+        return existing;
+      }
+    }
+    const ephemeral = crypto.randomBytes(32).toString('hex');
+    for (const key of candidates) {
+      ephemeralTestSecrets.set(key, ephemeral);
+    }
+    return ephemeral;
+  }
+
+  throw new Error(
+    `FATAL SECURITY ERROR: Required secret environment variable (${candidates.join(' or ')}) is not set.`,
+  );
+}
+
 /**
  * Standard RFC 8785 JSON Canonicalization Scheme (JCS) serializer.
  * Guarantees identical UTF-8 string output across all platforms for identical logical JSON values.
@@ -725,12 +760,23 @@ export interface PublishFrameworkVersionResultDto {
   affectedOrganizationIds: string[];
 }
 
+export interface RollbackFrameworkVersionDto {
+  force?: boolean;
+}
+
 export interface RollbackPublishResultDto {
   rolledBackVersion: FrameworkVersionDto;
   restoredActiveVersionId: string | null;
   restoredMappingsCount: number;
   clearedFlagsCount: number;
   revokedEntitlementsCount: number;
+  skippedRenewedEntitlementsCount?: number;
+  forced?: boolean;
+  postPublishChanges?: {
+    resolvedOrEditedMappingsCount: number;
+    newlyCreatedMappingsCount: number;
+    totalAffectedCount: number;
+  };
   affectedOrganizationIds: string[];
 }
 
