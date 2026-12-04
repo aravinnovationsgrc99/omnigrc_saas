@@ -59,23 +59,12 @@ Ensure `DATABASE_URL` in `apps/api/.env` points to your local PostgreSQL instanc
 DATABASE_URL="postgresql://postgres:postgres@localhost:5432/omnigrc?schema=public"
 ```
 
-### 3. Database Creation & Migration
+### 3. Initialize Database & Demo Data
 
-Create the PostgreSQL database named `omnigrc`:
+With a local PostgreSQL server running and `DATABASE_URL` / `DIRECT_URL` pointed at your local database (`omnigrc`), run the idempotent one-command initializer (runs migrations, demo seed, and framework reference migration in order; refuses `NODE_ENV=production` and non-local databases unless `--allow-remote` is passed):
+
 ```bash
-createdb omnigrc
-```
-
-Run Prisma migrations against your PostgreSQL instance:
-```bash
-npx prisma migrate dev --schema=apps/api/prisma/schema.prisma
-```
-
-### 4. Database Seeding
-
-Run the seed script to populate the initial demo Organization, Admin User, Regional Pods, and Core Frameworks:
-```bash
-npm run seed
+npm run demo:reset
 ```
 
 Default Seed Credentials created:
@@ -83,7 +72,7 @@ Default Seed Credentials created:
 - **Admin Email**: `admin@meridian.com`
 - **Password**: `Admin@123456`
 
-### 5. Running the Monorepo
+### 4. Running the Monorepo
 
 To start both backend (`apps/api` on port `3001`) and frontend (`apps/web` on port `3000`) concurrently:
 
@@ -299,15 +288,6 @@ The Framework Library stores locked global frameworks (`ISO27001`, `SOC2`, `GDPR
 - **Version Lifecycle & Visibility**: Versions transition cleanly from `DRAFT` -> `ACTIVE` (superseding prior `ACTIVE` versions to `SUPERSEDED` inside a single transaction) and `RETIRED`. `DRAFT` versions are hidden from all tenant endpoints.
 - **Version Diffing**: `GET /frameworks/:idOrCode/versions/:versionAId/diff/:versionBId` compares references by `identifier` and detects changes using a deterministic SHA-256 hash of `title + description + normativeText`.
 - **Change Impact & Re-Review Queue**: Publishing a new version flags affected tenant `ControlFrameworkMapping` records on removed or changed references to `MappingStatus.NEEDS_REVIEW` inside `TenantContext.runSystemContext` (never auto-migrating mappings). All coverage and compliance counters exclude `NEEDS_REVIEW` from approved/covered counts until reviewed via `GET /frameworks/mappings/review-queue` and `POST /frameworks/mappings/review-queue/:mappingId/resolve` (`CONFIRM` | `REMAP` | `REJECT`).
-
-### Commands (Migration, Seed, Build & Verification)
-
-```powershell
-npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma
-npx ts-node apps/api/prisma/ingest-framework-catalog.ts
-npm run build --workspace=packages/shared ; npm run build --workspace=apps/api ; npm run build --workspace=apps/web
-npx --workspace=apps/api jest src/frameworks/ src/controls/controls.service.spec.ts --no-coverage
-```
 
 
 

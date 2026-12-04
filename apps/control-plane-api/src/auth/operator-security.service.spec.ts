@@ -6,7 +6,7 @@ describe('OperatorSecurityService', () => {
   let service: OperatorSecurityService;
 
   beforeEach(() => {
-    delete process.env.NODE_ENV;
+    process.env.NODE_ENV = 'test';
     delete process.env.CONTROL_PLANE_ENCRYPTION_KEY;
     delete process.env.OPERATOR_JWT_SECRET;
     service = new OperatorSecurityService();

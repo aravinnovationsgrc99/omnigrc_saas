@@ -3,8 +3,6 @@ import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { assertControlPlaneSecretsConfigured } from './auth/control-plane-secrets';
 
-export { assertControlPlaneSecretsConfigured };
-
 const logger = new Logger('ControlPlaneBootstrap');
 
 async function bootstrap() {

@@ -114,7 +114,7 @@ export const CHILD_TENANT_MODELS: Record<string, string> = {
   UserProject: 'project',
 };
 
-export const SYSTEM_ONLY_MODELS = ['FrameworkVersionPublishImpact'];
+const SYSTEM_ONLY_MODELS = ['FrameworkVersionPublishImpact'];
 
 export const TENANT_SCOPED_MODELS = [
   ...DIRECT_TENANT_MODELS,

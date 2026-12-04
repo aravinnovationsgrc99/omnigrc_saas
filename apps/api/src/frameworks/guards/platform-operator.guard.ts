@@ -12,7 +12,7 @@ import * as crypto from 'crypto';
 import { Role, getRequiredSecret } from '@omnigrc/shared';
 import { TenantContext } from '../../tenant/tenant.context';
 
-export function areFrameworkOperatorRoutesEnabled(): boolean {
+function areFrameworkOperatorRoutesEnabled(): boolean {
   const flag = process.env.FRAMEWORK_OPERATOR_ROUTES_ENABLED;
   if (process.env.NODE_ENV === 'production') {
     return flag === 'true';
@@ -20,7 +20,7 @@ export function areFrameworkOperatorRoutesEnabled(): boolean {
   return flag !== 'false';
 }
 
-export function getConfiguredControlPlaneM2MSecret(): string | undefined {
+function getConfiguredControlPlaneM2MSecret(): string | undefined {
   return (
     process.env.CONTROL_PLANE_PROVISIONING_SECRET ||
     process.env.CONTROL_PLANE_M2M_SECRET ||

@@ -59,7 +59,7 @@ export function computeReferenceContentHash(ref: {
   return crypto.createHash('sha256').update(payload).digest('hex');
 }
 
-export const PUBLISH_PREVIEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const PUBLISH_PREVIEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function computePublishPreviewChecksum(params: {
   targetVersionId: string;

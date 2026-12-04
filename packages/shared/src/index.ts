@@ -686,7 +686,7 @@ export interface FrameworkVersionDto {
   referencesCount?: number;
 }
 
-export interface CreateDraftReferenceItemDto {
+interface CreateDraftReferenceItemDto {
   identifier: string;
   title: string;
   description?: string;

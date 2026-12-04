@@ -27,14 +27,7 @@ import { FrameworkCoverageView } from './framework-coverage-view';
 import { PageHeader } from '@/components/layout/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { apiRequest } from '@/lib/api-client';
-import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
-
-const DEMO_FRAMEWORKS: FrameworkItemDto[] = [
-  { id: 'fw-iso-27001', code: 'ISO27001', name: 'ISO/IEC 27001:2022 Information Security Management', clausesCount: 0, isSystem: true, version: '2022', createdAt: new Date().toISOString() },
-  { id: 'fw-soc-2', code: 'SOC2', name: 'SOC 2 Type II AICPA Trust Services Criteria', clausesCount: 0, isSystem: true, version: '2017', createdAt: new Date().toISOString() },
-  { id: 'fw-dpdp-2023', code: 'DPDP', name: 'Digital Personal Data Protection Act (India DPDP 2023)', clausesCount: 0, isSystem: true, version: '2023', createdAt: new Date().toISOString() },
-  { id: 'fw-hipaa', code: 'HIPAA', name: 'Health Insurance Portability and Accountability Act Security Rule', clausesCount: 0, isSystem: true, version: '2013', createdAt: new Date().toISOString() },
-];
+import { isStaticFallbackAllowed, SampleDataBanner, DEMO_FRAMEWORKS } from '@/lib/demo-fallback';
 
 const DEMO_CLAUSES: Record<string, FrameworkReferenceDto[]> = {
   ISO27001: [
@@ -243,6 +236,38 @@ export function FrameworkLibraryView() {
     }
   };
 
+  const applyVersionFallback = (fw: FrameworkItemDto) => {
+    if (!isStaticFallbackAllowed()) {
+      setVersions([]);
+      setClauses([]);
+      return;
+    }
+    const defaultVersions: FrameworkVersionDto[] = [
+      {
+        id: 'v-active',
+        frameworkId: fw.id,
+        version: fw.version || '2022',
+        name: `${fw.code} Active Standard`,
+        status: 'ACTIVE' as any,
+        sourceUrl: null,
+        retrievedAt: null,
+        verifiedById: null,
+        verifiedAt: null,
+        checksum: null,
+        supersedesVersionId: null,
+        effectiveDate: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+    setVersions(defaultVersions);
+    setSelectedVersionId(defaultVersions[0].id);
+    setDiffBaseVersionId(defaultVersions[0].id);
+    setDiffTargetVersionId(defaultVersions[0].id);
+    setClauses(DEMO_CLAUSES[fw.code] || DEMO_CLAUSES.ISO27001);
+    setUsingSampleData(true);
+  };
+
   const handleSelectFramework = async (fw: FrameworkItemDto) => {
     setSelectedFramework(fw);
     setSelectedVersionId('');
@@ -266,67 +291,11 @@ export function FrameworkLibraryView() {
         setDiffBaseVersionId(previousVer.id);
         setDiffTargetVersionId(activeVer.id);
         loadVersionClauses(fw.code || fw.id, activeVer.id);
-      } else if (isStaticFallbackAllowed()) {
-        const defaultVersions: FrameworkVersionDto[] = [
-          {
-            id: 'v-active',
-            frameworkId: fw.id,
-            version: fw.version || '2022',
-            name: `${fw.code} Active Standard`,
-            status: 'ACTIVE' as any,
-            sourceUrl: null,
-            retrievedAt: null,
-            verifiedById: null,
-            verifiedAt: null,
-            checksum: null,
-            supersedesVersionId: null,
-            effectiveDate: null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          },
-        ];
-        setVersions(defaultVersions);
-        setSelectedVersionId(defaultVersions[0].id);
-        setDiffBaseVersionId(defaultVersions[0].id);
-        setDiffTargetVersionId(defaultVersions[0].id);
-        const fallback = DEMO_CLAUSES[fw.code] || DEMO_CLAUSES.ISO27001;
-        setClauses(fallback);
-        setUsingSampleData(true);
       } else {
-        setVersions([]);
-        setClauses([]);
+        applyVersionFallback(fw);
       }
     } catch {
-      if (isStaticFallbackAllowed()) {
-        const defaultVersions: FrameworkVersionDto[] = [
-          {
-            id: 'v-active',
-            frameworkId: fw.id,
-            version: fw.version || '2022',
-            name: `${fw.code} Active Standard`,
-            status: 'ACTIVE' as any,
-            sourceUrl: null,
-            retrievedAt: null,
-            verifiedById: null,
-            verifiedAt: null,
-            checksum: null,
-            supersedesVersionId: null,
-            effectiveDate: null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          },
-        ];
-        setVersions(defaultVersions);
-        setSelectedVersionId(defaultVersions[0].id);
-        setDiffBaseVersionId(defaultVersions[0].id);
-        setDiffTargetVersionId(defaultVersions[0].id);
-        const fallback = DEMO_CLAUSES[fw.code] || DEMO_CLAUSES.ISO27001;
-        setClauses(fallback);
-        setUsingSampleData(true);
-      } else {
-        setVersions([]);
-        setClauses([]);
-      }
+      applyVersionFallback(fw);
     } finally {
       setLoadingVersions(false);
     }

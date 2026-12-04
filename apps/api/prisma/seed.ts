@@ -855,6 +855,8 @@ async function main() {
       category: 'Identity & Access Management',
       mappings: [
         { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.5.15', status: MappingStatus.APPROVED, score: 0.92, tier: ModelTier.TIER_1 },
+        { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.5.1', status: MappingStatus.APPROVED, score: 0.90, tier: ModelTier.TIER_1 },
+        { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.7.2', status: MappingStatus.APPROVED, score: 0.88, tier: ModelTier.TIER_1 },
         { fwCode: FrameworkCode.SOC2, clauseCode: 'CC6.1', status: MappingStatus.APPROVED, score: 0.95, tier: ModelTier.TIER_1 },
         { fwCode: FrameworkCode.HIPAA, clauseCode: '§ 164.312(a)(1)', status: MappingStatus.APPROVED, score: 0.93, tier: ModelTier.TIER_1 },
         { fwCode: FrameworkCode.GDPR, clauseCode: 'Art. 25', status: MappingStatus.SUGGESTED, score: 0.78, tier: ModelTier.TIER_1 },
@@ -867,6 +869,8 @@ async function main() {
       category: 'Infrastructure & Resilience',
       mappings: [
         { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.5.30', status: MappingStatus.APPROVED, score: 0.88, tier: ModelTier.TIER_1 },
+        { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.5.23', status: MappingStatus.APPROVED, score: 0.90, tier: ModelTier.TIER_1 },
+        { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.8.9', status: MappingStatus.APPROVED, score: 0.87, tier: ModelTier.TIER_1 },
         { fwCode: FrameworkCode.SOC2, clauseCode: 'CC7.2', status: MappingStatus.SUGGESTED, score: 0.82, tier: ModelTier.TIER_1 },
         { fwCode: FrameworkCode.HIPAA, clauseCode: '§ 164.308(a)(7)', status: MappingStatus.APPROVED, score: 0.94, tier: ModelTier.TIER_1 },
       ],
@@ -889,6 +893,8 @@ async function main() {
       category: 'Logging & Monitoring',
       mappings: [
         { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.8.16', status: MappingStatus.APPROVED, score: 0.91, tier: ModelTier.TIER_1 },
+        { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.7.4', status: MappingStatus.APPROVED, score: 0.89, tier: ModelTier.TIER_1 },
+        { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.8.12', status: MappingStatus.APPROVED, score: 0.90, tier: ModelTier.TIER_1 },
         { fwCode: FrameworkCode.SOC2, clauseCode: 'CC7.1', status: MappingStatus.APPROVED, score: 0.93, tier: ModelTier.TIER_1 },
         { fwCode: FrameworkCode.HIPAA, clauseCode: '§ 164.312(b)', status: MappingStatus.OVERRIDDEN, score: null, tier: ModelTier.TIER_1 },
       ],
@@ -922,6 +928,8 @@ async function main() {
       category: 'Endpoint Security',
       mappings: [
         { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.8.1', status: MappingStatus.APPROVED, score: 0.93, tier: ModelTier.TIER_1 },
+        { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.8.7', status: MappingStatus.APPROVED, score: 0.91, tier: ModelTier.TIER_1 },
+        { fwCode: FrameworkCode.ISO27001, clauseCode: 'A.8.8', status: MappingStatus.APPROVED, score: 0.90, tier: ModelTier.TIER_1 },
         { fwCode: FrameworkCode.SOC2, clauseCode: 'CC6.8', status: MappingStatus.SUGGESTED, score: 0.81, tier: ModelTier.TIER_1 },
       ],
     },
@@ -1221,6 +1229,7 @@ async function main() {
   await prisma.auditCheckItem.upsert({
     where: { id: demoCheck1Id },
     update: {
+      controlId: 'c0000000-0000-0000-0000-000000000002',
       result: AuditCheckResult.COMPLIANT,
       notes: 'Okta Adaptive MFA and role-based least privilege strictly enforced across all production environments.',
     },
@@ -1228,6 +1237,7 @@ async function main() {
       id: demoCheck1Id,
       organizationId: org.id,
       assessmentId: demoAssessmentId,
+      controlId: 'c0000000-0000-0000-0000-000000000002',
       title: 'A.5.15 - User Access Control & Mandatory Multi-Factor Authentication',
       description: 'Verify that privileged administrative accounts require hardware-backed or push MFA with biometric verification.',
       result: AuditCheckResult.COMPLIANT,
@@ -1239,6 +1249,7 @@ async function main() {
   await prisma.auditCheckItem.upsert({
     where: { id: demoCheck2Id },
     update: {
+      controlId: 'c0000000-0000-0000-0000-000000000001',
       result: AuditCheckResult.NON_COMPLIANT,
       notes: 'Staging and legacy replica pools accepted TLS 1.1 handshake negotiations.',
     },
@@ -1246,6 +1257,7 @@ async function main() {
       id: demoCheck2Id,
       organizationId: org.id,
       assessmentId: demoAssessmentId,
+      controlId: 'c0000000-0000-0000-0000-000000000001',
       title: 'A.8.24 - Use of Cryptography & Strict Transport Layer Security (TLS 1.3)',
       description: 'Ensure all data in transit across internal service meshes and external database gateways mandates TLS 1.3 cipher suites.',
       result: AuditCheckResult.NON_COMPLIANT,
@@ -1510,6 +1522,52 @@ async function main() {
       scanStatus: EvidenceScanStatus.QUARANTINED,
       uploadedById: '00000000-0000-0000-0000-000000000005',
     },
+  });
+
+  const cleanControlEvidenceLinks = [
+    { controlId: 'c0000000-0000-0000-0000-000000000002', evidenceId: 'e2000000-0000-0000-0000-000000000003', title: 'Q4 Okta RBAC Access Review Sign-Off', fileName: 'Q4_Okta_RBAC_Review.pdf' },
+    { controlId: 'c0000000-0000-0000-0000-000000000003', evidenceId: 'e2000000-0000-0000-0000-000000000004', title: 'Multi-Region DR Failover Verification Log', fileName: 'DR_Failover_Log.pdf' },
+    { controlId: 'c0000000-0000-0000-0000-000000000005', evidenceId: 'e2000000-0000-0000-0000-000000000005', title: 'SIEM Alerting & Log Retention Attestation', fileName: 'SIEM_Retention_Attestation.pdf' },
+    { controlId: 'c0000000-0000-0000-0000-000000000007', evidenceId: 'e2000000-0000-0000-0000-000000000006', title: 'Incident Response Tabletop Exercise Summary', fileName: 'IR_Tabletop_Summary.pdf' },
+    { controlId: 'c0000000-0000-0000-0000-000000000008', evidenceId: 'e2000000-0000-0000-0000-000000000007', title: 'MDM Full-Disk Encryption Fleet Export', fileName: 'MDM_Encryption_Posture.pdf' },
+  ];
+  for (const link of cleanControlEvidenceLinks) {
+    const key = `${org.id}/${link.evidenceId}-${link.fileName}`;
+    fs.writeFileSync(path.resolve(process.cwd(), 'uploads', 'evidence', key), samplePdfBytes);
+    await prisma.evidence.upsert({
+      where: { id: link.evidenceId },
+      update: { title: link.title, status: EvidenceStatus.ACTIVE, scanStatus: EvidenceScanStatus.CLEAN },
+      create: {
+        id: link.evidenceId,
+        organizationId: org.id,
+        title: link.title,
+        description: `Verified operational evidence artifact for ${link.title}.`,
+        evidenceType: EvidenceType.DOCUMENT,
+        fileName: link.fileName,
+        fileSize: samplePdfBytes.length,
+        mimeType: 'application/pdf',
+        storageKey: key,
+        checksum: samplePdfSha256,
+        status: EvidenceStatus.ACTIVE,
+        scanStatus: EvidenceScanStatus.CLEAN,
+        uploadedById: '00000000-0000-0000-0000-000000000005',
+      },
+    });
+    await prisma.controlEvidence.upsert({
+      where: { controlId_evidenceId: { controlId: link.controlId, evidenceId: link.evidenceId } },
+      update: {},
+      create: { organizationId: org.id, controlId: link.controlId, evidenceId: link.evidenceId },
+    });
+  }
+  await prisma.controlEvidence.upsert({
+    where: { controlId_evidenceId: { controlId: 'c0000000-0000-0000-0000-000000000001', evidenceId: demoEvidence1Id } },
+    update: {},
+    create: { organizationId: org.id, controlId: 'c0000000-0000-0000-0000-000000000001', evidenceId: demoEvidence1Id },
+  });
+  await prisma.controlEvidence.upsert({
+    where: { controlId_evidenceId: { controlId: 'c0000000-0000-0000-0000-000000000006', evidenceId: demoEvidence2Id } },
+    update: {},
+    create: { organizationId: org.id, controlId: 'c0000000-0000-0000-0000-000000000006', evidenceId: demoEvidence2Id },
   });
 
   // Ensure organizational departments & projects referenced by seeded policies exist

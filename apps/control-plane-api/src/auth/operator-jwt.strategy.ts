@@ -4,8 +4,6 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ControlPlanePrismaService } from '../prisma/prisma.service';
 import { resolveOperatorJwtSecret } from './control-plane-secrets';
 
-export { resolveOperatorJwtSecret };
-
 export interface OperatorJwtPayload {
   sub: string;
   email: string;

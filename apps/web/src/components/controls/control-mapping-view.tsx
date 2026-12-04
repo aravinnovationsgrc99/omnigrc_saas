@@ -12,8 +12,8 @@ import { ControlDetailView } from './control-detail-view';
 import { ControlImportModal } from './control-import-modal';
 import { FrameworkClausesModal, FrameworkClauseItem, FrameworkSummary } from './framework-clauses-modal';
 import { ComplianceScopeFilter } from '@/components/ui/compliance-scope-filter';
-import { DEMO_CONTROLS, DEMO_FRAMEWORK_APIS } from './demo-controls-data';
-import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
+import { DEMO_CONTROLS } from './demo-controls-data';
+import { isStaticFallbackAllowed, SampleDataBanner, DEMO_FRAMEWORKS } from '@/lib/demo-fallback';
 import { Plus, Search, Filter, GitMerge, ChevronRight, Sparkles } from 'lucide-react';
 
 
@@ -172,14 +172,14 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
         if (data && data.length > 0) {
           setFrameworks(data);
         } else if (isStaticFallbackAllowed()) {
-          setFrameworks(DEMO_FRAMEWORK_APIS);
+          setFrameworks(DEMO_FRAMEWORKS);
           setUsingSampleData(true);
         } else {
           setFrameworks([]);
         }
       } catch {
         if (isStaticFallbackAllowed()) {
-          setFrameworks(DEMO_FRAMEWORK_APIS);
+          setFrameworks(DEMO_FRAMEWORKS);
           setUsingSampleData(true);
         } else {
           setFrameworks([]);
