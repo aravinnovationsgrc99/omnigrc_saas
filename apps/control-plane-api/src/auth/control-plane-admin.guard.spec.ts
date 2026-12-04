@@ -1,5 +1,9 @@
 import { ExecutionContext, ForbiddenException, InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
 import { ControlPlaneAdminGuard } from './control-plane-admin.guard';
+import {
+  assertControlPlaneSecretsConfigured,
+  resolveOperatorJwtSecret,
+} from './control-plane-secrets';
 
 function makeContext(headers: Record<string, string>): ExecutionContext {
   return {
@@ -104,5 +108,71 @@ describe('ControlPlaneAdminGuard (Phase 10 Security)', () => {
     const partialKey = VALID_KEY.substring(0, VALID_KEY.length / 2);
     const ctx = makeContext({ 'x-control-plane-admin-key': partialKey });
     expect(() => guard.canActivate(ctx)).toThrow(ForbiddenException);
+  });
+
+  it('should FAIL-CLOSED when NODE_ENV is unset or arbitrary (outside development/test) and key is unset', () => {
+    delete process.env.CONTROL_PLANE_ADMIN_KEY;
+    delete process.env.NODE_ENV;
+
+    const guard = new ControlPlaneAdminGuard();
+    const ctxUnset = makeContext({ 'x-control-plane-admin-key': 'arav-cp-admin-dev-key' });
+    expect(() => guard.canActivate(ctxUnset)).toThrow(InternalServerErrorException);
+
+    process.env.NODE_ENV = 'qa';
+    const ctxQa = makeContext({ 'x-control-plane-admin-key': 'arav-cp-admin-dev-key' });
+    expect(() => guard.canActivate(ctxQa)).toThrow(InternalServerErrorException);
+  });
+});
+
+describe('Control Plane Startup Secret Validation (C3)', () => {
+  const origEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...origEnv };
+  });
+
+  it('fails startup outside development/test when CONTROL_PLANE_ADMIN_KEY is unset', () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.CONTROL_PLANE_ADMIN_KEY;
+    process.env.OPERATOR_JWT_SECRET = 'op-jwt-secret';
+    process.env.CONTROL_PLANE_M2M_SECRET = 'm2m-secret';
+
+    expect(() => assertControlPlaneSecretsConfigured()).toThrow(
+      'CONTROL_PLANE_ADMIN_KEY',
+    );
+  });
+
+  it('fails startup outside development/test when OPERATOR_JWT_SECRET is unset (even if JWT_SECRET is set)', () => {
+    process.env.NODE_ENV = 'staging';
+    process.env.CONTROL_PLANE_ADMIN_KEY = 'admin-key';
+    delete process.env.OPERATOR_JWT_SECRET;
+    process.env.JWT_SECRET = 'tenant-jwt-secret';
+    process.env.CONTROL_PLANE_M2M_SECRET = 'm2m-secret';
+
+    expect(() => assertControlPlaneSecretsConfigured()).toThrow(
+      'OPERATOR_JWT_SECRET',
+    );
+    expect(() => resolveOperatorJwtSecret()).toThrow('OPERATOR_JWT_SECRET');
+  });
+
+  it('fails startup when NODE_ENV is unset and OPERATOR_JWT_SECRET is missing', () => {
+    delete process.env.NODE_ENV;
+    process.env.CONTROL_PLANE_ADMIN_KEY = 'admin-key';
+    delete process.env.OPERATOR_JWT_SECRET;
+    process.env.CONTROL_PLANE_M2M_SECRET = 'm2m-secret';
+
+    expect(() => assertControlPlaneSecretsConfigured()).toThrow(
+      'OPERATOR_JWT_SECRET',
+    );
+  });
+
+  it('allows startup in development/test when M2M secret is provided', () => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.CONTROL_PLANE_ADMIN_KEY;
+    delete process.env.OPERATOR_JWT_SECRET;
+    process.env.CONTROL_PLANE_M2M_SECRET = 'm2m-secret';
+
+    expect(() => assertControlPlaneSecretsConfigured()).not.toThrow();
+    expect(resolveOperatorJwtSecret()).toBe('arav-operator-dev-jwt-secret-key-2026');
   });
 });

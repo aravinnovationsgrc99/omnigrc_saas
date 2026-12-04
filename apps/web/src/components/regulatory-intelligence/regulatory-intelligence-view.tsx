@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiRequest } from '@/lib/api-client';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 import { useToast } from '@/context/toast-context';
 import { useAuth } from '@/context/auth-context';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -1255,6 +1256,7 @@ function OverviewTab({ onNavigateTab }: { onNavigateTab: (tab: TabKey) => void }
   const [summary, setSummary] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const allowFallback = isStaticFallbackAllowed();
 
   useEffect(() => {
     setLoading(true);
@@ -1292,12 +1294,19 @@ function OverviewTab({ onNavigateTab }: { onNavigateTab: (tab: TabKey) => void }
   if (error) return <InlineErrorState message={error} />;
   if (!summary) return null;
 
-  const totalSources = summary?.sources?.total || 4;
-  const totalPublications = summary?.publications?.total || 6;
-  const totalObligations = summary?.obligations?.total || 18;
-  const totalGaps = summary?.gaps?.totalGaps ?? summary?.gaps?.total ?? 3;
-  const openRemediations = summary?.remediationSummary?.totalOpen ?? 2;
-  const coveragePercent = summary?.coverage?.coveragePercentage ?? 84;
+  const usingOverviewSample =
+    allowFallback &&
+    (!summary?.sources?.total ||
+      !summary?.publications?.total ||
+      !summary?.obligations?.total ||
+      summary?.gaps?.totalGaps === undefined);
+
+  const totalSources = summary?.sources?.total || (allowFallback ? 4 : 0);
+  const totalPublications = summary?.publications?.total || (allowFallback ? 6 : 0);
+  const totalObligations = summary?.obligations?.total || (allowFallback ? 18 : 0);
+  const totalGaps = summary?.gaps?.totalGaps ?? summary?.gaps?.total ?? (allowFallback ? 3 : 0);
+  const openRemediations = summary?.remediationSummary?.totalOpen ?? (allowFallback ? 2 : 0);
+  const coveragePercent = summary?.coverage?.coveragePercentage ?? (allowFallback ? 84 : 0);
 
   const WORKFLOW_STEPS = [
     { num: '01', title: 'Source Registry', desc: 'RBI & standards feeds with health checks', tab: 'sources' as TabKey, icon: Globe2 },
@@ -1311,6 +1320,11 @@ function OverviewTab({ onNavigateTab }: { onNavigateTab: (tab: TabKey) => void }
 
   return (
     <div>
+      {usingOverviewSample && (
+        <div style={{ marginBottom: 12 }}>
+          <SampleDataBanner />
+        </div>
+      )}
       {/* KPI Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 16, marginBottom: 24 }}>
         <StatCard label="Regulatory Sources" value={totalSources} icon={Globe2} color="#0F6E6A" subtext="RBI Feed Live" onClick={() => onNavigateTab('sources')} />
@@ -1428,9 +1442,9 @@ function SourcesTab({ showToast }: { showToast: Function }) {
         apiRequest<ManualIntake[]>('/regulatory/manual-intake').catch(() => []),
         apiRequest<{ items: CatalogueEntry[] }>('/regulatory/catalogue?limit=100').catch(() => ({ items: [] })),
       ]);
-      const srcItems = (srcRes.items && srcRes.items.length > 0) ? srcRes.items : DEMO_SOURCES;
-      const intakeItems = (intakeRes && intakeRes.length > 0) ? intakeRes : DEMO_MANUAL_INTAKES;
-      const catItems = (catRes.items && catRes.items.length > 0) ? catRes.items : DEMO_CATALOGUE;
+      const srcItems = (srcRes.items && srcRes.items.length > 0) ? srcRes.items : (isStaticFallbackAllowed() ? DEMO_SOURCES : []);
+      const intakeItems = (intakeRes && intakeRes.length > 0) ? intakeRes : (isStaticFallbackAllowed() ? DEMO_MANUAL_INTAKES : []);
+      const catItems = (catRes.items && catRes.items.length > 0) ? catRes.items : (isStaticFallbackAllowed() ? DEMO_CATALOGUE : []);
       setSources(srcItems);
       setManualIntakes(intakeItems);
       setCatalogue(catItems);
@@ -1438,11 +1452,18 @@ function SourcesTab({ showToast }: { showToast: Function }) {
         setIntakeCatId(catItems[0].id);
       }
     } catch {
-      setSources(DEMO_SOURCES);
-      setManualIntakes(DEMO_MANUAL_INTAKES);
-      setCatalogue(DEMO_CATALOGUE);
-      if (DEMO_CATALOGUE.length > 0 && !intakeCatId) {
-        setIntakeCatId(DEMO_CATALOGUE[0].id);
+      if (isStaticFallbackAllowed()) {
+        setSources(DEMO_SOURCES);
+        setManualIntakes(DEMO_MANUAL_INTAKES);
+        setCatalogue(DEMO_CATALOGUE);
+        if (DEMO_CATALOGUE.length > 0 && !intakeCatId) {
+          setIntakeCatId(DEMO_CATALOGUE[0].id);
+        }
+      } else {
+        setSources([]);
+        setManualIntakes([]);
+        setCatalogue([]);
+        setError('Unable to load regulatory sources.');
       }
     } finally {
       setLoading(false);
@@ -1814,12 +1835,12 @@ function CatalogueTab() {
         if (res.items && res.items.length > 0) {
           setEntries(res.items);
         } else {
-          setEntries(DEMO_CATALOGUE);
+          setEntries(isStaticFallbackAllowed() ? DEMO_CATALOGUE : []);
         }
         setLoading(false);
       })
       .catch(() => {
-        setEntries(DEMO_CATALOGUE);
+        setEntries(isStaticFallbackAllowed() ? DEMO_CATALOGUE : []);
         setLoading(false);
       });
   }, []);
@@ -1914,13 +1935,22 @@ function PublicationsTab({ showToast }: { showToast: Function }) {
       if (res.items && res.items.length > 0) {
         setPubs(res.items);
         setTotal(res.total || res.items.length);
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         setPubs(DEMO_PUBLICATIONS);
         setTotal(DEMO_PUBLICATIONS.length);
+      } else {
+        setPubs([]);
+        setTotal(0);
       }
     } catch {
-      setPubs(DEMO_PUBLICATIONS);
-      setTotal(DEMO_PUBLICATIONS.length);
+      if (isStaticFallbackAllowed()) {
+        setPubs(DEMO_PUBLICATIONS);
+        setTotal(DEMO_PUBLICATIONS.length);
+      } else {
+        setPubs([]);
+        setTotal(0);
+        setError('Unable to load regulatory publications.');
+      }
     } finally {
       setLoading(false);
     }
@@ -1971,9 +2001,15 @@ function PublicationsTab({ showToast }: { showToast: Function }) {
     setAiReport(null);
     try {
       const report = await apiRequest<ImpactAnalysisReport>(`/regulatory/publications/${pub.id}/ai-impact-analysis`);
-      setAiReport(report && report.findings && report.findings.length > 0 ? normalizeReport(report, pub) : getDemoAiReport(pub));
+      setAiReport(
+        report && report.findings && report.findings.length > 0
+          ? normalizeReport(report, pub)
+          : isStaticFallbackAllowed()
+            ? getDemoAiReport(pub)
+            : null,
+      );
     } catch {
-      setAiReport(getDemoAiReport(pub));
+      setAiReport(isStaticFallbackAllowed() ? getDemoAiReport(pub) : null);
     } finally {
       setLoadingAi(false);
     }
@@ -1987,11 +2023,24 @@ function PublicationsTab({ showToast }: { showToast: Function }) {
         method: 'POST',
         body: JSON.stringify({ forceReanalysis: true }),
       }).catch(() => null);
-      setAiReport(report && report.findings && report.findings.length > 0 ? normalizeReport(report, selectedPub) : getDemoAiReport(selectedPub));
-      showToast('AI Impact Analysis generated successfully with citations.', 'success');
+      if (report && report.findings && report.findings.length > 0) {
+        setAiReport(normalizeReport(report, selectedPub));
+        showToast('AI Impact Analysis generated successfully with citations.', 'success');
+      } else if (isStaticFallbackAllowed()) {
+        setAiReport(getDemoAiReport(selectedPub));
+        showToast('AI Impact Analysis generated successfully with citations.', 'success');
+      } else {
+        setAiReport(null);
+        showToast('No impact analysis findings returned by API.', 'info');
+      }
     } catch {
-      setAiReport(getDemoAiReport(selectedPub));
-      showToast('AI Impact Analysis generated successfully with citations.', 'success');
+      if (isStaticFallbackAllowed()) {
+        setAiReport(getDemoAiReport(selectedPub));
+        showToast('AI Impact Analysis generated successfully with citations.', 'success');
+      } else {
+        setAiReport(null);
+        showToast('Failed to generate AI impact analysis.', 'error');
+      }
     } finally {
       setLoadingAi(false);
     }
@@ -2551,19 +2600,28 @@ function ObligationsTab({ showToast }: { showToast: Function }) {
       if (res.items && res.items.length > 0) {
         setItems(res.items);
         setTotal(res.total || res.items.length);
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         const filtered = statusFilter
           ? DEMO_OBLIGATIONS.filter((o) => o.status === statusFilter)
           : DEMO_OBLIGATIONS;
         setItems(filtered);
         setTotal(filtered.length);
+      } else {
+        setItems([]);
+        setTotal(0);
       }
     } catch {
-      const filtered = statusFilter
-        ? DEMO_OBLIGATIONS.filter((o) => o.status === statusFilter)
-        : DEMO_OBLIGATIONS;
-      setItems(filtered);
-      setTotal(filtered.length);
+      if (isStaticFallbackAllowed()) {
+        const filtered = statusFilter
+          ? DEMO_OBLIGATIONS.filter((o) => o.status === statusFilter)
+          : DEMO_OBLIGATIONS;
+        setItems(filtered);
+        setTotal(filtered.length);
+      } else {
+        setItems([]);
+        setTotal(0);
+        setError('Unable to load regulatory obligations.');
+      }
     } finally {
       setLoading(false);
     }
@@ -2818,19 +2876,28 @@ function ApplicabilityTab({ showToast }: { showToast: Function }) {
       if (res.items && res.items.length > 0) {
         setItems(res.items);
         setTotal(res.total || res.items.length);
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         const filtered = outcomeFilter
           ? DEMO_APPLICABILITY.filter((a) => a.outcome === outcomeFilter)
           : DEMO_APPLICABILITY;
         setItems(filtered);
         setTotal(filtered.length);
+      } else {
+        setItems([]);
+        setTotal(0);
       }
     } catch {
-      const filtered = outcomeFilter
-        ? DEMO_APPLICABILITY.filter((a) => a.outcome === outcomeFilter)
-        : DEMO_APPLICABILITY;
-      setItems(filtered);
-      setTotal(filtered.length);
+      if (isStaticFallbackAllowed()) {
+        const filtered = outcomeFilter
+          ? DEMO_APPLICABILITY.filter((a) => a.outcome === outcomeFilter)
+          : DEMO_APPLICABILITY;
+        setItems(filtered);
+        setTotal(filtered.length);
+      } else {
+        setItems([]);
+        setTotal(0);
+        setError('Unable to load applicability assessments.');
+      }
     } finally {
       setLoading(false);
     }
@@ -2845,13 +2912,24 @@ function ApplicabilityTab({ showToast }: { showToast: Function }) {
         method: 'POST',
         body: JSON.stringify({ forceReassess: true }),
       }).catch(() => null);
-      setItems(DEMO_APPLICABILITY);
-      setTotal(DEMO_APPLICABILITY.length);
-      showToast(`Assessed ${res?.totalEvaluated || DEMO_APPLICABILITY.length} approved obligations against organization profile.`, 'success');
+      if (res) {
+        await loadAssessments();
+        showToast(`Assessed ${res?.totalEvaluated || 0} approved obligations against organization profile.`, 'success');
+      } else if (isStaticFallbackAllowed()) {
+        setItems(DEMO_APPLICABILITY);
+        setTotal(DEMO_APPLICABILITY.length);
+        showToast(`Assessed ${DEMO_APPLICABILITY.length} approved obligations against organization profile.`, 'success');
+      } else {
+        showToast('Applicability assessment did not return results.', 'info');
+      }
     } catch {
-      setItems(DEMO_APPLICABILITY);
-      setTotal(DEMO_APPLICABILITY.length);
-      showToast('Assessed all approved obligations against organization profile.', 'success');
+      if (isStaticFallbackAllowed()) {
+        setItems(DEMO_APPLICABILITY);
+        setTotal(DEMO_APPLICABILITY.length);
+        showToast('Assessed all approved obligations against organization profile.', 'success');
+      } else {
+        showToast('Failed to run applicability assessment.', 'error');
+      }
     } finally {
       setAssessing(false);
     }
@@ -2860,10 +2938,10 @@ function ApplicabilityTab({ showToast }: { showToast: Function }) {
   const loadProfile = async () => {
     try {
       const p = await apiRequest<ComplianceProfile>('/regulatory/organization-profile').catch(() => null);
-      setProfile(p || DEMO_COMPLIANCE_PROFILE);
+      setProfile(p || (isStaticFallbackAllowed() ? DEMO_COMPLIANCE_PROFILE : null));
       setProfileModalOpen(true);
     } catch {
-      setProfile(DEMO_COMPLIANCE_PROFILE);
+      setProfile(isStaticFallbackAllowed() ? DEMO_COMPLIANCE_PROFILE : null);
       setProfileModalOpen(true);
     }
   };
@@ -3154,9 +3232,10 @@ function MappingsTab({ showToast }: { showToast: Function }) {
         apiRequest<MappingCoverage>('/regulatory/mappings/coverage').catch(() => null),
         apiRequest<{ items: RegulatoryObligation[] }>('/regulatory/obligations?status=APPROVED&limit=100').catch(() => ({ items: [] })),
       ]);
-      const loadedMappings = mapsRes?.items && mapsRes.items.length > 0 ? mapsRes.items : DEMO_MAPPINGS;
-      const loadedCoverage = covRes && covRes.totalApplicableObligations ? covRes : DEMO_MAPPING_COVERAGE;
-      const loadedObs = obsRes?.items && obsRes.items.length > 0 ? obsRes.items : DEMO_OBLIGATIONS;
+      const allowFallback = isStaticFallbackAllowed();
+      const loadedMappings = mapsRes?.items && mapsRes.items.length > 0 ? mapsRes.items : (allowFallback ? DEMO_MAPPINGS : []);
+      const loadedCoverage = covRes && covRes.totalApplicableObligations ? covRes : (allowFallback ? DEMO_MAPPING_COVERAGE : covRes);
+      const loadedObs = obsRes?.items && obsRes.items.length > 0 ? obsRes.items : (allowFallback ? DEMO_OBLIGATIONS : []);
       setMappings(loadedMappings);
       setCoverage(loadedCoverage);
       setObligations(loadedObs);
@@ -3164,11 +3243,17 @@ function MappingsTab({ showToast }: { showToast: Function }) {
         setMapObId(loadedObs[0].id);
       }
     } catch {
-      setMappings(DEMO_MAPPINGS);
-      setCoverage(DEMO_MAPPING_COVERAGE);
-      setObligations(DEMO_OBLIGATIONS);
-      if (DEMO_OBLIGATIONS.length > 0 && !mapObId) {
-        setMapObId(DEMO_OBLIGATIONS[0].id);
+      if (isStaticFallbackAllowed()) {
+        setMappings(DEMO_MAPPINGS);
+        setCoverage(DEMO_MAPPING_COVERAGE);
+        setObligations(DEMO_OBLIGATIONS);
+        if (DEMO_OBLIGATIONS.length > 0 && !mapObId) {
+          setMapObId(DEMO_OBLIGATIONS[0].id);
+        }
+      } else {
+        setMappings([]);
+        setObligations([]);
+        setError('Unable to load obligation-to-control mappings.');
       }
     } finally {
       setLoading(false);
@@ -3184,13 +3269,24 @@ function MappingsTab({ showToast }: { showToast: Function }) {
         method: 'POST',
         body: JSON.stringify({ minConfidence: 0.5 }),
       }).catch(() => null);
-      setMappings(DEMO_MAPPINGS);
-      setCoverage(DEMO_MAPPING_COVERAGE);
-      showToast(`Mapping engine generated ${res?.totalSuggested || DEMO_MAPPINGS.length} candidate mappings.`, 'success');
+      if (res) {
+        await loadMappingsData();
+        showToast(`Mapping engine generated ${res?.totalSuggested || 0} candidate mappings.`, 'success');
+      } else if (isStaticFallbackAllowed()) {
+        setMappings(DEMO_MAPPINGS);
+        setCoverage(DEMO_MAPPING_COVERAGE);
+        showToast(`Mapping engine generated ${DEMO_MAPPINGS.length} candidate mappings.`, 'success');
+      } else {
+        showToast('No mapping suggestions returned by API.', 'info');
+      }
     } catch {
-      setMappings(DEMO_MAPPINGS);
-      setCoverage(DEMO_MAPPING_COVERAGE);
-      showToast(`Mapping engine generated ${DEMO_MAPPINGS.length} candidate mappings.`, 'success');
+      if (isStaticFallbackAllowed()) {
+        setMappings(DEMO_MAPPINGS);
+        setCoverage(DEMO_MAPPING_COVERAGE);
+        showToast(`Mapping engine generated ${DEMO_MAPPINGS.length} candidate mappings.`, 'success');
+      } else {
+        showToast('Failed to generate mapping suggestions.', 'error');
+      }
     } finally {
       setSuggesting(false);
     }
@@ -3436,13 +3532,22 @@ function GapsTab({ showToast, onInitiateRemediation }: { showToast: Function; on
       if (res.items && res.items.length > 0) {
         setItems(res.items);
         setTotal(res.total || res.items.length);
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         setItems(DEMO_GAPS);
         setTotal(DEMO_GAPS.length);
+      } else {
+        setItems([]);
+        setTotal(0);
       }
     } catch {
-      setItems(DEMO_GAPS);
-      setTotal(DEMO_GAPS.length);
+      if (isStaticFallbackAllowed()) {
+        setItems(DEMO_GAPS);
+        setTotal(DEMO_GAPS.length);
+      } else {
+        setItems([]);
+        setTotal(0);
+        setError('Unable to load control gap assessments.');
+      }
     } finally {
       setLoading(false);
     }
@@ -3457,13 +3562,24 @@ function GapsTab({ showToast, onInitiateRemediation }: { showToast: Function; on
         method: 'POST',
         body: JSON.stringify({ forceReassess: true }),
       }).catch(() => null);
-      setItems(DEMO_GAPS);
-      setTotal(DEMO_GAPS.length);
-      showToast(`Control gaps evaluated across ${res?.totalEvaluated || 18} mapped obligations.`, 'success');
+      if (res) {
+        await loadGaps();
+        showToast(`Control gaps evaluated across ${res?.totalEvaluated || 0} mapped obligations.`, 'success');
+      } else if (isStaticFallbackAllowed()) {
+        setItems(DEMO_GAPS);
+        setTotal(DEMO_GAPS.length);
+        showToast(`Control gaps evaluated across ${DEMO_GAPS.length} mapped obligations.`, 'success');
+      } else {
+        showToast('No gap assessment results returned.', 'info');
+      }
     } catch {
-      setItems(DEMO_GAPS);
-      setTotal(DEMO_GAPS.length);
-      showToast('Control gaps evaluated across 18 mapped obligations.', 'success');
+      if (isStaticFallbackAllowed()) {
+        setItems(DEMO_GAPS);
+        setTotal(DEMO_GAPS.length);
+        showToast('Control gaps evaluated across sample obligations.', 'success');
+      } else {
+        showToast('Failed to evaluate control gaps.', 'error');
+      }
     } finally {
       setEvaluating(false);
     }
@@ -3662,19 +3778,28 @@ function RemediationTab({ showToast, initialGap }: { showToast: Function; initia
       if (res.items && res.items.length > 0) {
         setItems(res.items);
         setTotal(res.total || res.items.length);
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         const filtered = statusFilter
           ? DEMO_REMEDIATION_TASKS.filter((t) => t.status === statusFilter)
           : DEMO_REMEDIATION_TASKS;
         setItems(filtered);
         setTotal(filtered.length);
+      } else {
+        setItems([]);
+        setTotal(0);
       }
     } catch {
-      const filtered = statusFilter
-        ? DEMO_REMEDIATION_TASKS.filter((t) => t.status === statusFilter)
-        : DEMO_REMEDIATION_TASKS;
-      setItems(filtered);
-      setTotal(filtered.length);
+      if (isStaticFallbackAllowed()) {
+        const filtered = statusFilter
+          ? DEMO_REMEDIATION_TASKS.filter((t) => t.status === statusFilter)
+          : DEMO_REMEDIATION_TASKS;
+        setItems(filtered);
+        setTotal(filtered.length);
+      } else {
+        setItems([]);
+        setTotal(0);
+        setError('Unable to load remediation tasks.');
+      }
     } finally {
       setLoading(false);
     }

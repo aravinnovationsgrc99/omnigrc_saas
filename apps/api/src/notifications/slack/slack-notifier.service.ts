@@ -26,6 +26,7 @@ export class SlackNotifierService {
       [NotificationType.DUE_DATE_REMINDER]: '⏰',
       [NotificationType.WEEKLY_DIGEST]: '📊',
       [NotificationType.RISK_ESCALATION]: '🚨',
+      [NotificationType.FRAMEWORK_VERSION_PUBLISHED]: '📚',
     };
 
     const emoji = typeEmojiMap[params.type] || '🔔';

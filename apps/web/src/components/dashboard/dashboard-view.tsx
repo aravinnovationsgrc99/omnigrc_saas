@@ -21,6 +21,7 @@ import { AssetInventoryWidget } from './widgets/asset-inventory-widget';
 import { LayoutCustomizerModal } from './layout-customizer-modal';
 import { SlidersHorizontal, RefreshCw, AlertCircle, Sparkles } from 'lucide-react';
 import { DEMO_EXECUTIVE_METRICS } from '@/lib/demo-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 import { ExecutivePostureBanner } from './widgets/executive-posture-banner';
 import { ExecutiveKpiStrip } from './widgets/executive-kpi-strip';
 import { AttentionRequiredWidget } from './widgets/attention-required-widget';
@@ -40,6 +41,7 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
 
   const fetchDashboardData = async (isManualRefresh = false, retryCount = 0) => {
@@ -55,8 +57,13 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
 
       if (metricsData && metricsData.organizationId) {
         setMetrics(metricsData);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         setMetrics(DEMO_EXECUTIVE_METRICS);
+        setUsingSampleData(true);
+      } else {
+        setMetrics(null);
+        setUsingSampleData(false);
       }
 
       const rawLayout = prefData?.configJson?.layout || DEFAULT_WIDGET_LAYOUT;
@@ -69,8 +76,14 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
         }, 1500);
         return;
       }
-      // Graceful fallback to demo executive metrics for Meridian Health
-      setMetrics(DEMO_EXECUTIVE_METRICS);
+      if (isStaticFallbackAllowed()) {
+        setMetrics(DEMO_EXECUTIVE_METRICS);
+        setUsingSampleData(true);
+      } else {
+        setMetrics(null);
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to load dashboard metrics.');
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -145,9 +158,13 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Executive Dashboard</h1>
-            <span className="px-2.5 py-0.5 bg-teal-50 text-teal-800 border border-teal-200 text-[11px] font-bold rounded-full uppercase tracking-wider">
-              Authoritative
-            </span>
+            {usingSampleData ? (
+              <SampleDataBanner />
+            ) : (
+              <span className="px-2.5 py-0.5 bg-teal-50 text-teal-800 border border-teal-200 text-[11px] font-bold rounded-full uppercase tracking-wider">
+                Authoritative
+              </span>
+            )}
           </div>
           <p className="text-xs sm:text-sm text-slate-600 mt-1">
             Welcome back, {firstName}. Real-time posture synthesized across all GRC domains.

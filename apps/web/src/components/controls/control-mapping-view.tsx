@@ -13,6 +13,7 @@ import { ControlImportModal } from './control-import-modal';
 import { FrameworkClausesModal, FrameworkClauseItem, FrameworkSummary } from './framework-clauses-modal';
 import { ComplianceScopeFilter } from '@/components/ui/compliance-scope-filter';
 import { DEMO_CONTROLS, DEMO_FRAMEWORK_APIS } from './demo-controls-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 import { Plus, Search, Filter, GitMerge, ChevronRight, Sparkles } from 'lucide-react';
 
 
@@ -79,6 +80,7 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
   const [selectedFrameworkForClauses, setSelectedFrameworkForClauses] = useState<FrameworkApiDto | null>(null);
   const [allClauses, setAllClauses] = useState<FrameworkClauseItem[]>([]);
   const [clausesLoading, setClausesLoading] = useState(false);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   // Pre-selected mapping for ControlDrawer
   const [preselectedFrameworkId, setPreselectedFrameworkId] = useState<string>('');
@@ -131,15 +133,29 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
       if (data && data.items && data.items.length > 0) {
         setControls(data.items);
         setTotalCount(data.total);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         const fallback = filterDemoControls();
         setControls(fallback);
         setTotalCount(fallback.length);
+        setUsingSampleData(true);
+      } else {
+        setControls([]);
+        setTotalCount(0);
+        setUsingSampleData(false);
       }
-    } catch {
-      const fallback = filterDemoControls();
-      setControls(fallback);
-      setTotalCount(fallback.length);
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        const fallback = filterDemoControls();
+        setControls(fallback);
+        setTotalCount(fallback.length);
+        setUsingSampleData(true);
+      } else {
+        setControls([]);
+        setTotalCount(0);
+        setUsingSampleData(false);
+        setError(err?.message || 'Failed to load controls.');
+      }
     } finally {
       setLoading(false);
     }
@@ -155,11 +171,19 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
         const data = await apiRequest<FrameworkApiDto[]>('/frameworks');
         if (data && data.length > 0) {
           setFrameworks(data);
-        } else {
+        } else if (isStaticFallbackAllowed()) {
           setFrameworks(DEMO_FRAMEWORK_APIS);
+          setUsingSampleData(true);
+        } else {
+          setFrameworks([]);
         }
       } catch {
-        setFrameworks(DEMO_FRAMEWORK_APIS);
+        if (isStaticFallbackAllowed()) {
+          setFrameworks(DEMO_FRAMEWORK_APIS);
+          setUsingSampleData(true);
+        } else {
+          setFrameworks([]);
+        }
       }
     }
     fetchFrameworks();
@@ -258,7 +282,10 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
       {/* Top Header */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Control Mapping & Framework Library</h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Control Mapping & Framework Library</h1>
+            {usingSampleData && <SampleDataBanner />}
+          </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Map operational security controls to ISO 27001, ISO 42001, SOC 2, GDPR, DPDP, and HIPAA standards using AI suggestions.
           </p>
@@ -316,7 +343,7 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
                 title={`Click to inspect clauses and map controls for ${fw.name}`}
               >
                 <span>{accent.label || fw.code}</span>
-                {fw.clauseCount ? (
+                {!usingSampleData && fw.clauseCount ? (
                   <span style={{ opacity: 0.75, fontSize: 10, fontWeight: 500 }} className="omni-mono">
                     {fw.clauseCount} clauses
                   </span>

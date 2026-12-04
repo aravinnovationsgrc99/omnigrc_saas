@@ -10,6 +10,7 @@ import { InlineErrorState } from '@/components/ui/inline-error-state';
 import { AssetDrawer } from './asset-drawer';
 import { Plus, Search, Filter, Boxes, Pencil } from 'lucide-react';
 import { DEMO_ASSETS } from '@/lib/demo-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 
 interface AssetListViewProps {
@@ -24,6 +25,7 @@ export function AssetListView({ onNavigateToRisk, initialCriticality, initialTyp
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   // Filters & Search
   const [search, setSearch] = useState('');
@@ -63,15 +65,29 @@ export function AssetListView({ onNavigateToRisk, initialCriticality, initialTyp
       if (data && data.items && data.items.length > 0) {
         setAssets(data.items);
         setTotalCount(data.total);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         const fallback = filterDemoAssets();
         setAssets(fallback);
         setTotalCount(fallback.length);
+        setUsingSampleData(true);
+      } else {
+        setAssets([]);
+        setTotalCount(0);
+        setUsingSampleData(false);
       }
-    } catch {
-      const fallback = filterDemoAssets();
-      setAssets(fallback);
-      setTotalCount(fallback.length);
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        const fallback = filterDemoAssets();
+        setAssets(fallback);
+        setTotalCount(fallback.length);
+        setUsingSampleData(true);
+      } else {
+        setAssets([]);
+        setTotalCount(0);
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to load assets.');
+      }
     } finally {
       setLoading(false);
     }
@@ -120,7 +136,10 @@ export function AssetListView({ onNavigateToRisk, initialCriticality, initialTyp
       {/* Top Header */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Asset & Inventory</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Asset & Inventory</h1>
+            {usingSampleData && <SampleDataBanner />}
+          </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Track software, hardware, vendors, and data stores across your organization.
           </p>

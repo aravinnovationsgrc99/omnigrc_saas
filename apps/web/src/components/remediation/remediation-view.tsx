@@ -10,6 +10,7 @@ import { Search, AlertTriangle, CheckCircle2, Clock, ExternalLink, RefreshCw, Ch
 
 import { apiRequest } from '@/lib/api-client';
 import { DEMO_REMEDIATION_ACTIONS } from '@/lib/demo-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 interface RemediationViewProps {
   onNavigateToView?: (view: string, params?: Record<string, any>) => void;
@@ -19,6 +20,7 @@ export function RemediationView({ onNavigateToView }: RemediationViewProps) {
   const [data, setData] = useState<PaginatedRemediationActionsDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -68,11 +70,23 @@ export function RemediationView({ onNavigateToView }: RemediationViewProps) {
       const result = await apiRequest<PaginatedRemediationActionsDto>(`/remediation/actions?${params.toString()}`);
       if (result && result.items && result.items.length > 0) {
         setData(result);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         setData(filterDemoActions());
+        setUsingSampleData(true);
+      } else {
+        setData({ items: [], total: 0, page, limit: 15 });
+        setUsingSampleData(false);
       }
-    } catch {
-      setData(filterDemoActions());
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        setData(filterDemoActions());
+        setUsingSampleData(true);
+      } else {
+        setData({ items: [], total: 0, page, limit: 15 });
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to load remediation actions.');
+      }
     } finally {
       setLoading(false);
     }
@@ -192,7 +206,10 @@ export function RemediationView({ onNavigateToView }: RemediationViewProps) {
         <div>
           <div className="flex items-center gap-2">
             <CheckSquare size={22} className="text-teal-700" />
+            <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Remediation & Action Plan Workspace</h1>
+            {usingSampleData && <SampleDataBanner />}
+          </div>
           </div>
           <p className="text-xs sm:text-sm text-slate-600 mt-1">
             Normalized action items aggregated across Audit CAPAs, Vulnerability remediations, and Risk treatment plans.

@@ -468,13 +468,18 @@ export class OperatorAuthService {
     ipAddress?: string,
     correlationId?: string,
   ): Promise<OperatorAuthResponse> {
-    const isProduction = process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
-    if (isProduction && !process.env.CONTROL_PLANE_BOOTSTRAP_SECRET) {
-      this.logger.error('CONTROL_PLANE_BOOTSTRAP_SECRET is required in production environments');
+    const isDevOrTest =
+      process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+    const configuredSecret = process.env.CONTROL_PLANE_BOOTSTRAP_SECRET;
+    if (!configuredSecret && !isDevOrTest) {
+      this.logger.error(
+        'CONTROL_PLANE_BOOTSTRAP_SECRET is required outside development/test environments',
+      );
       throw new ForbiddenException('Bootstrap disabled: missing environment configuration');
     }
 
-    const expectedSecret = process.env.CONTROL_PLANE_BOOTSTRAP_SECRET || 'arav-cp-dev-bootstrap-secret-2026';
+    const expectedSecret =
+      configuredSecret || 'arav-cp-dev-bootstrap-secret-2026';
     if (!dto.bootstrapSecret || dto.bootstrapSecret !== expectedSecret) {
       await this.auditLogsService.log({
         action: 'OPERATOR_BOOTSTRAP_FAILED',

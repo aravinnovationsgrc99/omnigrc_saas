@@ -43,6 +43,7 @@ import { VendorTprmWorkspaceModal } from './vendor-tprm-workspace-modal';
 import { VendorImportWizardModal } from './vendor-import-wizard-modal';
 import { VendorImportHistoryModal } from './vendor-import-history-modal';
 import { DEMO_VENDORS } from '@/lib/demo-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ||
@@ -78,6 +79,7 @@ export function VendorListView() {
   const { addToast } = useToast();
   const [vendors, setVendors] = useState<VendorDto[]>([]);
   const [loading, setLoading] = useState(true);
+  const [usingSampleData, setUsingSampleData] = useState(false);
   const [filterCriticality, setFilterCriticality] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [activeStageFilter, setActiveStageFilter] = useState<string>('ALL');
@@ -150,11 +152,22 @@ export function VendorListView() {
       const res = await apiRequest<PaginatedVendorsDto>(`/vendors${queryString}`);
       if (res && res.items && res.items.length > 0) {
         setVendors(res.items);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         setVendors(filterDemoVendors());
+        setUsingSampleData(true);
+      } else {
+        setVendors([]);
+        setUsingSampleData(false);
       }
     } catch {
-      setVendors(filterDemoVendors());
+      if (isStaticFallbackAllowed()) {
+        setVendors(filterDemoVendors());
+        setUsingSampleData(true);
+      } else {
+        setVendors([]);
+        setUsingSampleData(false);
+      }
     } finally {
       setLoading(false);
     }
@@ -490,7 +503,10 @@ export function VendorListView() {
         <div>
           <div className="flex items-center gap-2">
             <Building2 size={24} className="text-teal-700" />
+            <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Vendor Risk Management (TPRM)</h1>
+            {usingSampleData && <SampleDataBanner />}
+          </div>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Enterprise end-to-end third-party lifecycle: intake, inherent risk tiering, due diligence, residual evaluation, and structured offboarding.

@@ -11,6 +11,7 @@ import { InlineErrorState } from '@/components/ui/inline-error-state';
 import { TaskDrawer } from './task-drawer';
 import { Plus, Search, Shield, Calendar } from 'lucide-react';
 import { DEMO_COMPLIANCE_TASKS } from '@/lib/demo-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 
 
@@ -60,6 +61,7 @@ export function ComplianceBoardView({ initialFilter }: ComplianceBoardViewProps 
   const [summary, setSummary] = useState<ComplianceTaskSummaryDto>({ overdue: 0, due30: 0, due60: 0, due90: 0, totalOpen: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   // Filters & Search
   const [search, setSearch] = useState('');
@@ -87,13 +89,27 @@ export function ComplianceBoardView({ initialFilter }: ComplianceBoardViewProps 
       if (tasksRes && tasksRes.items && tasksRes.items.length > 0) {
         setTasks(tasksRes.items);
         setSummary(summaryRes);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         setTasks(DEMO_COMPLIANCE_TASKS);
         setSummary({ overdue: 0, due30: 2, due60: 4, due90: 6, totalOpen: 5 });
+        setUsingSampleData(true);
+      } else {
+        setTasks([]);
+        setSummary(summaryRes || { overdue: 0, due30: 0, due60: 0, due90: 0, totalOpen: 0 });
+        setUsingSampleData(false);
       }
-    } catch {
-      setTasks(DEMO_COMPLIANCE_TASKS);
-      setSummary({ overdue: 0, due30: 2, due60: 4, due90: 6, totalOpen: 5 });
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        setTasks(DEMO_COMPLIANCE_TASKS);
+        setSummary({ overdue: 0, due30: 2, due60: 4, due90: 6, totalOpen: 5 });
+        setUsingSampleData(true);
+      } else {
+        setTasks([]);
+        setSummary({ overdue: 0, due30: 0, due60: 0, due90: 0, totalOpen: 0 });
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to load compliance tasks.');
+      }
     } finally {
       setLoading(false);
     }
@@ -192,7 +208,10 @@ export function ComplianceBoardView({ initialFilter }: ComplianceBoardViewProps 
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-5">
         <div>
           <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Compliance Board</h1>
+            {usingSampleData && <SampleDataBanner />}
+          </div>
             {activeFilter !== 'ALL' && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800 border border-teal-200">
                 Filter: {activeFilter}

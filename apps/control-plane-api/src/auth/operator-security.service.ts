@@ -156,13 +156,13 @@ export class OperatorSecurityService {
   }
 
   private getEncryptionKey(): Buffer {
-    const isProduction =
-      process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
+    const isDevOrTest =
+      process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
     const configuredKey = process.env.CONTROL_PLANE_ENCRYPTION_KEY;
 
-    if (!configuredKey && isProduction) {
+    if (!configuredKey && !isDevOrTest) {
       this.logger.error(
-        'SECURITY CRITICAL: CONTROL_PLANE_ENCRYPTION_KEY is not set in a production/staging environment. Refusing to perform MFA secret operations.',
+        'SECURITY CRITICAL: CONTROL_PLANE_ENCRYPTION_KEY is not set outside development/test environments. Refusing to perform MFA secret operations.',
       );
       throw new InternalServerErrorException(
         'Control Plane MFA encryption key is not configured for this environment.',

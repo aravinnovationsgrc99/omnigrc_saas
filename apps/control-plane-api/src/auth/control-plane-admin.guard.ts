@@ -17,14 +17,13 @@ const logger = new Logger('ControlPlaneAdminGuard');
 export class ControlPlaneAdminGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const configuredKey = process.env.CONTROL_PLANE_ADMIN_KEY;
-    const isProduction =
-      process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
+    const isDevOrTest =
+      process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
 
-    // Phase 10 Security: Fail-closed in production when key is not explicitly configured.
-    // This prevents the hardcoded dev fallback from being usable in any production deployment.
-    if (!configuredKey && isProduction) {
+    // Fail-closed outside explicit development/test when key is not configured.
+    if (!configuredKey && !isDevOrTest) {
       logger.error(
-        'SECURITY: CONTROL_PLANE_ADMIN_KEY is not set in a production/staging environment. ' +
+        'SECURITY: CONTROL_PLANE_ADMIN_KEY is not set outside development/test. ' +
           'All administrative requests will be rejected.',
       );
       throw new InternalServerErrorException(

@@ -27,12 +27,13 @@ import { FrameworkCoverageView } from './framework-coverage-view';
 import { PageHeader } from '@/components/layout/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { apiRequest } from '@/lib/api-client';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 const DEMO_FRAMEWORKS: FrameworkItemDto[] = [
-  { id: 'fw-iso-27001', code: 'ISO27001', name: 'ISO/IEC 27001:2022 Information Security Management', clausesCount: 93, isSystem: true, version: '2022', createdAt: new Date().toISOString() },
-  { id: 'fw-soc-2', code: 'SOC2', name: 'SOC 2 Type II AICPA Trust Services Criteria', clausesCount: 64, isSystem: true, version: '2017', createdAt: new Date().toISOString() },
-  { id: 'fw-dpdp-2023', code: 'DPDP', name: 'Digital Personal Data Protection Act (India DPDP 2023)', clausesCount: 44, isSystem: true, version: '2023', createdAt: new Date().toISOString() },
-  { id: 'fw-hipaa', code: 'HIPAA', name: 'Health Insurance Portability and Accountability Act Security Rule', clausesCount: 54, isSystem: true, version: '2013', createdAt: new Date().toISOString() },
+  { id: 'fw-iso-27001', code: 'ISO27001', name: 'ISO/IEC 27001:2022 Information Security Management', clausesCount: 0, isSystem: true, version: '2022', createdAt: new Date().toISOString() },
+  { id: 'fw-soc-2', code: 'SOC2', name: 'SOC 2 Type II AICPA Trust Services Criteria', clausesCount: 0, isSystem: true, version: '2017', createdAt: new Date().toISOString() },
+  { id: 'fw-dpdp-2023', code: 'DPDP', name: 'Digital Personal Data Protection Act (India DPDP 2023)', clausesCount: 0, isSystem: true, version: '2023', createdAt: new Date().toISOString() },
+  { id: 'fw-hipaa', code: 'HIPAA', name: 'Health Insurance Portability and Accountability Act Security Rule', clausesCount: 0, isSystem: true, version: '2013', createdAt: new Date().toISOString() },
 ];
 
 const DEMO_CLAUSES: Record<string, FrameworkReferenceDto[]> = {
@@ -82,6 +83,7 @@ export function FrameworkLibraryView() {
   const [selectedFramework, setSelectedFramework] = useState<FrameworkItemDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   // Versioning state
   const [versions, setVersions] = useState<FrameworkVersionDto[]>([]);
@@ -181,19 +183,31 @@ export function FrameworkLibraryView() {
       const list = await apiRequest<FrameworkItemDto[]>('/frameworks');
       if (list && list.length > 0) {
         setFrameworks(list);
+        setUsingSampleData(false);
         if (!selectedFramework) {
           handleSelectFramework(list[0]);
         }
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         setFrameworks(DEMO_FRAMEWORKS);
+        setUsingSampleData(true);
         if (!selectedFramework) {
           handleSelectFramework(DEMO_FRAMEWORKS[0]);
         }
+      } else {
+        setFrameworks([]);
+        setUsingSampleData(false);
       }
-    } catch {
-      setFrameworks(DEMO_FRAMEWORKS);
-      if (!selectedFramework) {
-        handleSelectFramework(DEMO_FRAMEWORKS[0]);
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        setFrameworks(DEMO_FRAMEWORKS);
+        setUsingSampleData(true);
+        if (!selectedFramework) {
+          handleSelectFramework(DEMO_FRAMEWORKS[0]);
+        }
+      } else {
+        setFrameworks([]);
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to load frameworks.');
       }
     } finally {
       setLoading(false);
@@ -209,13 +223,21 @@ export function FrameworkLibraryView() {
       );
       if (data && data.length > 0) {
         setClauses(data);
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         const fallback = DEMO_CLAUSES[frameworkIdOrCode] || DEMO_CLAUSES.ISO27001;
         setClauses(fallback);
+        setUsingSampleData(true);
+      } else {
+        setClauses([]);
       }
     } catch {
-      const fallback = DEMO_CLAUSES[frameworkIdOrCode] || DEMO_CLAUSES.ISO27001;
-      setClauses(fallback);
+      if (isStaticFallbackAllowed()) {
+        const fallback = DEMO_CLAUSES[frameworkIdOrCode] || DEMO_CLAUSES.ISO27001;
+        setClauses(fallback);
+        setUsingSampleData(true);
+      } else {
+        setClauses([]);
+      }
     } finally {
       setLoadingClauses(false);
     }
@@ -244,7 +266,7 @@ export function FrameworkLibraryView() {
         setDiffBaseVersionId(previousVer.id);
         setDiffTargetVersionId(activeVer.id);
         loadVersionClauses(fw.code || fw.id, activeVer.id);
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         const defaultVersions: FrameworkVersionDto[] = [
           {
             id: 'v-active',
@@ -269,32 +291,42 @@ export function FrameworkLibraryView() {
         setDiffTargetVersionId(defaultVersions[0].id);
         const fallback = DEMO_CLAUSES[fw.code] || DEMO_CLAUSES.ISO27001;
         setClauses(fallback);
+        setUsingSampleData(true);
+      } else {
+        setVersions([]);
+        setClauses([]);
       }
     } catch {
-      const defaultVersions: FrameworkVersionDto[] = [
-        {
-          id: 'v-active',
-          frameworkId: fw.id,
-          version: fw.version || '2022',
-          name: `${fw.code} Active Standard`,
-          status: 'ACTIVE' as any,
-          sourceUrl: null,
-          retrievedAt: null,
-          verifiedById: null,
-          verifiedAt: null,
-          checksum: null,
-          supersedesVersionId: null,
-          effectiveDate: null,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      ];
-      setVersions(defaultVersions);
-      setSelectedVersionId(defaultVersions[0].id);
-      setDiffBaseVersionId(defaultVersions[0].id);
-      setDiffTargetVersionId(defaultVersions[0].id);
-      const fallback = DEMO_CLAUSES[fw.code] || DEMO_CLAUSES.ISO27001;
-      setClauses(fallback);
+      if (isStaticFallbackAllowed()) {
+        const defaultVersions: FrameworkVersionDto[] = [
+          {
+            id: 'v-active',
+            frameworkId: fw.id,
+            version: fw.version || '2022',
+            name: `${fw.code} Active Standard`,
+            status: 'ACTIVE' as any,
+            sourceUrl: null,
+            retrievedAt: null,
+            verifiedById: null,
+            verifiedAt: null,
+            checksum: null,
+            supersedesVersionId: null,
+            effectiveDate: null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        ];
+        setVersions(defaultVersions);
+        setSelectedVersionId(defaultVersions[0].id);
+        setDiffBaseVersionId(defaultVersions[0].id);
+        setDiffTargetVersionId(defaultVersions[0].id);
+        const fallback = DEMO_CLAUSES[fw.code] || DEMO_CLAUSES.ISO27001;
+        setClauses(fallback);
+        setUsingSampleData(true);
+      } else {
+        setVersions([]);
+        setClauses([]);
+      }
     } finally {
       setLoadingVersions(false);
     }
@@ -365,6 +397,12 @@ export function FrameworkLibraryView() {
         icon={Library}
         currentView="frameworks"
       />
+
+      {usingSampleData && (
+        <div className="flex items-center gap-2">
+          <SampleDataBanner />
+        </div>
+      )}
 
       {/* Tab Navigation */}
       <div className="flex border-b border-slate-200 gap-4 sm:gap-6 overflow-x-auto omni-scroll no-scrollbar">
@@ -604,9 +642,13 @@ export function FrameworkLibraryView() {
                         <Shield className={`w-4 h-4 shrink-0 ${isSelected ? 'text-teal-700' : 'text-slate-400'}`} />
                         <span className="truncate">{fw.code}</span>
                       </div>
-                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200 shrink-0 font-mono">
-                        {fw.clausesCount} items
-                      </span>
+                      {!usingSampleData && typeof fw.clausesCount === 'number' && fw.clausesCount > 0 ? (
+                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200 shrink-0 font-mono">
+                          {fw.clausesCount} items
+                        </span>
+                      ) : usingSampleData ? (
+                        <SampleDataBanner />
+                      ) : null}
                     </div>
                     <div className="text-xs text-slate-600 font-medium mt-1 line-clamp-1">{fw.name}</div>
                     {fw.version && (

@@ -53,6 +53,7 @@ import {
 import { useToast } from '@/context/toast-context';
 import { PolicyEditor } from './policy-editor';
 import { DEMO_POLICIES } from '@/lib/demo-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 interface PolicyListViewProps {
   initialStatus?: string;
@@ -84,6 +85,7 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
   const [categories, setCategories] = useState<PolicyCategoryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingCategories, setLoadingCategories] = useState(false);
+  const [usingSampleData, setUsingSampleData] = useState(false);
   const [filterStatus, setFilterStatus] = useState<string>(initialStatus || 'ALL');
   const [filterOverdueCadence, setFilterOverdueCadence] = useState<boolean>(initialFilter === 'overdue');
   const [searchQuery, setSearchQuery] = useState('');
@@ -477,17 +479,28 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
       const res = await apiRequest<PaginatedPoliciesDto>(`/policies${queryParam}`);
       if (res && res.items && res.items.length > 0) {
         setPolicies(res.items);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         const fallback = filterStatus !== 'ALL'
           ? DEMO_POLICIES.filter((p) => p.status === filterStatus)
           : DEMO_POLICIES;
         setPolicies(fallback);
+        setUsingSampleData(true);
+      } else {
+        setPolicies([]);
+        setUsingSampleData(false);
       }
     } catch {
-      const fallback = filterStatus !== 'ALL'
-        ? DEMO_POLICIES.filter((p) => p.status === filterStatus)
-        : DEMO_POLICIES;
-      setPolicies(fallback);
+      if (isStaticFallbackAllowed()) {
+        const fallback = filterStatus !== 'ALL'
+          ? DEMO_POLICIES.filter((p) => p.status === filterStatus)
+          : DEMO_POLICIES;
+        setPolicies(fallback);
+        setUsingSampleData(true);
+      } else {
+        setPolicies([]);
+        setUsingSampleData(false);
+      }
     } finally {
       setLoading(false);
     }
@@ -1050,7 +1063,10 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
         <div>
           <div className="flex items-center gap-2">
             <FileCheck size={22} className="text-teal-700" />
+            <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Policy Management</h1>
+            {usingSampleData && <SampleDataBanner />}
+          </div>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Controlled policy lifecycle (Draft → Review → Approved → Published → Retired), AI drafting, framework control mappings, and attestation.

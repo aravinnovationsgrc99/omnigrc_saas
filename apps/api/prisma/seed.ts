@@ -1512,6 +1512,42 @@ async function main() {
     },
   });
 
+  // Ensure organizational departments & projects referenced by seeded policies exist
+  const seedDepartments = [
+    { id: 'f769a52c-6e80-4960-8f00-9b8ad8935272', name: 'Global Infosec', code: 'SEC' },
+    { id: '61a2ffe5-ea78-4796-8f3a-020bc30792cb', name: 'Legal & Privacy', code: 'LGL' },
+    { id: 'a59ae98d-3fea-4fe3-8463-1d9378db250f', name: 'DevOps / SRE', code: 'SRE' },
+    { id: '1b0cab51-3133-401f-962b-3a18a0182868', name: 'Procurement & Risk', code: 'TPRM' },
+    { id: '30b7e55f-002f-4326-bc6c-1e32b0be925c', name: 'HR Operations', code: 'HR' },
+  ];
+  for (const d of seedDepartments) {
+    await prisma.department.upsert({
+      where: { id: d.id },
+      update: { name: d.name, code: d.code },
+      create: { id: d.id, organizationId: org.id, name: d.name, code: d.code },
+    });
+  }
+
+  const seedProjects = [
+    { id: '8c664ac7-56bf-45da-8bd1-cd8a0c5f1406', departmentId: 'f769a52c-6e80-4960-8f00-9b8ad8935272', name: 'Cloud & Security Baseline', code: 'CSB' },
+    { id: '637ad495-3a20-449c-8948-f589e1ac1e6d', departmentId: '61a2ffe5-ea78-4796-8f3a-020bc30792cb', name: 'DPDP & AI Privacy Program', code: 'DAP' },
+    { id: 'fd913d71-7b81-4368-bbe9-6f8d0a67e95b', departmentId: '1b0cab51-3133-401f-962b-3a18a0182868', name: 'Vendor Risk Modernization', code: 'VRM' },
+    { id: '4c122b46-671b-4106-aa87-aa2218a30197', departmentId: '30b7e55f-002f-4326-bc6c-1e32b0be925c', name: 'Workforce Endpoint Standards', code: 'WES' },
+  ];
+  for (const pr of seedProjects) {
+    await prisma.project.upsert({
+      where: { id: pr.id },
+      update: { name: pr.name, code: pr.code },
+      create: {
+        id: pr.id,
+        organizationId: org.id,
+        departmentId: pr.departmentId,
+        name: pr.name,
+        code: pr.code,
+      },
+    });
+  }
+
   // 10. Corporate Policies, Versions, Exceptions, Attestations, and Control Mappings
   const nowTime = new Date();
   const policyDaysAgo = (d: number) => new Date(nowTime.getTime() - d * 24 * 60 * 60 * 1000);

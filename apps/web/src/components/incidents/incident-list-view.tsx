@@ -29,11 +29,13 @@ import {
 
 import { apiRequest } from '@/lib/api-client';
 import { DEMO_INCIDENTS } from '@/lib/demo-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 export function IncidentListView() {
   const [data, setData] = useState<PaginatedIncidentsDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState<string>('');
@@ -116,11 +118,23 @@ export function IncidentListView() {
       const result = await apiRequest<PaginatedIncidentsDto>(`/incidents?${params.toString()}`);
       if (result && result.items && result.items.length > 0) {
         setData(result);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         setData(filterDemoIncidents());
+        setUsingSampleData(true);
+      } else {
+        setData({ items: [], total: 0, page, limit: 15 });
+        setUsingSampleData(false);
       }
-    } catch {
-      setData(filterDemoIncidents());
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        setData(filterDemoIncidents());
+        setUsingSampleData(true);
+      } else {
+        setData({ items: [], total: 0, page, limit: 15 });
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to load incidents.');
+      }
     } finally {
       setLoading(false);
     }
@@ -458,7 +472,10 @@ export function IncidentListView() {
         <div>
           <div className="flex items-center gap-2">
             <ShieldAlert size={22} className="text-teal-700" />
+            <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Incident Management Workspace</h1>
+            {usingSampleData && <SampleDataBanner />}
+          </div>
           </div>
           <p className="text-xs sm:text-sm text-slate-600 mt-1">
             Track, contain, investigate root causes, and execute remediation actions with closure approvals.

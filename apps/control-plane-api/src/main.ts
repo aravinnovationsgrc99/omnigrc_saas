@@ -1,15 +1,11 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
-import { getRequiredSecret } from '@omnigrc/shared';
 import { AppModule } from './app.module';
+import { assertControlPlaneSecretsConfigured } from './auth/control-plane-secrets';
+
+export { assertControlPlaneSecretsConfigured };
 
 const logger = new Logger('ControlPlaneBootstrap');
-
-export function assertControlPlaneSecretsConfigured(): void {
-  getRequiredSecret('CONTROL_PLANE_M2M_SECRET', 'CONTROL_PLANE_PROVISIONING_SECRET');
-  getRequiredSecret('CONTROL_PLANE_ADMIN_KEY');
-  getRequiredSecret('OPERATOR_JWT_SECRET', 'JWT_SECRET');
-}
 
 async function bootstrap() {
   assertControlPlaneSecretsConfigured();
@@ -48,19 +44,11 @@ async function bootstrap() {
     `Control Plane CORS enabled for origins: ${allowedOrigins.join(', ')}`,
   );
 
-  // Phase 10 Security: Warn at startup if admin key is not explicitly configured.
-  if (!process.env.CONTROL_PLANE_ADMIN_KEY) {
-    if (isProduction) {
-      logger.error(
-        'SECURITY CRITICAL: CONTROL_PLANE_ADMIN_KEY is not set. ' +
-          'All admin requests will be rejected in production/staging environments.',
-      );
-    } else {
-      logger.warn(
-        'SECURITY WARNING: CONTROL_PLANE_ADMIN_KEY is not set. ' +
-          'Using dev fallback key. DO NOT deploy to production without setting this variable.',
-      );
-    }
+  // Warn during development when explicit admin key is omitted.
+  if (process.env.NODE_ENV === 'development' && !process.env.CONTROL_PLANE_ADMIN_KEY) {
+    logger.warn(
+      'CONTROL_PLANE_ADMIN_KEY is not set in development mode; using development-only fallback key.',
+    );
   }
 
   app.useGlobalPipes(

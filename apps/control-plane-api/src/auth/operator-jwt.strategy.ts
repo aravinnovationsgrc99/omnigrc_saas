@@ -2,6 +2,9 @@ import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/c
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ControlPlanePrismaService } from '../prisma/prisma.service';
+import { resolveOperatorJwtSecret } from './control-plane-secrets';
+
+export { resolveOperatorJwtSecret };
 
 export interface OperatorJwtPayload {
   sub: string;
@@ -22,7 +25,7 @@ export class OperatorJwtStrategy extends PassportStrategy(Strategy, 'operator-jw
         (req) => req?.headers?.['x-operator-access-token'] as string,
       ]),
       ignoreExpiration: false,
-      secretOrKey: process.env.OPERATOR_JWT_SECRET || process.env.JWT_SECRET || 'arav-operator-dev-jwt-secret-key-2026',
+      secretOrKey: resolveOperatorJwtSecret(),
       issuer: 'OMNiGRC Control Plane',
       audience: 'omnigrc-operator-api',
       algorithms: ['HS256'],

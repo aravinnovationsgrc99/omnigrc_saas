@@ -1,5 +1,5 @@
 import { ForbiddenException, BadRequestException } from '@nestjs/common';
-import { tenantScopingMiddleware, TENANT_SCOPED_MODELS } from './prisma.service';
+import { tenantScopingMiddleware, TENANT_SCOPED_MODELS, PrismaService } from './prisma.service';
 import { TenantContext } from '../tenant/tenant.context';
 
 describe('PrismaService Tenant Scoping Middleware (Phase 4.4 Hardened)', () => {
@@ -872,6 +872,78 @@ describe('PrismaService Tenant Scoping Middleware (Phase 4.4 Hardened)', () => {
       expect(next).toHaveBeenCalled();
       expect(capturedParams.args.where.workflow).toEqual({ organizationId: 'org-tenant-alpha' });
       expect(capturedParams.args.where.stepNumber).toBe(1);
+    });
+  });
+
+  describe('Database Role Privilege Startup Check (C2)', () => {
+    it('warns prominently when active role is SUPERUSER or BYPASSRLS and never logs credentials', async () => {
+      const fakeService = Object.create(PrismaService.prototype);
+      const warnSpy = jest.fn();
+      const logSpy = jest.fn();
+      (fakeService as any).logger = { warn: warnSpy, log: logSpy };
+      (fakeService as any).$queryRaw = jest.fn().mockResolvedValue([
+        { current_user: 'postgres', rolsuper: true, rolbypassrls: true },
+      ]);
+
+      await fakeService.checkDatabaseRolePrivilege();
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain('Database role "postgres"');
+      expect(warnSpy.mock.calls[0][0]).toContain('rolsuper=true, rolbypassrls=true');
+      expect(warnSpy.mock.calls[0][0]).toContain('Database row-level security is NOT enforced');
+      expect(warnSpy.mock.calls[0][0]).not.toContain('postgres://');
+    });
+
+    it('logs enforcement confirmation when active role has NOSUPERUSER and NOBYPASSRLS', async () => {
+      const fakeService = Object.create(PrismaService.prototype);
+      const warnSpy = jest.fn();
+      const logSpy = jest.fn();
+      (fakeService as any).logger = { warn: warnSpy, log: logSpy };
+      (fakeService as any).$queryRaw = jest.fn().mockResolvedValue([
+        { current_user: 'omnigrc_app', rolsuper: false, rolbypassrls: false },
+      ]);
+
+      await fakeService.checkDatabaseRolePrivilege();
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      expect(logSpy.mock.calls[0][0]).toContain('Database role "omnigrc_app" verified');
+      expect(logSpy.mock.calls[0][0]).toContain('rolsuper=false, rolbypassrls=false');
+    });
+
+    it('runs startup pg_roles check against scratch Postgres when configured', async () => {
+      const dbUrl = process.env.DATABASE_URL || '';
+      if (!dbUrl.includes('127.0.0.1:55432')) {
+        return;
+      }
+
+      const prisma = new PrismaService();
+      const warnMessages: string[] = [];
+      const logMessages: string[] = [];
+      jest.spyOn((prisma as any).logger, 'warn').mockImplementation((msg: unknown) => {
+        warnMessages.push(String(msg));
+        process.stdout.write(`[PrismaService WARN] ${String(msg)}\n`);
+      });
+      jest.spyOn((prisma as any).logger, 'log').mockImplementation((msg: unknown) => {
+        logMessages.push(String(msg));
+        process.stdout.write(`[PrismaService LOG] ${String(msg)}\n`);
+      });
+
+      try {
+        await prisma.onModuleInit();
+        expect(warnMessages.length).toBe(1);
+        expect(warnMessages[0]).toContain('Database role "postgres"');
+        expect(warnMessages[0]).toContain('rolsuper=true, rolbypassrls=true');
+        expect(warnMessages[0]).toContain('Database row-level security is NOT enforced');
+
+        await prisma.$executeRawUnsafe('SET ROLE omnigrc_app');
+        await prisma.checkDatabaseRolePrivilege();
+        await prisma.$executeRawUnsafe('RESET ROLE');
+
+        expect(logMessages.some((m) => m.includes('Database role "omnigrc_app" verified'))).toBe(true);
+      } finally {
+        await prisma.onModuleDestroy();
+      }
     });
   });
 });

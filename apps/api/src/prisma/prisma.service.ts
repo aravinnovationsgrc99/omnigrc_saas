@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit, OnModuleDestroy, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, OnModuleDestroy, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { TenantContext } from '../tenant/tenant.context';
 
@@ -398,6 +398,8 @@ export async function tenantScopingMiddleware(params: any, next: (params: any) =
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(PrismaService.name);
+
   constructor() {
     super();
 
@@ -474,6 +476,39 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async onModuleInit() {
     await this.$connect();
+    await this.checkDatabaseRolePrivilege();
+  }
+
+  /**
+   * Verifies whether the active database connection role bypasses PostgreSQL
+   * Row-Level Security via SUPERUSER or BYPASSRLS and warns loudly if so.
+   * Never logs connection strings or credentials.
+   */
+  async checkDatabaseRolePrivilege(): Promise<void> {
+    try {
+      const rows = await this.$queryRaw<
+        Array<{ current_user: string; rolsuper: boolean; rolbypassrls: boolean }>
+      >`SELECT current_user::text AS current_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user`;
+
+      const row = rows?.[0];
+      if (!row) {
+        return;
+      }
+
+      if (row.rolsuper || row.rolbypassrls) {
+        this.logger.warn(
+          `[SECURITY WARNING] Database role "${row.current_user}" has privileged attributes (rolsuper=${row.rolsuper}, rolbypassrls=${row.rolbypassrls}). Database row-level security is NOT enforced for this connection. Use a restricted application role (e.g. omnigrc_app with NOSUPERUSER NOBYPASSRLS).`,
+        );
+      } else {
+        this.logger.log(
+          `Database role "${row.current_user}" verified: rolsuper=${row.rolsuper}, rolbypassrls=${row.rolbypassrls} (database row-level security enforced).`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Could not verify database role RLS privileges on startup: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+    }
   }
 
   async onModuleDestroy() {

@@ -9,6 +9,7 @@ import {
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { FrameworkEntitlementsService } from './framework-entitlements.service';
 import { ResourceAuthorizationService, ResourceAuthContext } from '../auth/resource-authorization.service';
 import { TenantContext } from '../tenant/tenant.context';
@@ -33,6 +34,7 @@ import {
   FrameworkReferenceType,
   EntitlementStatus,
   MappingStatus,
+  NotificationType,
   isEffectivelyApproved,
 } from '@omnigrc/shared';
 
@@ -135,6 +137,7 @@ export class FrameworksService {
     private readonly frameworkEntitlementsService: FrameworkEntitlementsService,
     @Optional() private readonly auditLogsService?: AuditLogsService,
     @Optional() private readonly resourceAuthService?: ResourceAuthorizationService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   private async resolveFrameworkByIdOrCode(idOrCode: string) {
@@ -1557,6 +1560,11 @@ export class FrameworksService {
           flaggedMappingsCount: analysis.totals.flagCount,
           carriedEntitlementsCount: createdEntitlements.length,
           affectedOrganizationIds: analysis.organizations.map((o) => o.organizationId),
+          affectedOrgStats: analysis.organizations.map((o) => ({
+            organizationId: o.organizationId,
+            repointCount: o.repointCount,
+            flagCount: o.flagCount,
+          })),
         };
       });
     });
@@ -1577,6 +1585,32 @@ export class FrameworksService {
       },
       operatorMeta,
     );
+
+    if (this.notificationsService && txResult.affectedOrgStats.length > 0) {
+      for (const orgStat of txResult.affectedOrgStats) {
+        try {
+          await TenantContext.run({ organizationId: orgStat.organizationId }, async () => {
+            const runNotify = () =>
+              this.notificationsService!.notify({
+                organizationId: orgStat.organizationId,
+                type: NotificationType.FRAMEWORK_VERSION_PUBLISHED,
+                message: `Framework ${fw.code} version ${txResult.publishedVersion.version} published: ${orgStat.repointCount} mapping(s) carried forward, ${orgStat.flagCount} mapping(s) flagged for review. Open /frameworks?tab=review-queue`,
+                entityType: 'FrameworkVersion',
+                entityId: txResult.publishedVersion.id,
+              });
+            if (typeof (this.prisma as any).runWithTenantTransaction === 'function') {
+              await (this.prisma as any).runWithTenantTransaction(orgStat.organizationId, runNotify);
+            } else {
+              await runNotify();
+            }
+          });
+        } catch (err) {
+          this.logger.warn(
+            `Failed to send publish notification for org ${orgStat.organizationId}: ${err instanceof Error ? err.message : 'unknown error'}`,
+          );
+        }
+      }
+    }
 
     return {
       publishedVersion: this.mapVersionDto(txResult.publishedVersion),

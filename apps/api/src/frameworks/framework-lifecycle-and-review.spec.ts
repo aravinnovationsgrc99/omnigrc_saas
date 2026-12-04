@@ -10,6 +10,7 @@ import {
   EntitlementStatus,
   FindingReviewStatus,
   MappingStatus,
+  NotificationType,
   Role,
   isEffectivelyApproved,
 } from '@omnigrc/shared';
@@ -22,6 +23,7 @@ import {
 } from './frameworks.service';
 import { FrameworkCoverageService } from './framework-coverage.service';
 import { FrameworkEntitlementsService } from './framework-entitlements.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   PlatformOperatorGuard,
   assertFrameworkOperatorSecretsConfigured,
@@ -1552,6 +1554,181 @@ describe('Framework Library Security, Lifecycle, Diff, Hardening & Review Queue'
         }),
       );
       expect(auditLogSpy.mock.calls[0][0].metadata.title).toBeUndefined();
+    });
+  });
+
+  describe('8. B3 Publish Notification Delivery (FRAMEWORK_VERSION_PUBLISHED)', () => {
+    it('notifies each affected organization admins after publishVersion commits with counts and review-queue link (no clause text)', async () => {
+      const notifySpy = jest.fn().mockResolvedValue(undefined);
+      let storedImpact: any = null;
+      const v1Refs = [
+        {
+          id: 'ref-v1-same',
+          identifier: 'A.5.1',
+          title: 'Policies for information security',
+          description: 'Sensitive confidential regulatory clause text v1',
+          normativeText: 'Shall define policies.',
+          type: FrameworkReferenceType.CONTROL,
+        },
+        {
+          id: 'ref-v1-changed',
+          identifier: 'A.5.2',
+          title: 'Information security roles',
+          description: 'Old clause text',
+          normativeText: 'Old normative text',
+          type: FrameworkReferenceType.CONTROL,
+        },
+      ];
+      const v2Refs = [
+        { ...v1Refs[0], id: 'ref-v2-same' },
+        {
+          id: 'ref-v2-changed',
+          identifier: 'A.5.2',
+          title: 'Information security roles',
+          description: 'Sensitive new clause text should never be in notification',
+          normativeText: 'New secret normative text',
+          type: FrameworkReferenceType.CONTROL,
+        },
+      ];
+
+      const txMock: any = {
+        frameworkVersion: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'ver-v2',
+            frameworkId: 'fw-iso',
+            version: '2026.2',
+            status: FrameworkVersionStatus.DRAFT,
+            framework: { id: 'fw-iso', code: FrameworkCode.ISO27001, name: 'ISO 27001' },
+            references: v2Refs,
+          }),
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'ver-v1',
+            frameworkId: 'fw-iso',
+            version: '2022',
+            status: FrameworkVersionStatus.ACTIVE,
+            references: v1Refs,
+          }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          update: jest.fn().mockResolvedValue({
+            id: 'ver-v2',
+            frameworkId: 'fw-iso',
+            version: '2026.2',
+            name: 'ISO 2026.2',
+            status: FrameworkVersionStatus.ACTIVE,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            _count: { references: 2 },
+          }),
+        },
+        frameworkVersionPublishImpact: {
+          findUnique: jest.fn().mockImplementation(async () => storedImpact),
+          upsert: jest.fn().mockImplementation(async ({ create }: any) => {
+            storedImpact = { ...create, previewedAt: new Date() };
+            return storedImpact;
+          }),
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+          update: jest.fn().mockResolvedValue({ id: 'imp-1', status: 'PUBLISHED' }),
+        },
+        controlFrameworkMapping: {
+          findMany: jest.fn().mockImplementation(async ({ where }: any) => {
+            const allRows = [
+              {
+                id: 'map-1',
+                controlId: 'ctrl-1',
+                frameworkReferenceId: 'ref-v1-same',
+                frameworkReference: { id: 'ref-v1-same', identifier: 'A.5.1' },
+                status: MappingStatus.APPROVED,
+                reviewedById: 'u-1',
+                reviewedAt: new Date(),
+                reviewReason: null,
+                reviewFlaggedAt: null,
+                control: { id: 'ctrl-1', organizationId: 'org-notify-1' },
+              },
+              {
+                id: 'map-2',
+                controlId: 'ctrl-2',
+                frameworkReferenceId: 'ref-v1-changed',
+                frameworkReference: { id: 'ref-v1-changed', identifier: 'A.5.2' },
+                status: MappingStatus.APPROVED,
+                reviewedById: 'u-1',
+                reviewedAt: new Date(),
+                reviewReason: null,
+                reviewFlaggedAt: null,
+                control: { id: 'ctrl-2', organizationId: 'org-notify-1' },
+              },
+            ];
+            if (where?.frameworkReferenceId?.in) {
+              return allRows.filter((r) => where.frameworkReferenceId.in.includes(r.frameworkReferenceId));
+            }
+            return [];
+          }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        organizationFrameworkEntitlement: {
+          findMany: jest.fn().mockImplementation(async ({ where }: any) => {
+            if (where?.versionId === 'ver-v1') {
+              return [
+                {
+                  id: 'ent-1',
+                  organizationId: 'org-notify-1',
+                  frameworkId: 'fw-iso',
+                  versionId: 'ver-v1',
+                  status: EntitlementStatus.ACTIVE,
+                  expiresAt: null,
+                  licenseId: 'lic-1',
+                },
+              ];
+            }
+            return [];
+          }),
+          create: jest.fn().mockResolvedValue({
+            id: 'ent-2',
+            organizationId: 'org-notify-1',
+            expiresAt: null,
+            licenseId: 'lic-1',
+            updatedAt: new Date(),
+          }),
+        },
+      };
+
+      const prismaMock: any = {
+        framework: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'fw-iso',
+            code: FrameworkCode.ISO27001,
+            name: 'ISO 27001',
+          }),
+        },
+        frameworkVersion: txMock.frameworkVersion,
+        frameworkVersionPublishImpact: txMock.frameworkVersionPublishImpact,
+        controlFrameworkMapping: txMock.controlFrameworkMapping,
+        organizationFrameworkEntitlement: txMock.organizationFrameworkEntitlement,
+        $transaction: jest.fn(async (fn: any) => fn(txMock)),
+      };
+
+      const service = new FrameworksService(
+        prismaMock,
+        {} as FrameworkEntitlementsService,
+        { log: jest.fn().mockResolvedValue(undefined) } as any,
+        undefined,
+        { notify: notifySpy } as unknown as NotificationsService,
+      );
+
+      await service.previewPublish('ver-v2', FrameworkCode.ISO27001, true);
+      await service.publishVersion(FrameworkCode.ISO27001, 'ver-v2', { carryEntitlements: true });
+
+      expect(notifySpy).toHaveBeenCalledTimes(1);
+      const callArg = notifySpy.mock.calls[0][0];
+      expect(callArg.organizationId).toBe('org-notify-1');
+      expect(callArg.type).toBe(NotificationType.FRAMEWORK_VERSION_PUBLISHED);
+      expect(callArg.entityType).toBe('FrameworkVersion');
+      expect(callArg.entityId).toBe('ver-v2');
+      expect(callArg.message).toContain('1 mapping(s) carried forward');
+      expect(callArg.message).toContain('1 mapping(s) flagged for review');
+      expect(callArg.message).toContain('/frameworks?tab=review-queue');
+      expect(callArg.message).not.toContain('Sensitive confidential');
+      expect(callArg.message).not.toContain('Sensitive new clause text');
+      expect(callArg.message).not.toContain('Shall define policies');
     });
   });
 });

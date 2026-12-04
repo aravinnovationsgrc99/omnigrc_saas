@@ -160,11 +160,11 @@ export const DEMO_CONTROLS: ControlDto[] = [
   },
 ];
 
-export const DEMO_FRAMEWORK_APIS = [
-  { id: 'fw-iso-27001', code: 'ISO27001', name: 'ISO/IEC 27001:2022 Information Security', clauseCount: 93 },
-  { id: 'fw-soc-2', code: 'SOC2', name: 'SOC 2 Type II AICPA Trust Services Criteria', clauseCount: 64 },
-  { id: 'fw-hipaa', code: 'HIPAA', name: 'Health Insurance Portability & Accountability Act (HIPAA)', clauseCount: 54 },
-  { id: 'fw-dpdp', code: 'DPDP', name: 'Digital Personal Data Protection Act (India DPDP 2023)', clauseCount: 44 },
-  { id: 'fw-gdpr', code: 'GDPR', name: 'General Data Protection Regulation (EU GDPR)', clauseCount: 99 },
-  { id: 'fw-iso-42001', code: 'ISO42001', name: 'ISO/IEC 42001:2023 Artificial Intelligence Management', clauseCount: 38 },
+export const DEMO_FRAMEWORK_APIS: Array<{ id: string; code: string; name: string; clauseCount?: number }> = [
+  { id: 'fw-iso-27001', code: 'ISO27001', name: 'ISO/IEC 27001:2022 Information Security' },
+  { id: 'fw-soc-2', code: 'SOC2', name: 'SOC 2 Type II AICPA Trust Services Criteria' },
+  { id: 'fw-hipaa', code: 'HIPAA', name: 'Health Insurance Portability & Accountability Act (HIPAA)' },
+  { id: 'fw-dpdp', code: 'DPDP', name: 'Digital Personal Data Protection Act (India DPDP 2023)' },
+  { id: 'fw-gdpr', code: 'GDPR', name: 'General Data Protection Regulation (EU GDPR)' },
+  { id: 'fw-iso-42001', code: 'ISO42001', name: 'ISO/IEC 42001:2023 Artificial Intelligence Management' },
 ];

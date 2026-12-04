@@ -113,6 +113,7 @@ export class NotificationsService {
         [NotificationType.DUE_DATE_REMINDER]: PriorityLevel.P2,
         [NotificationType.WEEKLY_DIGEST]: PriorityLevel.P3,
         [NotificationType.RISK_ESCALATION]: PriorityLevel.P1,
+        [NotificationType.FRAMEWORK_VERSION_PUBLISHED]: PriorityLevel.P1,
       };
       const priority = priorityMap[type] || PriorityLevel.P0;
 

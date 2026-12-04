@@ -38,16 +38,16 @@ export class LicenseSigningService {
       return key.replace(/\\n/g, '\n');
     }
 
-    const isProduction =
-      process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
+    const isDevOrTest =
+      process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
 
-    if (isProduction) {
+    if (!isDevOrTest) {
       this.logger.error(
         'SECURITY CRITICAL: CONTROL_PLANE_LICENSE_SIGNING_PRIVATE_KEY is not set. ' +
-          'Refusing to sign license artifacts in a production/staging environment without explicit signing key.',
+          'Refusing to sign license artifacts outside development/test without explicit signing key.',
       );
       throw new InternalServerErrorException(
-        'CONTROL_PLANE_LICENSE_SIGNING_PRIVATE_KEY is not configured for production/staging signing.',
+        'CONTROL_PLANE_LICENSE_SIGNING_PRIVATE_KEY is not configured for this environment.',
       );
     }
 

@@ -108,6 +108,7 @@ export function Topbar({
     if (et === 'VENDOR') return 'vendors';
     if (et === 'TASK' || et === 'COMPLIANCETASK') return 'board';
     if (et === 'CONTROL') return 'controls';
+    if (et === 'FRAMEWORKVERSION' || et === 'FRAMEWORK') return 'frameworks';
     if (et === 'APPROVAL' || et === 'APPROVALINSTANCE') return 'approvals';
     return null;
   };
@@ -137,6 +138,8 @@ export function Topbar({
         return { bg: '#EBF3FF', color: '#1E64D4', label: 'Digest' };
       case NotificationType.RISK_ESCALATION:
         return { bg: '#FEEFC3', color: '#B06000', label: 'Escalation' };
+      case NotificationType.FRAMEWORK_VERSION_PUBLISHED:
+        return { bg: '#E4F1F0', color: '#0C5A56', label: 'Framework Update' };
       default:
         return { bg: '#EDEFED', color: '#5B6672', label: 'System' };
     }

@@ -13,6 +13,7 @@ import { Plus, List, LayoutGrid, Search, X, ShieldAlert } from 'lucide-react';
 import { ComplianceScopeFilter } from '@/components/ui/compliance-scope-filter';
 import { RagStatusBadge, getRiskRag } from '@/components/ui/rag-status-badge';
 import { DEMO_RISKS } from '@/lib/demo-data';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 interface RiskListViewProps {
   initialAssetId?: string;
@@ -34,6 +35,7 @@ export function RiskListView({
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   // Tab State
   const [activeTab, setActiveTab] = useState<'list' | 'heatmap'>('list');
@@ -109,15 +111,29 @@ export function RiskListView({
       if (data && data.items && data.items.length > 0) {
         setRisks(data.items);
         setTotalCount(data.total);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         const fallback = filterDemoRisks();
         setRisks(fallback);
         setTotalCount(fallback.length);
+        setUsingSampleData(true);
+      } else {
+        setRisks([]);
+        setTotalCount(0);
+        setUsingSampleData(false);
       }
-    } catch {
-      const fallback = filterDemoRisks();
-      setRisks(fallback);
-      setTotalCount(fallback.length);
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        const fallback = filterDemoRisks();
+        setRisks(fallback);
+        setTotalCount(fallback.length);
+        setUsingSampleData(true);
+      } else {
+        setRisks([]);
+        setTotalCount(0);
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to load risks.');
+      }
     } finally {
       setLoading(false);
     }
@@ -179,7 +195,10 @@ export function RiskListView({
       {/* Header */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Risk Register</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Risk Register</h1>
+            {usingSampleData && <SampleDataBanner />}
+          </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Identify, assess likelihood × impact, track treatment plans, and accept organizational risks.
           </p>

@@ -27,6 +27,7 @@ import {
   Lock,
   ClipboardCheck,
 } from 'lucide-react';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 interface VersionItem {
   id: string;
@@ -35,10 +36,10 @@ interface VersionItem {
 }
 
 const DEMO_FRAMEWORKS: FrameworkItemDto[] = [
-  { id: 'fw-iso-27001', code: 'ISO27001', name: 'ISO/IEC 27001:2022 Information Security Management', clausesCount: 93, isSystem: true, version: '2022', createdAt: new Date().toISOString() },
-  { id: 'fw-soc-2', code: 'SOC2', name: 'SOC 2 Type II AICPA Trust Services Criteria', clausesCount: 64, isSystem: true, version: '2017', createdAt: new Date().toISOString() },
-  { id: 'fw-dpdp-2023', code: 'DPDP', name: 'Digital Personal Data Protection Act (India DPDP 2023)', clausesCount: 44, isSystem: true, version: '2023', createdAt: new Date().toISOString() },
-  { id: 'fw-hipaa', code: 'HIPAA', name: 'Health Insurance Portability and Accountability Act Security Rule', clausesCount: 54, isSystem: true, version: '2013', createdAt: new Date().toISOString() },
+  { id: 'fw-iso-27001', code: 'ISO27001', name: 'ISO/IEC 27001:2022 Information Security Management', clausesCount: 0, isSystem: true, version: '2022', createdAt: new Date().toISOString() },
+  { id: 'fw-soc-2', code: 'SOC2', name: 'SOC 2 Type II AICPA Trust Services Criteria', clausesCount: 0, isSystem: true, version: '2017', createdAt: new Date().toISOString() },
+  { id: 'fw-dpdp-2023', code: 'DPDP', name: 'Digital Personal Data Protection Act (India DPDP 2023)', clausesCount: 0, isSystem: true, version: '2023', createdAt: new Date().toISOString() },
+  { id: 'fw-hipaa', code: 'HIPAA', name: 'Health Insurance Portability and Accountability Act Security Rule', clausesCount: 0, isSystem: true, version: '2013', createdAt: new Date().toISOString() },
 ];
 
 const DEMO_COVERAGE_DATA: FrameworkCoverageResultDto = {
@@ -397,6 +398,7 @@ export function FrameworkCoverageView() {
   const [coverageData, setCoverageData] = useState<FrameworkCoverageResultDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -413,13 +415,26 @@ export function FrameworkCoverageView() {
       if (list && list.length > 0) {
         setFrameworks(list);
         setSelectedFrameworkId(list[0].id);
-      } else {
+      } else if (isStaticFallbackAllowed()) {
         setFrameworks(DEMO_FRAMEWORKS);
         setSelectedFrameworkId(DEMO_FRAMEWORKS[0].id);
+        setUsingSampleData(true);
+      } else {
+        setFrameworks([]);
+        setSelectedFrameworkId('');
+        setUsingSampleData(false);
       }
-    } catch {
-      setFrameworks(DEMO_FRAMEWORKS);
-      setSelectedFrameworkId(DEMO_FRAMEWORKS[0].id);
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        setFrameworks(DEMO_FRAMEWORKS);
+        setSelectedFrameworkId(DEMO_FRAMEWORKS[0].id);
+        setUsingSampleData(true);
+      } else {
+        setFrameworks([]);
+        setSelectedFrameworkId('');
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to load frameworks.');
+      }
     } finally {
       setLoading(false);
     }
@@ -459,11 +474,23 @@ export function FrameworkCoverageView() {
       const data = await apiRequest<FrameworkCoverageResultDto>(url);
       if (data && data.references && data.references.length > 0) {
         setCoverageData(data);
-      } else {
+        setUsingSampleData(false);
+      } else if (isStaticFallbackAllowed()) {
         setCoverageData(getDemoCoverage(fwId));
+        setUsingSampleData(true);
+      } else {
+        setCoverageData(data || null);
+        setUsingSampleData(false);
       }
-    } catch {
-      setCoverageData(getDemoCoverage(fwId));
+    } catch (err: any) {
+      if (isStaticFallbackAllowed()) {
+        setCoverageData(getDemoCoverage(fwId));
+        setUsingSampleData(true);
+      } else {
+        setCoverageData(null);
+        setUsingSampleData(false);
+        setError(err?.message || 'Unable to compute framework coverage.');
+      }
     } finally {
       setLoading(false);
     }
@@ -524,6 +551,7 @@ export function FrameworkCoverageView() {
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-6 h-6 text-teal-700" />
               <h2 className="text-xl font-bold text-slate-900">Framework Coverage & Gap Analysis</h2>
+              {usingSampleData && <SampleDataBanner />}
             </div>
             <p className="text-xs text-slate-600 mt-1">
               Real-time audit coverage measurement linking licensed framework references to controls, evidence, and approvals.
