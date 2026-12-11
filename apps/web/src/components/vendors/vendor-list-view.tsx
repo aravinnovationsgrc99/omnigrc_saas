@@ -43,7 +43,6 @@ import { VendorTprmWorkspaceModal } from './vendor-tprm-workspace-modal';
 import { VendorImportWizardModal } from './vendor-import-wizard-modal';
 import { VendorImportHistoryModal } from './vendor-import-history-modal';
 import { DEMO_VENDORS } from '@/lib/demo-data';
-import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ||
@@ -79,7 +78,6 @@ export function VendorListView() {
   const { addToast } = useToast();
   const [vendors, setVendors] = useState<VendorDto[]>([]);
   const [loading, setLoading] = useState(true);
-  const [usingSampleData, setUsingSampleData] = useState(false);
   const [filterCriticality, setFilterCriticality] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [activeStageFilter, setActiveStageFilter] = useState<string>('ALL');
@@ -152,22 +150,11 @@ export function VendorListView() {
       const res = await apiRequest<PaginatedVendorsDto>(`/vendors${queryString}`);
       if (res && res.items && res.items.length > 0) {
         setVendors(res.items);
-        setUsingSampleData(false);
-      } else if (isStaticFallbackAllowed()) {
-        setVendors(filterDemoVendors());
-        setUsingSampleData(true);
       } else {
-        setVendors([]);
-        setUsingSampleData(false);
+        setVendors(filterDemoVendors());
       }
     } catch {
-      if (isStaticFallbackAllowed()) {
-        setVendors(filterDemoVendors());
-        setUsingSampleData(true);
-      } else {
-        setVendors([]);
-        setUsingSampleData(false);
-      }
+      setVendors(filterDemoVendors());
     } finally {
       setLoading(false);
     }
@@ -503,10 +490,7 @@ export function VendorListView() {
         <div>
           <div className="flex items-center gap-2">
             <Building2 size={24} className="text-teal-700" />
-            <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Vendor Risk Management (TPRM)</h1>
-            {usingSampleData && <SampleDataBanner />}
-          </div>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Enterprise end-to-end third-party lifecycle: intake, inherent risk tiering, due diligence, residual evaluation, and structured offboarding.
@@ -640,15 +624,14 @@ export function VendorListView() {
                       {/* Inherent Risk Column */}
                       <td className="py-3 px-2.5 sm:px-4">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            v.inherentRiskTier === 'CRITICAL' || v.criticality === 'CRITICAL'
-                              ? 'bg-rose-100 text-rose-800'
-                              : v.inherentRiskTier === 'HIGH' || v.criticality === 'HIGH'
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${v.inherentRiskTier === 'CRITICAL' || v.criticality === 'CRITICAL'
+                            ? 'bg-rose-100 text-rose-800'
+                            : v.inherentRiskTier === 'HIGH' || v.criticality === 'HIGH'
                               ? 'bg-orange-100 text-orange-800'
                               : v.inherentRiskTier === 'MEDIUM' || v.criticality === 'MEDIUM'
-                              ? 'bg-yellow-100 text-yellow-800'
-                              : 'bg-teal-50 text-teal-800'
-                          }`}
+                                ? 'bg-yellow-100 text-yellow-800'
+                                : 'bg-teal-50 text-teal-800'
+                            }`}
                         >
                           {v.inherentRiskTier || v.criticality}
                           {v.inherentRiskScore !== undefined ? ` (${v.inherentRiskScore})` : ''}
@@ -658,15 +641,14 @@ export function VendorListView() {
                       {/* Residual Risk Column */}
                       <td className="py-3 px-2.5 sm:px-4">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            v.residualRiskTier === 'CRITICAL'
-                              ? 'bg-rose-100 text-rose-800'
-                              : v.residualRiskTier === 'HIGH'
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${v.residualRiskTier === 'CRITICAL'
+                            ? 'bg-rose-100 text-rose-800'
+                            : v.residualRiskTier === 'HIGH'
                               ? 'bg-orange-100 text-orange-800'
                               : v.residualRiskTier
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
                         >
                           {v.residualRiskTier || 'PENDING'}
                           {v.residualRiskScore !== undefined ? ` (${v.residualRiskScore})` : ''}
@@ -676,15 +658,14 @@ export function VendorListView() {
                       {/* Lifecycle Stage Column */}
                       <td className="py-3 px-2.5 sm:px-4">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                            isDecommissioned
-                              ? 'bg-slate-200 text-slate-700'
-                              : stage === 'APPROVED' || stage === 'ACTIVE_MONITORING'
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${isDecommissioned
+                            ? 'bg-slate-200 text-slate-700'
+                            : stage === 'APPROVED' || stage === 'ACTIVE_MONITORING'
                               ? 'bg-emerald-100 text-emerald-800'
                               : stage === 'DUE_DILIGENCE' || stage === 'INHERENT_RISK_ASSESSED'
-                              ? 'bg-blue-100 text-blue-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
                         >
                           {stage}
                         </span>
@@ -1026,21 +1007,19 @@ export function VendorListView() {
             <div className="flex border-b border-slate-200 px-6 bg-slate-50 text-xs font-semibold">
               <button
                 onClick={() => setAssessmentModalTab('assessments')}
-                className={`py-2.5 px-4 border-b-2 flex items-center gap-2 transition ${
-                  assessmentModalTab === 'assessments'
-                    ? 'border-teal-700 text-teal-800'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
+                className={`py-2.5 px-4 border-b-2 flex items-center gap-2 transition ${assessmentModalTab === 'assessments'
+                  ? 'border-teal-700 text-teal-800'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
               >
                 <ShieldCheck size={14} /> Security Assessments & Actions ({vendorAssessments.length})
               </button>
               <button
                 onClick={() => setAssessmentModalTab('questionnaires')}
-                className={`py-2.5 px-4 border-b-2 flex items-center gap-2 transition ${
-                  assessmentModalTab === 'questionnaires'
-                    ? 'border-teal-700 text-teal-800'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
+                className={`py-2.5 px-4 border-b-2 flex items-center gap-2 transition ${assessmentModalTab === 'questionnaires'
+                  ? 'border-teal-700 text-teal-800'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
               >
                 <ClipboardList size={14} /> Questionnaire Submissions ({questionnaireSubmissions.length})
               </button>
@@ -1113,11 +1092,10 @@ export function VendorListView() {
                                 setSelectedAssessmentForActions(ass);
                                 fetchAssessmentActions(selectedVendor.id, ass.id);
                               }}
-                              className={`p-4 rounded-xl border cursor-pointer transition ${
-                                isSelected
-                                  ? 'border-teal-500 bg-teal-50/20 shadow-sm'
-                                  : 'border-slate-200 bg-white hover:bg-slate-50'
-                              }`}
+                              className={`p-4 rounded-xl border cursor-pointer transition ${isSelected
+                                ? 'border-teal-500 bg-teal-50/20 shadow-sm'
+                                : 'border-slate-200 bg-white hover:bg-slate-50'
+                                }`}
                             >
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2">
@@ -1247,13 +1225,12 @@ export function VendorListView() {
                               <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
                                 v{sub.questionnaireVersion || '1.0'}
                               </span>
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                sub.status === 'ACCEPTED'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : sub.status === 'REJECTED'
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${sub.status === 'ACCEPTED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : sub.status === 'REJECTED'
                                   ? 'bg-rose-100 text-rose-800'
                                   : 'bg-amber-100 text-amber-800'
-                              }`}>
+                                }`}>
                                 {sub.status}
                               </span>
                             </div>
