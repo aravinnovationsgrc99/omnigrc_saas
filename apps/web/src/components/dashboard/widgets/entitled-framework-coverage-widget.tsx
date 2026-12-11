@@ -47,16 +47,16 @@ export function EntitledFrameworkCoverageWidget({
 
   if (!metrics || metrics.length === 0) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs flex flex-col justify-between h-full">
-        <div>
-          <div className="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
-            <div className="flex items-center gap-2.5">
+      <div className="w-full min-w-0 bg-white border border-slate-200 rounded-xl p-5 shadow-2xs flex flex-col justify-between h-full overflow-hidden">
+        <div className="min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-3 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div className="p-2 bg-slate-100 border border-slate-200 rounded-lg text-slate-600 shrink-0">
                 <Lock size={18} />
               </div>
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900">Entitled Framework Coverage</h3>
-                <p className="text-xs text-slate-500">Licensed framework compliance posture</p>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 truncate">Entitled Framework Coverage</h3>
+                <p className="text-xs text-slate-500 truncate">Licensed framework compliance posture</p>
               </div>
             </div>
             <button
@@ -77,16 +77,16 @@ export function EntitledFrameworkCoverageWidget({
   }
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs hover:shadow-md transition-shadow flex flex-col justify-between h-full">
-      <div>
-        <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
+    <div className="w-full min-w-0 bg-white border border-slate-200 rounded-xl p-5 shadow-2xs hover:shadow-md transition-shadow flex flex-col justify-between h-full overflow-hidden">
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="p-2 bg-teal-50 border border-teal-100 rounded-lg text-teal-600 shrink-0">
               <Layers size={18} />
             </div>
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">Entitled Framework Coverage</h3>
-              <p className="text-xs text-slate-500">Authoritative coverage for licensed frameworks</p>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900 truncate">Entitled Framework Coverage</h3>
+              <p className="text-xs text-slate-500 truncate">Authoritative coverage for licensed frameworks</p>
             </div>
           </div>
           <button
@@ -119,19 +119,19 @@ export function EntitledFrameworkCoverageWidget({
 
       {/* Controls Coverage Breakdown */}
       {controls && (
-        <div className="pt-3 border-t border-slate-100">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium mb-2">
-            <span>Control Reference Coverage</span>
-            <span className="text-teal-700 font-bold omni-mono">{controls.coveragePercentage}% Overall</span>
+        <div className="pt-3 border-t border-slate-100 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-medium mb-2">
+            <span className="truncate">Control Reference Coverage</span>
+            <span className="text-teal-700 font-bold omni-mono shrink-0">{controls.coveragePercentage}% Overall</span>
           </div>
 
           <div className="grid grid-cols-3 gap-2">
             <div
               onClick={() => onNavigateToView?.('controls')}
-              className="bg-emerald-50/50 p-2.5 rounded-lg border border-emerald-100/60 hover:bg-emerald-100/50 transition-colors cursor-pointer"
+              className="min-w-0 bg-emerald-50/50 p-2 rounded-lg border border-emerald-100/60 hover:bg-emerald-100/50 transition-colors cursor-pointer"
             >
-              <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                <ShieldCheck size={12} /> Covered
+              <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-700 truncate">
+                <ShieldCheck size={12} className="shrink-0" /> <span className="truncate">Covered</span>
               </div>
               <div className="text-base font-bold text-emerald-900 mt-1 omni-mono">
                 <AnimatedCountUp value={controls.covered} />
@@ -140,10 +140,10 @@ export function EntitledFrameworkCoverageWidget({
 
             <div
               onClick={() => onNavigateToView?.('controls')}
-              className="bg-amber-50/50 p-2.5 rounded-lg border border-amber-100/60 hover:bg-amber-100/50 transition-colors cursor-pointer"
+              className="min-w-0 bg-amber-50/50 p-2 rounded-lg border border-amber-100/60 hover:bg-amber-100/50 transition-colors cursor-pointer"
             >
-              <div className="flex items-center gap-1 text-[11px] font-medium text-amber-700">
-                <HelpCircle size={12} /> Partial
+              <div className="flex items-center gap-1 text-[11px] font-medium text-amber-700 truncate">
+                <HelpCircle size={12} className="shrink-0" /> <span className="truncate">Partial</span>
               </div>
               <div className="text-base font-bold text-amber-900 mt-1 omni-mono">
                 <AnimatedCountUp value={controls.partial} />
@@ -152,10 +152,10 @@ export function EntitledFrameworkCoverageWidget({
 
             <div
               onClick={() => onNavigateToView?.('controls')}
-              className="bg-rose-50/50 p-2.5 rounded-lg border border-rose-100/60 hover:bg-rose-100/50 transition-colors cursor-pointer"
+              className="min-w-0 bg-rose-50/50 p-2 rounded-lg border border-rose-100/60 hover:bg-rose-100/50 transition-colors cursor-pointer"
             >
-              <div className="flex items-center gap-1 text-[11px] font-medium text-rose-700">
-                <AlertCircle size={12} /> Uncovered
+              <div className="flex items-center gap-1 text-[11px] font-medium text-rose-700 truncate">
+                <AlertCircle size={12} className="shrink-0" /> <span className="truncate">Uncovered</span>
               </div>
               <div className="text-base font-bold text-rose-900 mt-1 omni-mono">
                 <AnimatedCountUp value={controls.notCovered} />

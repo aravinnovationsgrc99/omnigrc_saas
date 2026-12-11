@@ -54,6 +54,37 @@ export class AuthService {
     private readonly effectiveResolver: EffectiveServiceStateResolver,
   ) {}
 
+  private async lookupOrgIdForAuth(sql: string, param: string): Promise<string | null> {
+    const queryRaw = (this.prisma as any)?.$queryRawUnsafe;
+    if (typeof queryRaw !== 'function') {
+      return null;
+    }
+    try {
+      const rows = (await queryRaw.call(this.prisma, sql, param)) as Array<{
+        organizationId?: string | null;
+      }>;
+      return rows?.[0]?.organizationId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async runInResolvedOrgOrSystem<T>(
+    organizationId: string | null,
+    callback: () => Promise<T>,
+  ): Promise<T> {
+    if (!organizationId) {
+      return TenantContext.runSystemContext(callback);
+    }
+    return TenantContext.run({ organizationId }, () => {
+      const withTx = (this.prisma as any)?.withTenantTransaction;
+      if (typeof withTx === 'function') {
+        return withTx.call(this.prisma, callback);
+      }
+      return callback();
+    });
+  }
+
   async register(dto: RegisterDto): Promise<AuthResponseDto> {
     throw new ForbiddenException({
       statusCode: 403,
@@ -64,9 +95,14 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<AuthResponseDto> {
-    return TenantContext.runSystemContext(async () => {
+    const normalizedEmail = dto.email.toLowerCase().trim();
+    const resolvedOrgId = await this.lookupOrgIdForAuth(
+      'SELECT public.lookup_user_org_for_login($1) AS "organizationId"',
+      normalizedEmail,
+    );
+    return this.runInResolvedOrgOrSystem(resolvedOrgId, async () => {
       const user = await this.prisma.user.findUnique({
-        where: { email: dto.email.toLowerCase().trim() },
+        where: { email: normalizedEmail },
         include: { organization: true },
       });
 
@@ -189,12 +225,17 @@ export class AuthService {
   }
 
   async refreshToken(refreshTokenStr: string): Promise<{ accessToken: string; refreshToken: string }> {
-    return TenantContext.runSystemContext(async () => {
-      try {
-        const payload = this.jwtService.verify(refreshTokenStr, {
-          secret: getRequiredSecret('JWT_REFRESH_SECRET'),
-        });
+    try {
+      const payload = this.jwtService.verify(refreshTokenStr, {
+        secret: getRequiredSecret('JWT_REFRESH_SECRET'),
+      });
 
+      const resolvedOrgId = await this.lookupOrgIdForAuth(
+        'SELECT public.lookup_user_org_for_refresh($1) AS "organizationId"',
+        payload.sub,
+      );
+
+      return await this.runInResolvedOrgOrSystem(resolvedOrgId, async () => {
         const user = await this.prisma.user.findUnique({
           where: { id: payload.sub },
         });
@@ -204,10 +245,10 @@ export class AuthService {
         }
 
         return this.generateTokens(user.id, user.email, user.organizationId, user.role);
-      } catch {
-        throw new UnauthorizedException('Invalid or expired refresh token');
-      }
-    });
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
   }
 
   async getMe(userId: string): Promise<AuthResponseDto> {
@@ -494,13 +535,17 @@ export class AuthService {
   }
 
   async validateInvitation(rawToken: string): Promise<ValidateInvitationResponseDto> {
-    return TenantContext.runSystemContext(async () => {
-      if (!rawToken || rawToken.trim() === '') {
-        return { valid: false, reason: 'Invitation token is missing' };
-      }
+    if (!rawToken || rawToken.trim() === '') {
+      return { valid: false, reason: 'Invitation token is missing' };
+    }
 
-      const tokenHash = crypto.createHash('sha256').update(rawToken.trim()).digest('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken.trim()).digest('hex');
+    const resolvedOrgId = await this.lookupOrgIdForAuth(
+      'SELECT public.lookup_invitation_org_for_token($1) AS "organizationId"',
+      tokenHash,
+    );
 
+    return this.runInResolvedOrgOrSystem(resolvedOrgId, async () => {
       const invitation = await this.prisma.invitation.findUnique({
         where: { tokenHash },
         include: { organization: true },
@@ -533,12 +578,17 @@ export class AuthService {
   }
 
   async acceptInvitation(dto: AcceptInvitationDto): Promise<AuthResponseDto> {
-    return TenantContext.runSystemContext(async () => {
-      if (!dto.token || dto.token.trim() === '') {
-        throw new BadRequestException('Invitation token is required');
-      }
+    if (!dto.token || dto.token.trim() === '') {
+      throw new BadRequestException('Invitation token is required');
+    }
 
-      const tokenHash = crypto.createHash('sha256').update(dto.token.trim()).digest('hex');
+    const tokenHash = crypto.createHash('sha256').update(dto.token.trim()).digest('hex');
+    const resolvedOrgId = await this.lookupOrgIdForAuth(
+      'SELECT public.lookup_invitation_org_for_token($1) AS "organizationId"',
+      tokenHash,
+    );
+
+    return this.runInResolvedOrgOrSystem(resolvedOrgId, async () => {
       const now = new Date();
 
       // 100% Atomic Transaction: User creation/lookup & invitation acceptance run in a single DB transaction

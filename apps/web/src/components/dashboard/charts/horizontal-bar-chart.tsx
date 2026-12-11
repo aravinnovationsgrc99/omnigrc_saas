@@ -39,7 +39,7 @@ export function HorizontalBarChart({
   }
 
   return (
-    <div className="w-full space-y-2.5">
+    <div className="w-full min-w-0 space-y-2.5">
       {title && <h4 className="text-xs font-semibold text-slate-700">{title}</h4>}
 
       <div className="space-y-2">
@@ -53,18 +53,20 @@ export function HorizontalBarChart({
               : 0;
 
           return (
-            <div key={item.key} className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-1.5 truncate pr-2">
+            <div key={item.key} className="space-y-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 min-w-0 text-xs">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
-                  <span className="font-medium text-slate-800 truncate">{item.label}</span>
+                  <span className="font-medium text-slate-800 truncate min-w-0" title={item.label}>
+                    {item.label}
+                  </span>
                   {item.badgeText && (
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-semibold border border-slate-200">
+                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-semibold border border-slate-200 shrink-0 whitespace-nowrap">
                       {item.badgeText}
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <span className="font-bold text-slate-900 omni-mono">{item.value}</span>
                   {showPercentage && (
                     <span className="text-[11px] text-slate-500 w-9 text-right font-medium">

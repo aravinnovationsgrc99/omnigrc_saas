@@ -844,4 +844,48 @@ describe('AuthService', () => {
       expect(result.accessToken).toBeDefined();
     });
   });
+
+  describe('Pre-Tenant Auth Org Resolution under RLS', () => {
+    it('resolves organizationId before querying users and executes login inside withTenantTransaction', async () => {
+      const passwordHash = await bcrypt.hash('Pass@1234', 4);
+      const txActiveOrgIds: Array<string | undefined> = [];
+      prisma.$queryRawUnsafe = jest.fn().mockResolvedValue([{ organizationId: 'org-meridian' }]);
+      prisma.withTenantTransaction = jest.fn(async (cb: any) => {
+        const { TenantContext } = require('../tenant/tenant.context');
+        txActiveOrgIds.push(TenantContext.getOrganizationId());
+        return cb();
+      });
+      prisma.user.findUnique.mockResolvedValue({
+        id: 'usr-1',
+        organizationId: 'org-meridian',
+        name: 'Meridian Admin',
+        email: 'admin@meridian.com',
+        passwordHash,
+        role: Role.ADMIN,
+        emailNotifications: true,
+        passwordSetupRequired: false,
+        createdAt: new Date(),
+        organization: {
+          id: 'org-meridian',
+          name: 'Meridian Health Pvt. Ltd.',
+          type: OrgType.STANDALONE,
+          parentOrganizationId: null,
+          primaryRegion: 'IN',
+          primaryFramework: 'ISO27001',
+          onboardingCompleted: true,
+          createdAt: new Date(),
+        },
+      });
+
+      const res = await service.login({ email: 'Admin@Meridian.com', password: 'Pass@1234' });
+
+      expect(prisma.$queryRawUnsafe).toHaveBeenCalledWith(
+        'SELECT public.lookup_user_org_for_login($1) AS "organizationId"',
+        'admin@meridian.com',
+      );
+      expect(prisma.withTenantTransaction).toHaveBeenCalledTimes(1);
+      expect(txActiveOrgIds).toEqual(['org-meridian']);
+      expect(res.user.organizationId).toBe('org-meridian');
+    });
+  });
 });

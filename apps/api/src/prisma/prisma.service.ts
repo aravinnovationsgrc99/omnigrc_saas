@@ -121,6 +121,10 @@ export const TENANT_SCOPED_MODELS = [
   ...Object.keys(CHILD_TENANT_MODELS),
 ];
 
+const TENANT_SCOPED_DELEGATE_NAMES = new Set(
+  TENANT_SCOPED_MODELS.map((m) => m.charAt(0).toLowerCase() + m.slice(1)),
+);
+
 export async function tenantScopingMiddleware(params: any, next: (params: any) => Promise<any>) {
   if (params.model && SYSTEM_ONLY_MODELS.includes(params.model)) {
     if (!TenantContext.isSystemContext()) {
@@ -422,7 +426,32 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
             return tx[prop].bind(tx);
           }
         }
-        return Reflect.get(target, prop, receiver);
+        const value = Reflect.get(target, prop, receiver);
+        if (
+          !tx &&
+          typeof prop === 'string' &&
+          !prop.startsWith('$') &&
+          TENANT_SCOPED_DELEGATE_NAMES.has(prop) &&
+          value &&
+          typeof value === 'object'
+        ) {
+          const orgId = TenantContext.getOrganizationId();
+          if (orgId && !TenantContext.isSystemContext()) {
+            return new Proxy(value, {
+              get(delegateTarget, methodProp, delegateReceiver) {
+                const method = Reflect.get(delegateTarget, methodProp, delegateReceiver);
+                if (typeof method !== 'function' || typeof methodProp !== 'string') {
+                  return method;
+                }
+                return (...args: any[]) =>
+                  receiver.withTenantTransaction((innerTx: any) =>
+                    innerTx[prop][methodProp](...args),
+                  );
+              },
+            });
+          }
+        }
+        return value;
       },
     });
   }

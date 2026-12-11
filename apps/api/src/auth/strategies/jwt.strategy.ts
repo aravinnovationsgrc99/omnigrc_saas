@@ -3,6 +3,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { JwtPayload, getRequiredSecret } from '@omnigrc/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TenantContext } from '../../tenant/tenant.context';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -16,9 +17,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   async validate(payload: JwtPayload) {
     const homeOrgId = payload.actingViaMsspId || payload.organizationId;
-    const user = await this.prisma.user.findFirst({
-      where: { id: payload.sub, organizationId: homeOrgId },
-    });
+    const user = await TenantContext.run(
+      { organizationId: homeOrgId, userId: payload.sub, role: payload.role },
+      () =>
+        this.prisma.user.findFirst({
+          where: { id: payload.sub, organizationId: homeOrgId },
+        }),
+    );
 
     if (!user) {
       throw new UnauthorizedException('User no longer exists');
@@ -48,37 +53,48 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       actingViaMsspId = payload.actingViaMsspId;
     }
 
-    // Live OrganizationMembership validation to ensure revoked/suspended memberships lose operational access immediately
-    let effectiveRole = user.role;
-    const membership = await this.prisma.organizationMembership.findUnique({
-      where: {
-        organizationId_userId: {
-          organizationId: effectiveOrgId,
-          userId: user.id,
-        },
+    // Live OrganizationMembership & control state checks scoped to effectiveOrgId
+    const { effectiveRole, controlProjection } = await TenantContext.run(
+      {
+        organizationId: effectiveOrgId,
+        userId: user.id,
+        role: user.role,
+        actingViaMsspId,
       },
-      select: { status: true, role: true },
-    });
-
-    if (membership) {
-      if (membership.status !== 'ACTIVE') {
-        throw new UnauthorizedException({
-          statusCode: 401,
-          message: 'Organization membership has been suspended or revoked.',
-          code: 'PRODUCT_ACCESS_REVOKED',
-          status: membership.status,
+      async () => {
+        let resolvedRole = user.role;
+        const membership = await this.prisma.organizationMembership.findUnique({
+          where: {
+            organizationId_userId: {
+              organizationId: effectiveOrgId,
+              userId: user.id,
+            },
+          },
+          select: { status: true, role: true },
         });
-      }
-      if (membership.role) {
-        effectiveRole = membership.role as any;
-      }
-    }
 
-    // Live OrganizationControlState projection check
-    const controlProjection = await this.prisma.organizationControlStateProjection.findUnique({
-      where: { organizationId: effectiveOrgId },
-      select: { state: true },
-    });
+        if (membership) {
+          if (membership.status !== 'ACTIVE') {
+            throw new UnauthorizedException({
+              statusCode: 401,
+              message: 'Organization membership has been suspended or revoked.',
+              code: 'PRODUCT_ACCESS_REVOKED',
+              status: membership.status,
+            });
+          }
+          if (membership.role) {
+            resolvedRole = membership.role as any;
+          }
+        }
+
+        const projection = await this.prisma.organizationControlStateProjection.findUnique({
+          where: { organizationId: effectiveOrgId },
+          select: { state: true },
+        });
+
+        return { effectiveRole: resolvedRole, controlProjection: projection };
+      },
+    );
 
     if (controlProjection) {
       if (controlProjection.state === 'DISABLED' || controlProjection.state === 'DECOMMISSIONED') {

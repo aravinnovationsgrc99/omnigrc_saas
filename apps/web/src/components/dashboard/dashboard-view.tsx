@@ -221,7 +221,7 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
       {metrics && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
           {visibleWidgets.map((w) => (
-            <div key={w.id} className="w-full flex">
+            <div key={w.id} className="w-full min-w-0 flex">
               {renderWidget(w.id)}
             </div>
           ))}
