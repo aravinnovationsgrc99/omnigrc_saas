@@ -63,7 +63,7 @@ Audit date: 2026-11-16. This is a source-level and targeted-runtime audit. It de
 - The key is consumed on the server by `GeminiProvider`; no frontend environment usage was found.
 - A single controlled request (`Return exactly: OMNIGRC_GEMINI_OK`) was sent with no organization data. Google returned HTTP 403 indicating a free-tier/billing restriction. Therefore authentication/billing is **BLOCKED BY CONFIGURATION**, despite a configured local key.
 - The provider initializes once, has 8–10 second timeouts and a circuit breaker, and does not retry requests automatically.
-- The configured model is `gemini-2.5-flash-lite`, verified by a successful controlled server-side smoke test.
+- The configured default model in code is `gemini-2.5-flash-lite` (overrideable via `GEMINI_MODEL`).
 
 ### AI test matrix
 

@@ -30,6 +30,21 @@ services:
       timeout: 5s
       retries: 5
 
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: omnigrc-api:v1.0.0
+    container_name: omnigrc-migrate
+    restart: "no"
+    entrypoint: ["npx", "prisma", "migrate", "deploy", "--schema=/app/apps/api/prisma/schema.prisma"]
+    environment:
+      DATABASE_URL: ${DIRECT_URL:?DIRECT_URL is required}
+      DIRECT_URL: ${DIRECT_URL:?DIRECT_URL is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     build:
       context: .
@@ -49,6 +64,8 @@ services:
       LICENSE_VERIFICATION_KEY_ID: ${LICENSE_VERIFICATION_KEY_ID}
       REGISTRATION_SECRET: ${REGISTRATION_SECRET}
       CONTROL_PLANE_URL: ${CONTROL_PLANE_URL:-https://control-plane.omnigrc.co}
+      CONTROL_PLANE_PROVISIONING_SECRET: ${CONTROL_PLANE_PROVISIONING_SECRET:-}
+      CONTROL_PLANE_M2M_SECRET: ${CONTROL_PLANE_M2M_SECRET:-}
       AI_ENABLED: ${AI_ENABLED:-true}
       DOC_INTELLIGENCE_EXTERNAL_AI: ${DOC_INTELLIGENCE_EXTERNAL_AI:-true}
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
@@ -66,6 +83,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   web:
     build:
@@ -74,6 +93,8 @@ services:
     image: omnigrc-web:v1.0.0
     container_name: omnigrc-web
     restart: unless-stopped
+    environment:
+      HOSTNAME: 0.0.0.0
     depends_on:
       - api
     healthcheck:

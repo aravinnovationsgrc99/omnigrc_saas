@@ -5,17 +5,22 @@ import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as request from 'supertest';
-import { FrameworkCode, MappingStatus, ModelTier } from '@omnigrc/shared';
+import { FrameworkCode, MappingStatus, ModelTier, generateDevSignedLicenseArtifact } from '@omnigrc/shared';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { TenantContext } from '../src/tenant/tenant.context';
 import { FrameworksService } from '../src/frameworks/frameworks.service';
-import { importNistFrameworks } from '../../../scripts/import-nist';
+import { FrameworkEntitlementsService } from '../src/frameworks/framework-entitlements.service';
+import { LicenseVerificationService } from '../src/license-verification/license-verification.service';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { importNistFrameworks } = require(path.resolve(__dirname, '../../../scripts/import-nist'));
 
 describe('NIST Enablement E2E (Real Local Postgres)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let frameworksService: FrameworksService;
+  let entitlementsService: FrameworkEntitlementsService;
+  let licenseVerificationService: LicenseVerificationService;
   let demoOrgId: string;
   let demoUserId: string;
   let demoControlId: string;
@@ -31,6 +36,8 @@ describe('NIST Enablement E2E (Real Local Postgres)', () => {
 
     prisma = app.get(PrismaService);
     frameworksService = app.get(FrameworksService);
+    entitlementsService = app.get(FrameworkEntitlementsService);
+    licenseVerificationService = app.get(LicenseVerificationService);
     const jwtService = app.get(JwtService);
 
     await TenantContext.runSystemContext(async () => {
@@ -98,6 +105,36 @@ describe('NIST Enablement E2E (Real Local Postgres)', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }, 60000);
+
+  it('signed license carrying NIST_800_53 and NIST_AI_RMF reconciles to entitlements', async () => {
+    const artifact = generateDevSignedLicenseArtifact({
+      organizationId: demoOrgId,
+      licenseId: 'lic-nist-e2e-test',
+      entitlements: [
+        { code: 'FRAMEWORK_ISO27001', name: 'ISO 27001', enabled: true },
+        { code: 'FRAMEWORK_SOC2', name: 'SOC 2', enabled: true },
+        { code: 'FRAMEWORK_HIPAA', name: 'HIPAA', enabled: true },
+        { code: 'FRAMEWORK_NIST_800_53', name: 'NIST SP 800-53', enabled: true },
+        { code: 'FRAMEWORK_NIST_AI_RMF', name: 'NIST AI RMF', enabled: true },
+      ],
+    });
+    const verified = licenseVerificationService.verifyArtifact(artifact);
+    expect(verified.valid).toBe(true);
+
+    await TenantContext.runSystemContext(async () => {
+      await entitlementsService.reconcileSignedLicenseEntitlements(
+        demoOrgId,
+        artifact.payload.entitlements,
+        artifact.payload.expiresAt,
+        artifact.payload.licenseId,
+      );
+      const entitledIds = await entitlementsService.getEntitledFrameworkIds(demoOrgId);
+      const nist80053 = await prisma.framework.findUniqueOrThrow({ where: { code: FrameworkCode.NIST_800_53 } });
+      const nistAiRmf = await prisma.framework.findUniqueOrThrow({ where: { code: FrameworkCode.NIST_AI_RMF } });
+      expect(entitledIds).toContain(nist80053.id);
+      expect(entitledIds).toContain(nistAiRmf.id);
+    });
+  });
 
   it.each([
     { code: FrameworkCode.NIST_800_53, minClauses: 1000 },

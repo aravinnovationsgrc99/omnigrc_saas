@@ -51,8 +51,8 @@ export class AiRouterService {
   }> {
     const { organizationId, actorId, controlId, controlName, controlDescription, candidates } = params;
 
-    const targetTier = this.classifyTier(controlName, controlDescription);
-    this.logger.log(`Tier classification for Control "${controlName}": ${targetTier}`);
+    const targetTier = ModelTier.TIER_1;
+    this.logger.log(`Routing Control "${controlName}" (${targetTier})`);
 
     let provider: AiProvider;
     let isFallback = false;

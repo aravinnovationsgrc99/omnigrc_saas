@@ -1,5 +1,6 @@
 # Stage 1: Build stage
 FROM node:24-alpine AS builder
+RUN apk add --no-cache openssl
 WORKDIR /app
 
 # Copy package manifests for layer caching
@@ -24,6 +25,7 @@ RUN npm prune --production && npm install --no-save prisma@5.22.0
 
 # Stage 2: Production runner stage (No source code / tests / .git)
 FROM node:24-alpine AS runner
+RUN apk add --no-cache openssl
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -44,7 +46,7 @@ COPY --from=builder /app/apps/api/docker-entrypoint.sh ./apps/api/docker-entrypo
 # Copy production node_modules
 COPY --from=builder /app/node_modules ./node_modules
 
-RUN chmod +x /app/apps/api/docker-entrypoint.sh
+RUN chmod +x /app/apps/api/docker-entrypoint.sh && mkdir -p /app/uploads/evidence && chown -R node:node /app/uploads
 
 USER node
 
