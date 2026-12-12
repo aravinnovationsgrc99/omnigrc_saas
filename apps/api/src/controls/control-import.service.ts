@@ -14,6 +14,7 @@ import {
   PersistImportedControlsDto,
   PersistImportedControlsResponseDto,
   MappingStatus,
+  isWithdrawnFrameworkReference,
 } from '@omnigrc/shared';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -155,7 +156,7 @@ export class ControlImportService {
       whereRef.frameworkVersion = { frameworkId };
     }
 
-    const candidateRefs = await this.prisma.frameworkReference.findMany({
+    const rawCandidateRefs = await this.prisma.frameworkReference.findMany({
       where: whereRef,
       include: {
         frameworkVersion: {
@@ -164,6 +165,7 @@ export class ControlImportService {
       },
       take: 120,
     });
+    const candidateRefs = rawCandidateRefs.filter((r) => !isWithdrawnFrameworkReference(r));
 
     const candidateClauses: CandidateClause[] = candidateRefs.map((r) => ({
       id: r.id,

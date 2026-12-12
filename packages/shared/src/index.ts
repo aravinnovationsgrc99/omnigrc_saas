@@ -119,7 +119,16 @@ export enum PodRegion {
   UAE = "UAE",
 }
 
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+export function isWithdrawnFrameworkReference(ref: {
+  title?: string | null;
+  description?: string | null;
+  normativeText?: string | null;
+}): boolean {
+  const combined = `${ref.title || ''} ${ref.description || ''} ${ref.normativeText || ''}`.toLowerCase();
+  return combined.includes('withdrawn');
+}
 
 export enum PodStatus {
   ACTIVE = "ACTIVE",

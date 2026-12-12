@@ -98,6 +98,7 @@ export function FrameworkLibraryView() {
   // Filters & Search
   const [searchClause, setSearchClause] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [includeWithdrawn, setIncludeWithdrawn] = useState(false);
 
   // Mapping Review Queue state
   const [reviewQueue, setReviewQueue] = useState<MappingReviewQueueItemDto[]>([]);
@@ -193,12 +194,12 @@ export function FrameworkLibraryView() {
     }
   };
 
-  const loadVersionClauses = async (frameworkIdOrCode: string, versionId: string) => {
+  const loadVersionClauses = async (frameworkIdOrCode: string, versionId: string, showWithdrawn = includeWithdrawn) => {
     setLoadingClauses(true);
     setClausesError(null);
     try {
       const data = await apiRequest<FrameworkReferenceDto[]>(
-        `/frameworks/${frameworkIdOrCode}/versions/${versionId}/clauses`,
+        `/frameworks/${frameworkIdOrCode}/versions/${versionId}/clauses?includeWithdrawn=${showWithdrawn ? 'true' : 'false'}`,
       );
       if (data && data.length > 0) {
         setClauses(data);
@@ -665,6 +666,22 @@ export function FrameworkLibraryView() {
                       </select>
                     </div>
                   )}
+
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer shrink-0 select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeWithdrawn}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setIncludeWithdrawn(next);
+                        if (selectedFramework && selectedVersionId) {
+                          loadVersionClauses(selectedFramework.id, selectedVersionId, next);
+                        }
+                      }}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    Include withdrawn
+                  </label>
                 </div>
 
                 {/* Source and freshness panel */}
@@ -865,6 +882,22 @@ export function FrameworkLibraryView() {
                       </select>
                     </div>
                   )}
+
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer shrink-0 select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeWithdrawn}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setIncludeWithdrawn(next);
+                        if (selectedFramework && selectedVersionId) {
+                          loadVersionClauses(selectedFramework.id, selectedVersionId, next);
+                        }
+                      }}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    Include withdrawn
+                  </label>
                 </div>
 
                 {/* Clauses List */}

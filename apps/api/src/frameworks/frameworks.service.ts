@@ -18,6 +18,7 @@ import {
   FrameworkClauseItemDto,
   FrameworkVersionDto,
   CustomFrameworkImportDto,
+  isWithdrawnFrameworkReference,
   CreateDraftFrameworkVersionDto,
   FrameworkVersionDiffDto,
   FrameworkVersionDiffItemDto,
@@ -354,7 +355,7 @@ export class FrameworksService {
     organizationId: string,
     frameworkIdOrCode: string,
     versionId: string,
-    options?: { search?: string; type?: string; page?: number; limit?: number },
+    options?: { search?: string; type?: string; page?: number; limit?: number; includeWithdrawn?: boolean },
   ) {
     await this.frameworkEntitlementsService.assertEntitled(organizationId, frameworkIdOrCode);
 
@@ -390,12 +391,14 @@ export class FrameworksService {
       ];
     }
 
-    const refs = await this.prisma.frameworkReference.findMany({
+    const allRefs = await this.prisma.frameworkReference.findMany({
       where,
       orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }],
-      take: options?.limit ? Math.min(options.limit, 1000) : undefined,
-      skip: options?.page && options?.limit ? (options.page - 1) * options.limit : undefined,
     });
+    const filtered = options?.includeWithdrawn ? allRefs : allRefs.filter((r) => !isWithdrawnFrameworkReference(r));
+    const pageSize = options?.limit ? Math.min(options.limit, 2000) : undefined;
+    const offset = options?.page && pageSize ? (options.page - 1) * pageSize : 0;
+    const refs = pageSize ? filtered.slice(offset, offset + pageSize) : filtered;
 
     return refs.map((r) => ({
       id: r.id,
@@ -416,7 +419,7 @@ export class FrameworksService {
   async getReferences(
     organizationId: string,
     versionId: string,
-    options?: { search?: string; type?: string; page?: number; limit?: number },
+    options?: { search?: string; type?: string; page?: number; limit?: number; includeWithdrawn?: boolean },
   ) {
     const version = await this.prisma.frameworkVersion.findUnique({
       where: { id: versionId },
@@ -441,12 +444,14 @@ export class FrameworksService {
       ];
     }
 
-    const refs = await this.prisma.frameworkReference.findMany({
+    const allRefs = await this.prisma.frameworkReference.findMany({
       where,
       orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }],
-      take: options?.limit ? Math.min(options.limit, 1000) : undefined,
-      skip: options?.page && options?.limit ? (options.page - 1) * options.limit : undefined,
     });
+    const filtered = options?.includeWithdrawn ? allRefs : allRefs.filter((r) => !isWithdrawnFrameworkReference(r));
+    const pageSize = options?.limit ? Math.min(options.limit, 2000) : undefined;
+    const offset = options?.page && pageSize ? (options.page - 1) * pageSize : 0;
+    const refs = pageSize ? filtered.slice(offset, offset + pageSize) : filtered;
 
     return refs.map((r) => ({
       id: r.id,

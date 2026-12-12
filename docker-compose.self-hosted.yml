@@ -67,12 +67,11 @@ services:
       CONTROL_PLANE_PROVISIONING_SECRET: ${CONTROL_PLANE_PROVISIONING_SECRET:-}
       CONTROL_PLANE_M2M_SECRET: ${CONTROL_PLANE_M2M_SECRET:-}
       AI_ENABLED: ${AI_ENABLED:-true}
-      DOC_INTELLIGENCE_EXTERNAL_AI: ${DOC_INTELLIGENCE_EXTERNAL_AI:-true}
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM: ${RESEND_FROM:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s

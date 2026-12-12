@@ -17,6 +17,7 @@ import {
   ReferenceTestingSummaryDto,
   MappedControlSummaryDto,
   isEffectivelyApproved,
+  isWithdrawnFrameworkReference,
 } from '@omnigrc/shared';
 
 @Injectable()
@@ -106,11 +107,12 @@ export class FrameworkCoverageService {
     // 4. Phase B Resource Authorization Scope Filter
     const scopeWhere = await this.resourceAuthService.getScopeWhereClause(authCtx);
 
-    // 5. Query All References in Version
-    const references = await this.prisma.frameworkReference.findMany({
+    // 5. Query Active References in Version (excluding withdrawn references)
+    const allReferences = await this.prisma.frameworkReference.findMany({
       where: { frameworkVersionId: targetVersion.id },
       orderBy: [{ sortOrder: 'asc' }, { identifier: 'asc' }],
     });
+    const references = allReferences.filter((r) => !isWithdrawnFrameworkReference(r));
 
     if (references.length === 0) {
       return {

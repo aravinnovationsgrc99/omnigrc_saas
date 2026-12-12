@@ -2,6 +2,7 @@ import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { GeminiProvider } from './gemini.provider';
 import { getBoundedKnowledge, KnowledgeSection } from './grc-knowledge-base';
 import { GrcContextResolver, ResolvedContext } from './grc-context-resolver';
+import { DEFAULT_GEMINI_MODEL } from '@omnigrc/shared';
 import { GrcNlpService, QueryAnalysisResult } from './grc-nlp.service';
 import { TenantContext } from '../../tenant/tenant.context';
 import {
@@ -99,7 +100,7 @@ export class GrcIntelligenceChatService {
             if (answer && answer.trim()) {
               isLiveAi = true;
               inferenceMode = 'LIVE_AI';
-              providerName = 'Google Gemini 2.5 Flash';
+              providerName = `Google Gemini (${process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL})`;
             }
           } catch (err: any) {
             this.logger.warn(`Gemini text generation failed; using deterministic grounded synthesis: ${err.message}`);

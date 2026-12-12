@@ -22,9 +22,8 @@ Set these variables in `.env` (or your shell) before starting Compose:
 - `LICENSE_VERIFICATION_KEY_ID`
 - `REGISTRATION_SECRET`
 - `AI_ENABLED` (`true` or `false`)
-- `DOC_INTELLIGENCE_EXTERNAL_AI` (`true` or `false`)
 - `GEMINI_API_KEY` (optional; if omitted or `AI_ENABLED=false`, AI endpoints fail closed)
-- `GEMINI_MODEL` (default `gemini-2.5-flash-lite`)
+- `GEMINI_MODEL` (default `gemini-3.5-flash-lite`)
 - `SCHEDULER_ENABLED` (`true` on one replica, `false` on additional replicas)
 
 ## 2. Build, Migrate from Empty DB, and Start
@@ -33,7 +32,7 @@ Set these variables in `.env` (or your shell) before starting Compose:
 docker compose -f docker-compose.self-hosted.yml up -d --build
 ```
 
-`migrate` runs `npx prisma migrate deploy --schema=/app/apps/api/prisma/schema.prisma` using `DIRECT_URL` and exits `0` before `api` starts with `DATABASE_URL`.
+`migrate` runs `npx prisma migrate deploy --schema=/app/apps/api/prisma/schema.prisma` using `DIRECT_URL` and exits `0`. Before `api` starts with `DATABASE_URL` (`omnigrc_app`), ensure `omnigrc_app` has a login password set via `ALTER ROLE omnigrc_app WITH LOGIN PASSWORD '...'` (migrations create `omnigrc_app` with `NOLOGIN` and no default password).
 
 ## 3. Seed Demo Data & Import NIST Catalogs
 

@@ -3,7 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
 import { AiRouterService } from './ai-router.service';
 import { CandidateClause } from './ai-provider.interface';
-import { MappingStatus, ModelTier } from '@omnigrc/shared';
+import { MappingStatus, ModelTier, isWithdrawnFrameworkReference } from '@omnigrc/shared';
 import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
 
@@ -393,7 +393,7 @@ export class MappingQueueService implements OnModuleInit, OnModuleDestroy {
         whereRef.id = frameworkReferenceId;
       }
 
-      const references = await this.prisma.frameworkReference.findMany({
+      const rawReferences = await this.prisma.frameworkReference.findMany({
         where: whereRef,
         include: {
           frameworkVersion: {
@@ -401,6 +401,7 @@ export class MappingQueueService implements OnModuleInit, OnModuleDestroy {
           },
         },
       });
+      const references = rawReferences.filter((r) => !isWithdrawnFrameworkReference(r));
 
       const MAX_CANDIDATE_CLAUSES = 60;
       const queryTokens = `${control.name} ${control.description || ''}`

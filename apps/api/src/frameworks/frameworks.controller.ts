@@ -100,12 +100,14 @@ export class FrameworksController {
     @Query('type') type?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('includeWithdrawn') includeWithdrawn?: string,
   ) {
     return this.frameworksService.getReferences(organizationId, versionId, {
       search,
       type,
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
+      ...(includeWithdrawn !== undefined ? { includeWithdrawn: includeWithdrawn === 'true' } : {}),
     });
   }
 
@@ -250,12 +252,14 @@ export class FrameworksController {
     @Query('type') type?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('includeWithdrawn') includeWithdrawn?: string,
   ) {
     return this.frameworksService.getVersionClauses(organizationId, idOrCode, versionId, {
       search,
       type,
       page: page ? parseInt(page, 10) : undefined,
       limit: limit ? parseInt(limit, 10) : undefined,
+      ...(includeWithdrawn !== undefined ? { includeWithdrawn: includeWithdrawn === 'true' } : {}),
     });
   }
 

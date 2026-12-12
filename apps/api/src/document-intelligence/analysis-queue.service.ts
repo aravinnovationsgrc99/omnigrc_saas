@@ -1,11 +1,10 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy, ServiceUnavailableException, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, OnModuleDestroy, ServiceUnavailableException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { FrameworkEntitlementsService } from '../frameworks/framework-entitlements.service';
 import { DocumentExtractionService } from './document-extraction.service';
 import { AiRouterService } from '../controls/ai/ai-router.service';
-import { GeminiProvider } from '../controls/ai/gemini.provider';
-import { AnalysisStatus, ExtractionStatus, FindingConfidence, FindingType, DateCategory, EvidenceScanStatus, EvidenceStatus, DEFAULT_GEMINI_MODEL } from '@omnigrc/shared';
+import { AnalysisStatus, ExtractionStatus, FindingConfidence, FindingType, DateCategory, EvidenceScanStatus, EvidenceStatus } from '@omnigrc/shared';
 import { EffectiveServiceStateResolver } from '../service-control/effective-service-state-resolver.service';
 import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
@@ -34,7 +33,6 @@ export class AnalysisQueueService implements OnModuleInit, OnModuleDestroy {
     private readonly extractionService: DocumentExtractionService,
     private readonly aiRouterService: AiRouterService,
     private readonly effectiveServiceStateResolver: EffectiveServiceStateResolver,
-    @Optional() private readonly geminiProvider?: GeminiProvider,
   ) {}
 
   async onModuleInit() {
@@ -310,20 +308,10 @@ export class AnalysisQueueService implements OnModuleInit, OnModuleDestroy {
     }
 
     // 3. Create AnalysisRun record & update status to PROCESSING
-    const aiAvailable =
-      process.env.AI_ENABLED !== 'false' &&
-      process.env.DOC_INTELLIGENCE_EXTERNAL_AI !== 'false' &&
-      Boolean(this.geminiProvider?.isAvailable());
-    const runProviderName = aiAvailable
-      ? `GeminiProvider (${process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL})`
-      : process.env.NODE_ENV === 'test'
-        ? 'MockAiProvider'
-        : 'AI_UNAVAILABLE';
-
     const run = await this.prisma.analysisRun.create({
       data: {
         documentAnalysisId: analysis.id,
-        providerName: runProviderName,
+        providerName: 'RuleBasedDocumentExtractor',
         status: AnalysisStatus.PROCESSING,
         promptVersion: 'v1.0',
         schemaVersion: 'v1.0',
@@ -366,23 +354,9 @@ export class AnalysisQueueService implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
-      // 6. AI Document Intelligence Analysis Phase
-      if (!aiAvailable && process.env.NODE_ENV !== 'test') {
-        const msg = 'AI unavailable: external AI is disabled or no AI provider is configured.';
-        await this.prisma.documentAnalysis.update({
-          where: { id: analysis.id },
-          data: { status: AnalysisStatus.FAILED, errorMessage: msg },
-        });
-        await this.prisma.analysisRun.update({
-          where: { id: run.id },
-          data: { status: AnalysisStatus.FAILED, errorMessage: msg },
-        });
-        return;
-      }
-
+      // 6. Local Rule-Based Document Intelligence Extraction Phase
       const promptText = extraction.fullText || `${analysis.evidenceFileName || 'Document'} contents`;
 
-      // Deterministic findings output in NODE_ENV=test or when external extraction is paired with structured parser
       const extractedFindingsData = this.generateDocumentFindings(promptText, organizationId, analysis.id, extraction.sections);
 
       // 6.5 Mid-Flight Authorization & Control State Re-check

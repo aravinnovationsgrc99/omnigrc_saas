@@ -58,13 +58,19 @@ describe('AI Fail-Closed & Feature Gating', () => {
     expect(res.isFallback).toBe(true);
   });
 
-  it('AnalysisQueueService fails closed and creates NO findings when DOC_INTELLIGENCE_EXTERNAL_AI=false outside test mode', async () => {
+  it('AnalysisQueueService runs local rule-based extraction even when AI_ENABLED=false', async () => {
     process.env.NODE_ENV = 'production';
-    process.env.DOC_INTELLIGENCE_EXTERNAL_AI = 'false';
+    process.env.AI_ENABLED = 'false';
 
     const docUpdate = jest.fn().mockResolvedValue({});
     const runUpdate = jest.fn().mockResolvedValue({});
-    const tx = jest.fn();
+    const tx = jest.fn().mockImplementation(async (fn: any) =>
+      fn({
+        extractedFinding: { deleteMany: jest.fn(), create: jest.fn() },
+        documentAnalysis: { update: docUpdate },
+        analysisRun: { update: runUpdate },
+      }),
+    );
 
     const prisma = {
       organizationControlStateProjection: {
@@ -103,7 +109,6 @@ describe('AI Fail-Closed & Feature Gating', () => {
       extractionService,
       {} as any,
       { resolveEffectiveState: jest.fn().mockResolvedValue({ isAvailable: true }) } as any,
-      { isAvailable: jest.fn().mockReturnValue(true) } as any,
     );
 
     await service.processJob({
@@ -114,13 +119,6 @@ describe('AI Fail-Closed & Feature Gating', () => {
       isDurable: false,
     });
 
-    expect(tx).not.toHaveBeenCalled();
-    expect(docUpdate).toHaveBeenLastCalledWith({
-      where: { id: 'ana-1' },
-      data: {
-        status: 'FAILED',
-        errorMessage: 'AI unavailable: external AI is disabled or no AI provider is configured.',
-      },
-    });
+    expect(tx).toHaveBeenCalled();
   });
 });

@@ -88,7 +88,7 @@ export function DocumentAnalysisTab({ evidenceId, evidenceTitle, fileName }: Doc
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      addToast('AI Document Intelligence Analysis job queued successfully', 'success');
+      addToast('Rule-based Document Intelligence Analysis job queued successfully', 'success');
       setShowTriggerModal(false);
       setTimeout(() => fetchAnalyses(), 1500);
     } catch (err: any) {
@@ -204,7 +204,7 @@ export function DocumentAnalysisTab({ evidenceId, evidenceTitle, fileName }: Doc
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-white">AI Document Intelligence & Compliance Extraction</h2>
+              <h2 className="text-base font-bold text-white">Rule-Based Document Intelligence & Compliance Extraction</h2>
               <span className="px-2 py-0.5 text-[10px] font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/30 rounded uppercase tracking-wider">
                 Advisory AI
               </span>
@@ -226,7 +226,7 @@ export function DocumentAnalysisTab({ evidenceId, evidenceTitle, fileName }: Doc
             </button>
           ) : (
             <div
-              title="AI Document Intelligence capability is not licensed for this organization"
+              title="Document Intelligence capability is not licensed for this organization"
               className="px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-1.5 cursor-not-allowed"
             >
               <Sparkles size={14} className="text-slate-500" /> Run AI Analysis (Unlicensed)
@@ -258,7 +258,7 @@ export function DocumentAnalysisTab({ evidenceId, evidenceTitle, fileName }: Doc
       ) : analyses.length === 0 ? (
         <div className="p-12 text-center rounded-xl bg-slate-50 border border-slate-200 shadow-sm text-slate-600 space-y-3">
           <Sparkles className="w-10 h-10 mx-auto text-teal-600" />
-          <h3 className="text-sm font-bold text-slate-900">No AI Document Analysis Generated Yet</h3>
+          <h3 className="text-sm font-bold text-slate-900">No Rule-Based Document Analysis Generated Yet</h3>
           <p className="text-xs text-slate-600 max-w-md mx-auto">
             Submit "{fileName}" for AI extraction to uncover mandatory obligations, explicit deadlines, compliance risks, and control implications.
           </p>
@@ -555,7 +555,7 @@ export function DocumentAnalysisTab({ evidenceId, evidenceTitle, fileName }: Doc
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl w-full max-w-md p-6 shadow-2xl border border-slate-200 space-y-4">
             <h3 className="text-base font-bold text-slate-900 m-0 flex items-center gap-2">
-              <Sparkles size={18} className="text-teal-700" /> Trigger AI Document Intelligence
+              <Sparkles size={18} className="text-teal-700" /> Trigger Rule-Based Document Intelligence
             </h3>
 
             <div className="space-y-3">
