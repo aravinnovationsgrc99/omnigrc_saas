@@ -1,3 +1,5 @@
+import { SUPPORTED_FRAMEWORKS } from '@omnigrc/shared';
+
 export interface KnowledgeSection {
   id: string;
   category: string;
@@ -53,8 +55,8 @@ Reactivation by an Organization Admin restores ACTIVE status. Token validation p
     id: 'kb-framework-catalog',
     category: 'Frameworks & Entitlements',
     title: 'Framework Catalog & Commercial Entitlements',
-    keywords: ['framework', 'soc2', 'iso27001', 'gdpr', 'dpdp', 'iso42001', 'hipaa', 'entitlement', 'license', 'commercial'],
-    content: `OMNiGRC supports standard compliance frameworks: ISO 27001, SOC 2, GDPR, DPDP, ISO 42001, and HIPAA.
+    keywords: ['framework', ...SUPPORTED_FRAMEWORKS.map((f) => f.code.toLowerCase()), 'entitlement', 'license', 'commercial'],
+    content: `OMNiGRC supports standard compliance frameworks: ${SUPPORTED_FRAMEWORKS.map((f) => f.shortLabel).join(', ')}.
 Framework Entitlements are commercially managed by the Arav Control Plane.
 Organization Admins cannot self-grant framework access.
 Entitlement Statuses: DRAFT, ACTIVE, EXPIRED, SUSPENDED, REVOKED.

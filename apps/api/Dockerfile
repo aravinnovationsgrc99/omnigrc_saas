@@ -1,5 +1,5 @@
 # Stage 1: Build stage
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 
 # Copy package manifests for layer caching
@@ -19,11 +19,11 @@ RUN npm run build --workspace=packages/shared
 RUN npx prisma generate --schema=apps/api/prisma/schema.prisma
 RUN npm run build --workspace=apps/api
 
-# Prune devDependencies for production runtime
-RUN npm prune --production
+# Prune devDependencies for production runtime, keeping Prisma CLI for one-off migration jobs
+RUN npm prune --production && npm install --no-save prisma@5.22.0
 
 # Stage 2: Production runner stage (No source code / tests / .git)
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

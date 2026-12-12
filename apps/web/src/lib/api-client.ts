@@ -10,7 +10,7 @@ export function getApiBaseUrl(): string {
   }
   return (
     process.env.NODE_ENV === 'production'
-      ? 'https://omnigrc-saas.onrender.com'
+      ? ''
       : 'http://localhost:3001'
   ).replace(/\/+$/, '');
 }

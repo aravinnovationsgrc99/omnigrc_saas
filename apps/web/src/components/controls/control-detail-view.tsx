@@ -1094,7 +1094,7 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
                     </span>
                     {mapping.modelTier && (
                       <span style={{ fontSize: 10.5, color: '#8B95A1', background: '#F6F7F6', padding: '2px 6px', borderRadius: 4 }}>
-                        {mapping.modelTier === ModelTier.TIER_2 ? 'Tier 2 AI' : 'Tier 1 AI'}
+                        {mapping.modelTier === ModelTier.TIER_2 ? 'Tier 2 AI (Gemini)' : 'Tier 1 AI (Gemini)'}
                       </span>
                     )}
                   </div>

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
 import { AiProvider, CandidateClause, AiMappingResponse, SuggestedMappingItem } from './ai-provider.interface';
-import { ModelTier } from '@omnigrc/shared';
+import { ModelTier, DEFAULT_GEMINI_MODEL } from '@omnigrc/shared';
 
 @Injectable()
 export class GeminiProvider implements AiProvider {
@@ -27,6 +27,7 @@ export class GeminiProvider implements AiProvider {
   }
 
   public isAvailable(): boolean {
+    if (process.env.AI_ENABLED === 'false') return false;
     if (!this.genAI) return false;
     if (this.circuitBreaker.isOpen) {
       if (Date.now() - this.circuitBreaker.trippedAt > this.circuitBreaker.cooldownMs) {
@@ -107,12 +108,7 @@ export class GeminiProvider implements AiProvider {
   }
 
   private resolveModelName(): string {
-    const configured = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
-    // Do not silently use an obsolete model when an old environment value remains.
-    if (configured === 'gemini-1.5-flash' || configured === 'gemini-pro-latest' || configured.includes('pro-latest')) {
-      return 'gemini-3.6-flash';
-    }
-    return configured;
+    return process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   }
 
   async generateText(systemPrompt: string, userPrompt: string, timeoutMs = 45000): Promise<string> {

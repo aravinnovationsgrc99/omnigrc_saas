@@ -1,5 +1,5 @@
 # Stage 1: Build stage
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 
 # Copy package manifests for monorepo resolution
@@ -22,7 +22,7 @@ RUN npm run build --workspace=packages/shared
 RUN npm run build --workspace=apps/web
 
 # Stage 2: Production standalone runner stage (No TS/TSX source code / .git)
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

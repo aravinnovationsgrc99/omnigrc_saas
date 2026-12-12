@@ -1,3 +1,4 @@
+import { DEFAULT_GEMINI_MODEL } from '@omnigrc/shared';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { IntegrationConnectorDto } from '@omnigrc/shared';
@@ -39,7 +40,7 @@ export class IntegrationsHubService {
         category: 'AI_LLM',
         status: isGeminiConfigured ? 'CONFIGURED' : 'AVAILABLE',
         description: 'Primary AI LLM router model for compliance framework control mapping & GRC assistance.',
-        details: { model: process.env.GEMINI_MODEL || 'gemini-3.6-flash', tier: 'GEMINI_ONLY' },
+        details: { model: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL, tier: 'GEMINI_TIER_1' },
       },
       {
         id: 'jira-software',

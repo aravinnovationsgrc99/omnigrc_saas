@@ -10,6 +10,7 @@ const logger = new Logger('DataPlaneBootstrap');
 async function bootstrap() {
   assertFrameworkOperatorSecretsConfigured();
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
 
   // Phase 10 Security: Apply HTTP security headers via helmet.
   // Covers: X-Frame-Options, X-Content-Type-Options, Referrer-Policy,

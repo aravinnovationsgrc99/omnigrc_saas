@@ -43,6 +43,6 @@ import { ControlImportService } from './control-import.service';
     GrcIntelligenceChatService,
     ResourceAuthorizationService,
   ],
-  exports: [ControlsService, ControlImportService, AiRouterService, GrcIntelligenceChatService, GrcNlpService],
+  exports: [ControlsService, ControlImportService, AiRouterService, GeminiProvider, GrcIntelligenceChatService, GrcNlpService],
 })
 export class ControlsModule {}

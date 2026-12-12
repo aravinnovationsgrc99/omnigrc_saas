@@ -54,6 +54,8 @@ export class GrcNlpService {
     'DPDP': /\b(dpdp|digital\s*personal\s*data)\b/i,
     'HIPAA': /\b(hipaa|health\s*insurance\s*portability)\b/i,
     'ISO 42001': /\b(iso\s*42001|iso42001|ai\s*management)\b/i,
+    'NIST 800-53': /\b(nist\s*800[\s-]*53|sp\s*800[\s-]*53|800-53)\b/i,
+    'NIST AI RMF': /\b(nist\s*ai\s*rmf|ai\s*rmf|ai\s*100[\s-]*1)\b/i,
     'RBI': /\b(rbi|reserve\s*bank|rbi\s*cyber|master\s*direction)\b/i,
     'PCI-DSS': /\b(pci\s*dss|pci-dss|cardholder)\b/i,
   };

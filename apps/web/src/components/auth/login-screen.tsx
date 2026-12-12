@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { SUPPORTED_FRAMEWORKS } from '@omnigrc/shared';
 import { useAuth } from '@/context/auth-context';
 import { Shield, CheckCircle2, Lock, Sparkles, Building2, User, Mail, KeyRound, ArrowRight } from 'lucide-react';
 
@@ -46,14 +47,12 @@ export function LoginScreen() {
     }
   };
 
-  const FRAMEWORKS = [
-    { code: 'ISO 27001', bg: 'rgba(16, 185, 129, 0.2)', border: '#10B981', color: '#34D399' },
-    { code: 'SOC 2', bg: 'rgba(14, 165, 233, 0.2)', border: '#0EA5E9', color: '#38BDF8' },
-    { code: 'GDPR', bg: 'rgba(168, 85, 247, 0.2)', border: '#A855F7', color: '#C084FC' },
-    { code: 'DPDP', bg: 'rgba(245, 158, 11, 0.2)', border: '#F59E0B', color: '#FBBF24' },
-    { code: 'ISO 42001', bg: 'rgba(20, 184, 166, 0.2)', border: '#14B8A6', color: '#2DD4BF' },
-    { code: 'HIPAA', bg: 'rgba(244, 63, 94, 0.2)', border: '#F43F5E', color: '#FB7185' },
-  ];
+  const FRAMEWORKS = SUPPORTED_FRAMEWORKS.map((f) => ({
+    code: f.shortLabel,
+    bg: f.accent.pillBg,
+    border: f.accent.pillBorder,
+    color: f.accent.pillColor,
+  }));
 
   return (
     <div
@@ -107,17 +106,17 @@ export function LoginScreen() {
           <h1 style={{ fontSize: 32, fontWeight: 700, color: '#FFFFFF', lineHeight: 1.25, marginTop: 44, maxWidth: 480 }}>
             Risk, assets, and controls — one register,{' '}
             <span style={{ color: '#FAB60A', textDecoration: 'underline', textDecorationColor: '#F15E1C', textUnderlineOffset: 4 }}>
-              six frameworks
+              eight frameworks
             </span>
             , no spreadsheets.
           </h1>
 
           {/* Framework Subtitle */}
           <p style={{ color: '#E2E8F0', fontSize: 15, fontWeight: 400, marginTop: 18, maxWidth: 440, lineHeight: 1.6 }}>
-            ISO 27001 · SOC 2 · GDPR · DPDP · ISO 42001 · HIPAA, mapped once and cited everywhere they apply.
+            {SUPPORTED_FRAMEWORKS.map((f) => f.shortLabel).join(' · ')}, mapped once and cited everywhere they apply.
           </p>
 
-          {/* All 6 Framework Pills Grid */}
+          {/* All Framework Pills Grid */}
           <div style={{ marginTop: 32 }}>
             <span style={{ fontSize: 11.5, fontWeight: 700, color: '#CBD5E1', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 12 }}>
               Supported Compliance Frameworks

@@ -748,7 +748,7 @@ export class FrameworksService {
       }
 
       return ver;
-    });
+    }, { timeout: 60000 });
 
     await this.writePlatformAuditLog(
       'FRAMEWORK_VERSION_DRAFT_CREATED',
@@ -1566,7 +1566,7 @@ export class FrameworksService {
             flagCount: o.flagCount,
           })),
         };
-      });
+      }, { timeout: 60000 });
     });
 
     await this.writePlatformAuditLog(

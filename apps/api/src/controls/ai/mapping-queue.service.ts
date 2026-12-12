@@ -402,7 +402,29 @@ export class MappingQueueService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      const candidates: CandidateClause[] = references.map((r) => ({
+      const MAX_CANDIDATE_CLAUSES = 60;
+      const queryTokens = `${control.name} ${control.description || ''}`
+        .toLowerCase()
+        .split(/\W+/)
+        .filter((t) => t.length >= 3);
+
+      const rankedReferences =
+        references.length > MAX_CANDIDATE_CLAUSES && queryTokens.length > 0
+          ? [...references]
+              .map((r) => {
+                const hay = `${r.identifier} ${r.title} ${(r as any).description || ''}`.toLowerCase();
+                let score = 0;
+                for (const tok of queryTokens) {
+                  if (hay.includes(tok)) score++;
+                }
+                return { r, score };
+              })
+              .sort((a, b) => b.score - a.score)
+              .slice(0, MAX_CANDIDATE_CLAUSES)
+              .map((x) => x.r)
+          : references.slice(0, MAX_CANDIDATE_CLAUSES);
+
+      const candidates: CandidateClause[] = rankedReferences.map((r) => ({
         id: r.id,
         frameworkCode: r.frameworkVersion.framework.code,
         code: r.identifier,

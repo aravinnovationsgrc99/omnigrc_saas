@@ -39,19 +39,16 @@ import {
   CommercialAuditLog,
   LicenseStatusType,
 } from '../../../types/control-plane';
+import { SUPPORTED_FRAMEWORKS } from '@omnigrc/shared';
 import { StatusBadge } from '../../../components/ui/status-badge';
 import { ConfirmationDialog } from '../../../components/ui/confirmation-dialog';
 import { ErrorState } from '../../../components/ui/error-state';
 import { AccessDenied } from '../../../components/ui/access-denied';
 
-const VALID_FRAMEWORKS = [
-  { code: 'ISO27001', name: 'ISO/IEC 27001:2022 Information Security' },
-  { code: 'ISO42001', name: 'ISO/IEC 42001:2023 Artificial Intelligence' },
-  { code: 'SOC2', name: 'SOC 2 Trust Services Criteria' },
-  { code: 'GDPR', name: 'EU General Data Protection Regulation' },
-  { code: 'DPDP', name: 'India Digital Personal Data Protection Act' },
-  { code: 'HIPAA', name: 'HIPAA Security & Privacy Rule' },
-];
+const VALID_FRAMEWORKS = SUPPORTED_FRAMEWORKS.map((f) => ({
+  code: f.code,
+  name: f.name,
+}));
 
 export default function LicenseDetailPage() {
   const params = useParams();

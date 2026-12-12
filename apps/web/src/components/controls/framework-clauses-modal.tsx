@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { SUPPORTED_FRAMEWORKS } from '@omnigrc/shared';
 import { X, Search, GitMerge, Shield, Layers } from 'lucide-react';
 
 export interface FrameworkClauseItem {
@@ -19,14 +20,13 @@ export interface FrameworkSummary {
   clauseCount?: number;
 }
 
-const FRAMEWORK_ACCENTS: Record<string, { bg: string; color: string; border: string; label: string }> = {
-  ISO27001: { bg: '#E4F1F0', color: '#0C5A56', border: '#B8DFDB', label: 'ISO 27001' },
-  SOC2: { bg: '#EFF6FF', color: '#1E40AF', border: '#BFDBFE', label: 'SOC 2' },
-  GDPR: { bg: '#F3E8FF', color: '#7C3AED', border: '#DDD6FE', label: 'GDPR' },
-  DPDP: { bg: '#FEF3C7', color: '#B5750A', border: '#FDE68A', label: 'DPDP' },
-  ISO42001: { bg: '#ECFDF5', color: '#059669', border: '#A7F3D0', label: 'ISO 42001' },
-  HIPAA: { bg: '#FFE4E6', color: '#E11D48', border: '#FECDD3', label: 'HIPAA' },
-};
+const FRAMEWORK_ACCENTS: Record<string, { bg: string; color: string; border: string; label: string }> =
+  Object.fromEntries(
+    SUPPORTED_FRAMEWORKS.map((f) => [
+      f.code,
+      { bg: f.accent.bg, color: f.accent.color, border: f.accent.border, label: f.shortLabel },
+    ]),
+  );
 
 function getFrameworkAccent(code?: string): { bg: string; color: string; border: string; label: string } {
   if (!code) {

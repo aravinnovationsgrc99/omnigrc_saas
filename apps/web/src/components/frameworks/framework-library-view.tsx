@@ -27,7 +27,7 @@ import { FrameworkCoverageView } from './framework-coverage-view';
 import { PageHeader } from '@/components/layout/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { apiRequest } from '@/lib/api-client';
-import { isStaticFallbackAllowed, SampleDataBanner, DEMO_FRAMEWORKS } from '@/lib/demo-fallback';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 const DEMO_CLAUSES: Record<string, FrameworkReferenceDto[]> = {
   ISO27001: [
@@ -180,28 +180,14 @@ export function FrameworkLibraryView() {
         if (!selectedFramework) {
           handleSelectFramework(list[0]);
         }
-      } else if (isStaticFallbackAllowed()) {
-        setFrameworks(DEMO_FRAMEWORKS);
-        setUsingSampleData(true);
-        if (!selectedFramework) {
-          handleSelectFramework(DEMO_FRAMEWORKS[0]);
-        }
       } else {
         setFrameworks([]);
         setUsingSampleData(false);
       }
     } catch (err: any) {
-      if (isStaticFallbackAllowed()) {
-        setFrameworks(DEMO_FRAMEWORKS);
-        setUsingSampleData(true);
-        if (!selectedFramework) {
-          handleSelectFramework(DEMO_FRAMEWORKS[0]);
-        }
-      } else {
-        setFrameworks([]);
-        setUsingSampleData(false);
-        setError(err?.message || 'Unable to load frameworks.');
-      }
+      setFrameworks([]);
+      setUsingSampleData(false);
+      setError(err?.message || 'Unable to load frameworks.');
     } finally {
       setLoading(false);
     }

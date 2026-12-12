@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { GeminiProvider } from './gemini.provider';
 import { MockAiProvider } from './mock-ai.provider';
 import { AiProvider, CandidateClause, AiMappingResponse, SuggestedMappingItem } from './ai-provider.interface';
@@ -54,29 +54,37 @@ export class AiRouterService {
     const targetTier = this.classifyTier(controlName, controlDescription);
     this.logger.log(`Tier classification for Control "${controlName}": ${targetTier}`);
 
-    let provider: AiProvider = this.mockAiProvider;
-    let actualTier = targetTier;
+    let provider: AiProvider;
+    let isFallback = false;
+    let fallbackReason: string | undefined;
 
     if (this.geminiProvider.isAvailable()) {
       provider = this.geminiProvider;
+    } else if (process.env.NODE_ENV === 'test') {
+      provider = this.mockAiProvider;
+      isFallback = true;
+      fallbackReason = 'MockAiProvider used in NODE_ENV=test';
     } else {
-      this.logger.warn(`Gemini is unavailable for ${targetTier}; using the explicitly labeled deterministic mapping fallback.`);
+      throw new ServiceUnavailableException(
+        'AI unavailable: no AI provider is configured or AI_ENABLED is false.',
+      );
     }
 
     let rawResponse: AiMappingResponse;
-    let isFallback = (provider === this.mockAiProvider);
-    let fallbackReason: string | undefined = isFallback ? 'Mock provider selected as default' : undefined;
-
     try {
       rawResponse = await provider.suggestMappings({ controlName, controlDescription, candidates });
     } catch (err: any) {
-      this.logger.error(`Primary provider ${provider.constructor.name} failed: ${err.message}. Falling back to MockAiProvider.`);
-      isFallback = true;
-      fallbackReason = err.message;
-      rawResponse = await this.mockAiProvider.suggestMappings({ controlName, controlDescription, candidates });
+      if (process.env.NODE_ENV === 'test') {
+        this.logger.error(`Primary provider ${provider.constructor.name} failed: ${err.message}. Falling back to MockAiProvider in test mode.`);
+        isFallback = true;
+        fallbackReason = err.message;
+        rawResponse = await this.mockAiProvider.suggestMappings({ controlName, controlDescription, candidates });
+      } else {
+        throw new ServiceUnavailableException(`AI unavailable: ${err?.message || 'provider failed'}`);
+      }
     }
 
-    actualTier = rawResponse.modelTier || targetTier;
+    const actualTier = rawResponse.modelTier || targetTier;
     this.logger.log(`Job executed via provider: ${rawResponse.providerName} (${actualTier})${isFallback ? ' [FALLBACK]' : ''}`);
 
     // STAGE 2d: RESPONSE VALIDATOR

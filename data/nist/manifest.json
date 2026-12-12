@@ -1,0 +1,25 @@
+{
+  "generatedAt": "2026-12-12T11:30:00Z",
+  "files": [
+    {
+      "frameworkCode": "NIST_800_53",
+      "file": "sp-800-53-5.2.0.json",
+      "docIdentifier": "SP_800_53_5_2_0",
+      "version": "5.2.0",
+      "sourceUrl": "https://csrc.nist.gov/extensions/nudp/services/json/nudp/framework/version/SP_800_53_5_2_0/export/json?element=all",
+      "officialUrl": "https://csrc.nist.gov/publications/detail/sp/800-53/rev-5/final",
+      "sha256": "0784005e9a65f7b770ff1f5161433967c72bab9a31a3acd936a33a972fdefd25",
+      "sizeBytes": 14086439
+    },
+    {
+      "frameworkCode": "NIST_AI_RMF",
+      "file": "ai-rmf-1.0.0.json",
+      "docIdentifier": "AI_100_1_0_0",
+      "version": "1.1.0",
+      "sourceUrl": "https://csrc.nist.gov/extensions/nudp/services/json/nudp/framework/version/AI_100_1_0_0/export/json?element=all",
+      "officialUrl": "https://www.nist.gov/itl/ai-risk-management-framework",
+      "sha256": "add55ca2e010629982d9c071868e541e5479ef8dfdc74be1a2960c552ff227ab",
+      "sizeBytes": 1401322
+    }
+  ]
+}

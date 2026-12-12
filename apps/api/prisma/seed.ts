@@ -169,6 +169,8 @@ async function main() {
     { code: FrameworkCode.GDPR, name: 'General Data Protection Regulation (EU GDPR)' },
     { code: FrameworkCode.DPDP, name: 'Digital Personal Data Protection Act (India DPDP 2023)' },
     { code: FrameworkCode.HIPAA, name: 'Health Insurance Portability and Accountability Act (HIPAA)' },
+    { code: FrameworkCode.NIST_800_53, name: 'NIST SP 800-53 Security and Privacy Controls' },
+    { code: FrameworkCode.NIST_AI_RMF, name: 'NIST AI Risk Management Framework (AI RMF 1.0)' },
   ];
 
   const frameworkMap = new Map<string, string>();
@@ -186,7 +188,7 @@ async function main() {
   }
 
   // Seed 15-20 Verified Clauses per Framework
-  const clausesData: Record<FrameworkCode, Array<{ code: string; title: string }>> = {
+  const clausesData: Partial<Record<FrameworkCode, Array<{ code: string; title: string }>>> = {
     [FrameworkCode.ISO27001]: [
       { code: 'A.5.1', title: 'Policies for information security' },
       { code: 'A.5.15', title: 'Access control' },
@@ -290,7 +292,7 @@ async function main() {
 
   for (const [fwCode, clauses] of Object.entries(clausesData)) {
     const fwId = frameworkMap.get(fwCode);
-    if (!fwId) continue;
+    if (!fwId || !clauses) continue;
 
     for (const c of clauses) {
       const existingClause = await prisma.frameworkClause.findFirst({
@@ -356,6 +358,8 @@ async function main() {
     FrameworkCode.ISO27001,
     FrameworkCode.SOC2,
     FrameworkCode.HIPAA,
+    FrameworkCode.NIST_800_53,
+    FrameworkCode.NIST_AI_RMF,
   ];
 
   for (const code of entitledFrameworkCodes) {

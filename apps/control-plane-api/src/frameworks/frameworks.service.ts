@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { FRAMEWORK_METADATA } from '@omnigrc/shared';
 import { DataPlanePrismaService } from './data-plane-prisma.service';
 
 export interface RegulatoryFrameworkMetadata {
@@ -9,50 +10,7 @@ export interface RegulatoryFrameworkMetadata {
   officialReferenceUrl?: string;
 }
 
-const CANONICAL_FRAMEWORK_METADATA: Record<string, RegulatoryFrameworkMetadata> = {
-  ISO27001: {
-    category: 'Information Security',
-    jurisdiction: 'Global / International',
-    issuingAuthority: 'International Organization for Standardization (ISO / IEC)',
-    instrumentType: 'International Standard',
-    officialReferenceUrl: 'https://www.iso.org/standard/27001',
-  },
-  ISO42001: {
-    category: 'AI Governance & Safety',
-    jurisdiction: 'Global / International',
-    issuingAuthority: 'International Organization for Standardization (ISO / IEC)',
-    instrumentType: 'International Standard',
-    officialReferenceUrl: 'https://www.iso.org/standard/81230.html',
-  },
-  SOC2: {
-    category: 'Cloud Security & Assurance',
-    jurisdiction: 'United States (US AICPA)',
-    issuingAuthority: 'American Institute of CPAs (AICPA)',
-    instrumentType: 'Trust Services Criteria (TSC 2017)',
-    officialReferenceUrl: 'https://www.aicpa-cima.com/resources/landing/system-and-organization-controls-soc-suite-of-services',
-  },
-  GDPR: {
-    category: 'Data Privacy & Protection',
-    jurisdiction: 'European Union (EU)',
-    issuingAuthority: 'European Parliament and Council of the European Union',
-    instrumentType: 'Statutory Regulation (Regulation (EU) 2016/679)',
-    officialReferenceUrl: 'https://eur-lex.europa.eu/eli/reg/2016/679/oj',
-  },
-  DPDP: {
-    category: 'Data Privacy & Governance',
-    jurisdiction: 'India',
-    issuingAuthority: 'Ministry of Electronics and Information Technology (MeitY) / DPBI',
-    instrumentType: 'Primary Legislation (Act No. 22 of 2023)',
-    officialReferenceUrl: 'https://www.meity.gov.in/data-protection-framework',
-  },
-  HIPAA: {
-    category: 'Healthcare Security & Privacy',
-    jurisdiction: 'United States (US Federal)',
-    issuingAuthority: 'U.S. Department of Health and Human Services (HHS / OCR)',
-    instrumentType: 'Federal Statutory Regulation (45 CFR Parts 160, 162, 164)',
-    officialReferenceUrl: 'https://www.hhs.gov/hipaa/for-professionals/security/index.html',
-  },
-};
+const CANONICAL_FRAMEWORK_METADATA: Record<string, RegulatoryFrameworkMetadata> = FRAMEWORK_METADATA;
 
 export interface QueryFrameworksDto {
   search?: string;

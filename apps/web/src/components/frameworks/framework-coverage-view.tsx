@@ -27,7 +27,7 @@ import {
   Lock,
   ClipboardCheck,
 } from 'lucide-react';
-import { isStaticFallbackAllowed, SampleDataBanner, DEMO_FRAMEWORKS } from '@/lib/demo-fallback';
+import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
 interface VersionItem {
   id: string;
@@ -170,26 +170,16 @@ export function FrameworkCoverageView() {
       if (list && list.length > 0) {
         setFrameworks(list);
         setSelectedFrameworkId(list[0].id);
-      } else if (isStaticFallbackAllowed()) {
-        setFrameworks(DEMO_FRAMEWORKS);
-        setSelectedFrameworkId(DEMO_FRAMEWORKS[0].id);
-        setUsingSampleData(true);
       } else {
         setFrameworks([]);
         setSelectedFrameworkId('');
         setUsingSampleData(false);
       }
     } catch (err: any) {
-      if (isStaticFallbackAllowed()) {
-        setFrameworks(DEMO_FRAMEWORKS);
-        setSelectedFrameworkId(DEMO_FRAMEWORKS[0].id);
-        setUsingSampleData(true);
-      } else {
-        setFrameworks([]);
-        setSelectedFrameworkId('');
-        setUsingSampleData(false);
-        setError(err?.message || 'Unable to load frameworks.');
-      }
+      setFrameworks([]);
+      setSelectedFrameworkId('');
+      setUsingSampleData(false);
+      setError(err?.message || 'Unable to load frameworks.');
     } finally {
       setLoading(false);
     }

@@ -1,0 +1,3 @@
+-- Add NIST SP 800-53 and NIST AI RMF to FrameworkCode enum
+ALTER TYPE "FrameworkCode" ADD VALUE IF NOT EXISTS 'NIST_800_53';
+ALTER TYPE "FrameworkCode" ADD VALUE IF NOT EXISTS 'NIST_AI_RMF';

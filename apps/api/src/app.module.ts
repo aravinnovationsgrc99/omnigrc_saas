@@ -51,7 +51,7 @@ import { DirectoryIntegrationModule } from './directory/directory-integration.mo
 
 @Module({
   imports: [
-    ScheduleModule.forRoot(),
+    ...(process.env.SCHEDULER_ENABLED !== 'false' ? [ScheduleModule.forRoot()] : []),
     // Phase 10 Security: Global rate limiting to prevent brute force attacks.
     // Auth-specific routes apply tighter limits via @Throttle() decorators.
     ThrottlerModule.forRoot([

@@ -8,6 +8,7 @@ const logger = new Logger('ControlPlaneBootstrap');
 async function bootstrap() {
   assertControlPlaneSecretsConfigured();
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
 
   // Control Plane CORS Configuration:
   // Allows Control Panel Web (control.omnigrc.co / localhost:3002) to communicate securely.

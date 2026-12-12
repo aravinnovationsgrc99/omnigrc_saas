@@ -116,7 +116,10 @@ export enum PodRegion {
   UK = "UK",
   EU = "EU",
   AUSTRALIA = "AUSTRALIA",
+  UAE = "UAE",
 }
+
+export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite";
 
 export enum PodStatus {
   ACTIVE = "ACTIVE",
@@ -130,7 +133,185 @@ export enum FrameworkCode {
   DPDP = "DPDP",
   ISO42001 = "ISO42001",
   HIPAA = "HIPAA",
+  NIST_800_53 = "NIST_800_53",
+  NIST_AI_RMF = "NIST_AI_RMF",
 }
+
+export interface SupportedFrameworkDefinition {
+  code: FrameworkCode;
+  name: string;
+  shortLabel: string;
+  category: string;
+  jurisdiction: string;
+  issuingAuthority: string;
+  instrumentType: string;
+  officialReferenceUrl: string;
+  accent: {
+    bg: string;
+    color: string;
+    border: string;
+    pillBg: string;
+    pillBorder: string;
+    pillColor: string;
+  };
+}
+
+export const SUPPORTED_FRAMEWORKS: readonly SupportedFrameworkDefinition[] = [
+  {
+    code: FrameworkCode.ISO27001,
+    name: "ISO/IEC 27001:2022 Information Security",
+    shortLabel: "ISO 27001",
+    category: "Information Security",
+    jurisdiction: "Global / International",
+    issuingAuthority: "International Organization for Standardization (ISO / IEC)",
+    instrumentType: "International Standard",
+    officialReferenceUrl: "https://www.iso.org/standard/27001",
+    accent: {
+      bg: "#E4F1F0",
+      color: "#0C5A56",
+      border: "#B8DFDB",
+      pillBg: "rgba(16, 185, 129, 0.2)",
+      pillBorder: "#10B981",
+      pillColor: "#34D399",
+    },
+  },
+  {
+    code: FrameworkCode.SOC2,
+    name: "SOC 2 Trust Services Criteria",
+    shortLabel: "SOC 2",
+    category: "Cloud Security & Assurance",
+    jurisdiction: "United States (US AICPA)",
+    issuingAuthority: "American Institute of CPAs (AICPA)",
+    instrumentType: "Trust Services Criteria (TSC 2017)",
+    officialReferenceUrl: "https://www.aicpa-cima.com/resources/landing/system-and-organization-controls-soc-suite-of-services",
+    accent: {
+      bg: "#EFF6FF",
+      color: "#1E40AF",
+      border: "#BFDBFE",
+      pillBg: "rgba(14, 165, 233, 0.2)",
+      pillBorder: "#0EA5E9",
+      pillColor: "#38BDF8",
+    },
+  },
+  {
+    code: FrameworkCode.GDPR,
+    name: "EU General Data Protection Regulation",
+    shortLabel: "GDPR",
+    category: "Data Privacy & Protection",
+    jurisdiction: "European Union (EU)",
+    issuingAuthority: "European Parliament and Council of the European Union",
+    instrumentType: "Statutory Regulation (Regulation (EU) 2016/679)",
+    officialReferenceUrl: "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
+    accent: {
+      bg: "#F3E8FF",
+      color: "#7C3AED",
+      border: "#DDD6FE",
+      pillBg: "rgba(168, 85, 247, 0.2)",
+      pillBorder: "#A855F7",
+      pillColor: "#C084FC",
+    },
+  },
+  {
+    code: FrameworkCode.DPDP,
+    name: "India Digital Personal Data Protection Act",
+    shortLabel: "DPDP",
+    category: "Data Privacy & Governance",
+    jurisdiction: "India",
+    issuingAuthority: "Ministry of Electronics and Information Technology (MeitY) / DPBI",
+    instrumentType: "Primary Legislation (Act No. 22 of 2023)",
+    officialReferenceUrl: "https://www.meity.gov.in/data-protection-framework",
+    accent: {
+      bg: "#FEF3C7",
+      color: "#B5750A",
+      border: "#FDE68A",
+      pillBg: "rgba(245, 158, 11, 0.2)",
+      pillBorder: "#F59E0B",
+      pillColor: "#FBBF24",
+    },
+  },
+  {
+    code: FrameworkCode.ISO42001,
+    name: "ISO/IEC 42001:2023 Artificial Intelligence",
+    shortLabel: "ISO 42001",
+    category: "AI Governance & Safety",
+    jurisdiction: "Global / International",
+    issuingAuthority: "International Organization for Standardization (ISO / IEC)",
+    instrumentType: "International Standard",
+    officialReferenceUrl: "https://www.iso.org/standard/81230.html",
+    accent: {
+      bg: "#ECFDF5",
+      color: "#059669",
+      border: "#A7F3D0",
+      pillBg: "rgba(20, 184, 166, 0.2)",
+      pillBorder: "#14B8A6",
+      pillColor: "#2DD4BF",
+    },
+  },
+  {
+    code: FrameworkCode.HIPAA,
+    name: "HIPAA Security & Privacy Rule",
+    shortLabel: "HIPAA",
+    category: "Healthcare Security & Privacy",
+    jurisdiction: "United States (US Federal)",
+    issuingAuthority: "U.S. Department of Health and Human Services (HHS / OCR)",
+    instrumentType: "Federal Statutory Regulation (45 CFR Parts 160, 162, 164)",
+    officialReferenceUrl: "https://www.hhs.gov/hipaa/for-professionals/security/index.html",
+    accent: {
+      bg: "#FFE4E6",
+      color: "#E11D48",
+      border: "#FECDD3",
+      pillBg: "rgba(244, 63, 94, 0.2)",
+      pillBorder: "#F43F5E",
+      pillColor: "#FB7185",
+    },
+  },
+  {
+    code: FrameworkCode.NIST_800_53,
+    name: "NIST SP 800-53 Security and Privacy Controls",
+    shortLabel: "NIST 800-53",
+    category: "Security & Privacy Controls",
+    jurisdiction: "United States (US Federal) / Global",
+    issuingAuthority: "National Institute of Standards and Technology (NIST)",
+    instrumentType: "Special Publication (SP 800-53 Rev. 5 / 5.2.0)",
+    officialReferenceUrl: "https://csrc.nist.gov/publications/detail/sp/800-53/rev-5/final",
+    accent: {
+      bg: "#EEF2FF",
+      color: "#3730A3",
+      border: "#C7D2FE",
+      pillBg: "rgba(99, 102, 241, 0.2)",
+      pillBorder: "#6366F1",
+      pillColor: "#818CF8",
+    },
+  },
+  {
+    code: FrameworkCode.NIST_AI_RMF,
+    name: "NIST AI Risk Management Framework (AI RMF 1.0)",
+    shortLabel: "NIST AI RMF",
+    category: "AI Governance & Risk Management",
+    jurisdiction: "United States (US Federal) / Global",
+    issuingAuthority: "National Institute of Standards and Technology (NIST)",
+    instrumentType: "NIST Artificial Intelligence Framework (AI 100-1)",
+    officialReferenceUrl: "https://www.nist.gov/itl/ai-risk-management-framework",
+    accent: {
+      bg: "#ECFEFF",
+      color: "#0E7490",
+      border: "#A5F3FC",
+      pillBg: "rgba(6, 182, 212, 0.2)",
+      pillBorder: "#06B6D4",
+      pillColor: "#22D3EE",
+    },
+  },
+] as const;
+
+export const ALL_FRAMEWORK_CODES: readonly FrameworkCode[] = SUPPORTED_FRAMEWORKS.map(
+  (f) => f.code,
+);
+
+export const FRAMEWORK_METADATA: Record<FrameworkCode, SupportedFrameworkDefinition> =
+  Object.fromEntries(SUPPORTED_FRAMEWORKS.map((f) => [f.code, f])) as Record<
+    FrameworkCode,
+    SupportedFrameworkDefinition
+  >;
 
 export enum AssetType {
   HARDWARE = "HARDWARE",
