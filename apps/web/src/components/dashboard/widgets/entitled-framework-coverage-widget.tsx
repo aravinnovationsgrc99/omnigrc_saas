@@ -121,7 +121,7 @@ export function EntitledFrameworkCoverageWidget({
       {controls && (
         <div className="pt-3 border-t border-slate-100 min-w-0">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-medium mb-2">
-            <span className="truncate">Control Reference Coverage</span>
+            <span className="truncate">Control Coverage ({controls.total} Controls)</span>
             <span className="text-teal-700 font-bold omni-mono shrink-0">{controls.coveragePercentage}% Overall</span>
           </div>
 

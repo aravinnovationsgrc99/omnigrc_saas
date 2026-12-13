@@ -88,6 +88,7 @@ enum AssetCriticality {
   LOW
   MEDIUM
   HIGH
+  CRITICAL
 }
 
 enum AssetEnvironment {

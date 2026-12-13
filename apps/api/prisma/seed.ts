@@ -37,6 +37,8 @@ import {
 } from '@omnigrc/shared';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { EvidenceStorageService } from '../src/evidence/evidence-storage.service';
 import { EvidenceScannerService } from '../src/evidence/evidence-scanner.service';
 import { ClamAvScannerEngine } from '../src/evidence/clamav-scanner.engine';
@@ -88,6 +90,68 @@ async function main() {
     console.error('REFUSED: demo seed.ts cannot run when NODE_ENV=production unless ALLOW_DEMO_SEED=true.');
     process.exit(1);
   }
+  // Offline RBI Snapshot path (--offline)
+  if (process.env.OFFLINE_DEMO === 'true') {
+    const snapshotPath = path.resolve(__dirname, '../../../docs/demo/rbi-snapshot.json');
+    if (fs.existsSync(snapshotPath)) {
+      const snapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+      const snapDate = String(snapshot.retrievedAt || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+      const rbiCatalogue = await prisma.regulatoryCatalogueEntry.upsert({
+        where: { code: 'IN_RBI_CYBER_RESILIENCE' },
+        update: {},
+        create: {
+          code: 'IN_RBI_CYBER_RESILIENCE',
+          displayName: 'RBI IT Governance, Risk, Controls and Cyber Resilience Directions',
+          jurisdiction: 'India',
+          issuingAuthority: 'Reserve Bank of India (RBI)',
+          instrumentType: 'DIRECTIVE',
+          officialSourceUrl: snapshot.source?.configuredEndpoint || 'https://www.rbi.org.in/notifications_rss.xml',
+          verificationStatus: 'VERIFIED',
+          ingestionMethod: 'AUTOMATED_FEED',
+          connectorStatus: 'ACTIVE',
+        },
+      });
+      const rbiSource = await prisma.regulatorySource.upsert({
+        where: {
+          regulatorCode_configuredEndpoint: {
+            regulatorCode: snapshot.source?.regulatorCode || 'RBI',
+            configuredEndpoint: snapshot.source?.configuredEndpoint || 'https://www.rbi.org.in/notifications_rss.xml',
+          },
+        },
+        update: { catalogueEntryId: rbiCatalogue.id },
+        create: {
+          regulatorCode: snapshot.source?.regulatorCode || 'RBI',
+          displayName: snapshot.source?.displayName || 'Reserve Bank of India — Official Notifications & Circulars Feed',
+          catalogueEntryId: rbiCatalogue.id,
+          officialDomain: snapshot.source?.officialDomain || 'rbi.org.in',
+          configuredEndpoint: snapshot.source?.configuredEndpoint || 'https://www.rbi.org.in/notifications_rss.xml',
+          sourceType: 'RSS',
+          isEnabled: true,
+        },
+      });
+      for (const pub of snapshot.publications || []) {
+        await prisma.regulatoryPublication.upsert({
+          where: { sourceId_canonicalUrl: { sourceId: rbiSource.id, canonicalUrl: pub.canonicalUrl } },
+          update: {
+            title: `${pub.title} [snapshot from ${snapDate}]`,
+            publicationNumber: `snapshot from ${snapDate}`,
+          },
+          create: {
+            sourceId: rbiSource.id,
+            catalogueEntryId: rbiCatalogue.id,
+            externalId: pub.externalId,
+            canonicalUrl: pub.canonicalUrl,
+            title: `${pub.title} [snapshot from ${snapDate}]`,
+            publicationNumber: `snapshot from ${snapDate}`,
+            publicationDate: pub.publicationDate ? new Date(pub.publicationDate) : new Date(),
+            contentHash: pub.contentHash || crypto.createHash('sha256').update(pub.canonicalUrl).digest('hex'),
+          },
+        });
+      }
+      console.log(`Loaded ${(snapshot.publications || []).length} RBI publications (snapshot from ${snapDate}).`);
+    }
+  }
+
   console.log('Seeding OMNiGRC Bank Demo database...');
 
   // 1. Demo Organization & Compliance Profile
@@ -116,7 +180,7 @@ async function main() {
       regulatedEntityTypes: ['Scheduled Commercial Bank'],
       handlesPersonalData: true,
       handlesPaymentData: true,
-      isSignificantDataFiduciary: true,
+      isSignificantDataFiduciary: false,
     },
     create: {
       organizationId: org.id,
@@ -125,7 +189,7 @@ async function main() {
       regulatedEntityTypes: ['Scheduled Commercial Bank'],
       handlesPersonalData: true,
       handlesPaymentData: true,
-      isSignificantDataFiduciary: true,
+      isSignificantDataFiduciary: false,
     },
   });
 
@@ -309,6 +373,26 @@ async function main() {
     });
   }
 
+  // Overdue Vendor Assessments for the 2 overdue-review vendors (so metrics.vendors.assessmentsOverdueCount = 2)
+  const overdueAssessments = [
+    { id: 'a5000000-0000-0000-0000-000000000001', vendorId: 'a1000000-0000-0000-0000-000000000003', title: 'Annual KYC Sub-Processor & DPDP Security Review (Overdue)' },
+    { id: 'a5000000-0000-0000-0000-000000000002', vendorId: 'a1000000-0000-0000-0000-000000000005', title: 'Annual SMS/SMTP Statement Relay Security Review (Overdue)' },
+  ];
+  for (const va of overdueAssessments) {
+    await prisma.vendorAssessment.upsert({
+      where: { id: va.id },
+      update: { title: va.title, status: 'OVERDUE' },
+      create: {
+        id: va.id,
+        organizationId: org.id,
+        vendorId: va.vendorId,
+        title: va.title,
+        status: 'OVERDUE',
+        evaluatorId: createdUsers[3].id,
+      },
+    });
+  }
+
   // 6. Assets (28)
   for (let idx = 0; idx < DEMO_ASSETS.length; idx++) {
     const a = DEMO_ASSETS[idx];
@@ -369,6 +453,7 @@ async function main() {
     FrameworkCode.GDPR,
     FrameworkCode.ISO42001,
     FrameworkCode.NIST_800_53,
+    FrameworkCode.NIST_AI_RMF,
   ]) {
     const fwId = frameworkMap.get(fwCode);
     if (!fwId) continue;
@@ -395,6 +480,7 @@ async function main() {
   const gdprRefs = refsByFramework.get(FrameworkCode.GDPR) || [];
   const iso42Refs = refsByFramework.get(FrameworkCode.ISO42001) || [];
   const nistRefs = refsByFramework.get(FrameworkCode.NIST_800_53) || [];
+  const nistAiRefs = refsByFramework.get(FrameworkCode.NIST_AI_RMF) || [];
 
   const dpdpCoveredCount = Math.round(dpdpRefs.length * 0.705);
   const dpdpPartialCount = Math.min(6, Math.max(0, dpdpRefs.length - dpdpCoveredCount - 7));
@@ -457,6 +543,32 @@ async function main() {
   await assignRefsToControls(gdprRefs, gdprCoveredCount, 3, 9, true);
   await assignRefsToControls(iso42Refs, iso42CoveredCount, 2, 39, false);
   await assignRefsToControls(nistRefs, nistCoveredCount, 2, 0, true);
+  // NIST AI RMF: 20% coverage (19 of 95) mapped from chatbot, fraud-model, and AI-use controls (indices 39..42)
+  const aiControlIndices = [39, 40, 41, 42];
+  for (let i = 0; i < Math.min(19, nistAiRefs.length); i++) {
+    const ref = nistAiRefs[i];
+    const ctrl = DEMO_CONTROLS[aiControlIndices[i % aiControlIndices.length]];
+    const status = i % 5 === 0 ? MappingStatus.OVERRIDDEN : MappingStatus.APPROVED;
+    await prisma.controlFrameworkMapping.upsert({
+      where: { controlId_frameworkReferenceId: { controlId: ctrl.id, frameworkReferenceId: ref.id } },
+      update: {
+        status,
+        confidenceScore: status === MappingStatus.OVERRIDDEN ? null : 0.9,
+        modelTier: status === MappingStatus.OVERRIDDEN ? null : ModelTier.TIER_1,
+        reviewedById: adminUser.id,
+        reviewedAt: daysFromNow(-8),
+      },
+      create: {
+        controlId: ctrl.id,
+        frameworkReferenceId: ref.id,
+        status,
+        confidenceScore: status === MappingStatus.OVERRIDDEN ? null : 0.9,
+        modelTier: status === MappingStatus.OVERRIDDEN ? null : ModelTier.TIER_1,
+        reviewedById: adminUser.id,
+        reviewedAt: daysFromNow(-8),
+      },
+    });
+  }
 
   // 8. Risks (16: 4 HIGH, 6 MEDIUM, 6 LOW) + RiskControl links
   for (let i = 0; i < DEMO_RISKS.length; i++) {
@@ -846,7 +958,7 @@ async function main() {
   const dpdpCatalogue = await prisma.regulatoryCatalogueEntry.upsert({
     where: { code: 'IN_DPDP_ACT_2023' },
     update: {
-      officialSourceUrl: 'https://www.meity.gov.in/writereaddata/files/Digital%20Personal%20Data%20Protection%20Rules%2C%202025.pdf',
+      officialSourceUrl: 'https://pib.gov.in/PressReleasePage.aspx?PRID=2190655',
     },
     create: {
       code: 'IN_DPDP_ACT_2023',
@@ -854,7 +966,7 @@ async function main() {
       jurisdiction: 'India',
       issuingAuthority: 'Ministry of Electronics and Information Technology (MeitY)',
       instrumentType: 'REGULATION',
-      officialSourceUrl: 'https://www.meity.gov.in/writereaddata/files/Digital%20Personal%20Data%20Protection%20Rules%2C%202025.pdf',
+      officialSourceUrl: 'https://pib.gov.in/PressReleasePage.aspx?PRID=2190655',
       verificationStatus: 'VERIFIED',
       ingestionMethod: 'MANUAL_INTAKE',
       connectorStatus: 'ACTIVE',
@@ -865,7 +977,7 @@ async function main() {
     where: {
       regulatorCode_configuredEndpoint: {
         regulatorCode: 'IN_DPDP_RULES_2025',
-        configuredEndpoint: 'https://www.meity.gov.in/writereaddata/files/Digital%20Personal%20Data%20Protection%20Rules%2C%202025.pdf',
+        configuredEndpoint: 'https://pib.gov.in/PressReleasePage.aspx?PRID=2190655',
       },
     },
     update: { catalogueEntryId: dpdpCatalogue.id },
@@ -874,13 +986,13 @@ async function main() {
       displayName: 'MeitY DPDP Rules 2025 Gazette',
       catalogueEntryId: dpdpCatalogue.id,
       officialDomain: 'meity.gov.in',
-      configuredEndpoint: 'https://www.meity.gov.in/writereaddata/files/Digital%20Personal%20Data%20Protection%20Rules%2C%202025.pdf',
+      configuredEndpoint: 'https://pib.gov.in/PressReleasePage.aspx?PRID=2190655',
       sourceType: 'MANUAL',
       isEnabled: true,
     },
   });
 
-  const dpdpPubUrl = 'https://www.meity.gov.in/writereaddata/files/Digital%20Personal%20Data%20Protection%20Rules%2C%202025.pdf';
+  const dpdpPubUrl = 'https://pib.gov.in/PressReleasePage.aspx?PRID=2190655';
   const dpdpPub = await prisma.regulatoryPublication.upsert({
     where: { sourceId_canonicalUrl: { sourceId: dpdpSource.id, canonicalUrl: dpdpPubUrl } },
     update: { catalogueEntryId: dpdpCatalogue.id },
@@ -994,6 +1106,68 @@ async function main() {
           },
         });
       }
+    }
+  }
+
+  // Offline RBI Snapshot path (--offline)
+  if (process.env.OFFLINE_DEMO === 'true') {
+    const snapshotPath = path.resolve(__dirname, '../../../docs/demo/rbi-snapshot.json');
+    if (fs.existsSync(snapshotPath)) {
+      const snapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+      const snapDate = String(snapshot.retrievedAt || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+      const rbiCatalogue = await prisma.regulatoryCatalogueEntry.upsert({
+        where: { code: 'IN_RBI_CYBER_RESILIENCE' },
+        update: {},
+        create: {
+          code: 'IN_RBI_CYBER_RESILIENCE',
+          displayName: 'RBI IT Governance, Risk, Controls and Cyber Resilience Directions',
+          jurisdiction: 'India',
+          issuingAuthority: 'Reserve Bank of India (RBI)',
+          instrumentType: 'DIRECTIVE',
+          officialSourceUrl: snapshot.source?.configuredEndpoint || 'https://www.rbi.org.in/notifications_rss.xml',
+          verificationStatus: 'VERIFIED',
+          ingestionMethod: 'AUTOMATED_FEED',
+          connectorStatus: 'ACTIVE',
+        },
+      });
+      const rbiSource = await prisma.regulatorySource.upsert({
+        where: {
+          regulatorCode_configuredEndpoint: {
+            regulatorCode: snapshot.source?.regulatorCode || 'RBI',
+            configuredEndpoint: snapshot.source?.configuredEndpoint || 'https://www.rbi.org.in/notifications_rss.xml',
+          },
+        },
+        update: { catalogueEntryId: rbiCatalogue.id },
+        create: {
+          regulatorCode: snapshot.source?.regulatorCode || 'RBI',
+          displayName: snapshot.source?.displayName || 'Reserve Bank of India — Official Notifications & Circulars Feed',
+          catalogueEntryId: rbiCatalogue.id,
+          officialDomain: snapshot.source?.officialDomain || 'rbi.org.in',
+          configuredEndpoint: snapshot.source?.configuredEndpoint || 'https://www.rbi.org.in/notifications_rss.xml',
+          sourceType: 'RSS',
+          isEnabled: true,
+        },
+      });
+      for (const pub of snapshot.publications || []) {
+        await prisma.regulatoryPublication.upsert({
+          where: { sourceId_canonicalUrl: { sourceId: rbiSource.id, canonicalUrl: pub.canonicalUrl } },
+          update: {
+            title: `${pub.title} [snapshot from ${snapDate}]`,
+            publicationNumber: `snapshot from ${snapDate}`,
+          },
+          create: {
+            sourceId: rbiSource.id,
+            catalogueEntryId: rbiCatalogue.id,
+            externalId: pub.externalId,
+            canonicalUrl: pub.canonicalUrl,
+            title: `${pub.title} [snapshot from ${snapDate}]`,
+            publicationNumber: `snapshot from ${snapDate}`,
+            publicationDate: pub.publicationDate ? new Date(pub.publicationDate) : new Date(),
+            contentHash: pub.contentHash || crypto.createHash('sha256').update(pub.canonicalUrl).digest('hex'),
+          },
+        });
+      }
+      console.log(`Loaded ${(snapshot.publications || []).length} RBI publications (snapshot from ${snapDate}).`);
     }
   }
 

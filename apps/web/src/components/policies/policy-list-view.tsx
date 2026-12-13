@@ -1670,7 +1670,7 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
                     rows={2}
                     value={companyContext}
                     onChange={(e) => setCompanyContext(e.target.value)}
-                    placeholder="e.g. Meridian Health Pvt. Ltd. | Healthcare & Telehealth | HIPAA & ISO 27001 scope"
+                    placeholder="e.g. Meridian Bank Ltd | Retail & Digital Banking | DPDP & ISO 27001 scope"
                     className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 bg-slate-50"
                   />
                   <p className="text-[10px] text-slate-500 mt-0.5">

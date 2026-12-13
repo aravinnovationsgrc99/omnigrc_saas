@@ -489,7 +489,7 @@ export function SettingsView() {
                 <div className="bg-slate-50/70 p-2.5 rounded border border-slate-200/70">
                   <span className="text-[11px] text-[#5B6672] block">Industry & Sector</span>
                   <span className="font-semibold text-teal-800 text-sm">
-                    {orgDetails.industry || 'Healthcare & Life Sciences'}
+                    {orgDetails.industry || 'Banking & Financial Services'}
                   </span>
                 </div>
               </div>
@@ -516,7 +516,7 @@ export function SettingsView() {
                     <MapPin size={11} className="text-teal-700" /> Registered Address
                   </span>
                   <span className="text-slate-800 font-medium block">
-                    {orgDetails.registeredAddress || 'Plot 42, Healthcare City, Cyberabad, Hyderabad, Telangana 500081, India'}
+                    {orgDetails.registeredAddress || 'Plot C-42, Bandra Kurla Complex, Mumbai, Maharashtra 400051, India'}
                   </span>
                 </div>
                 <div className="bg-slate-50/70 p-2.5 rounded border border-slate-200/70">
@@ -839,7 +839,7 @@ export function SettingsView() {
                     value={editOrgName}
                     onChange={(e) => setEditOrgName(e.target.value)}
                     className="omni-input w-full text-xs"
-                    placeholder="e.g. Meridian Health Pvt. Ltd."
+                    placeholder="e.g. Meridian Bank Ltd (Demo)"
                   />
                 </div>
 
@@ -850,7 +850,7 @@ export function SettingsView() {
                     value={editIndustry}
                     onChange={(e) => setEditIndustry(e.target.value)}
                     className="omni-input w-full text-xs"
-                    placeholder="e.g. Healthcare & Life Sciences"
+                    placeholder="e.g. Banking & Financial Services"
                   />
                 </div>
               </div>

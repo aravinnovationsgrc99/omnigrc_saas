@@ -264,7 +264,7 @@ export function LoginScreen() {
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Meridian Health Pvt. Ltd."
+                    placeholder="e.g. Meridian Bank Ltd"
                     value={org}
                     onChange={(e) => setOrg(e.target.value)}
                     style={{

@@ -561,7 +561,7 @@ function getDemoAiReport(pub: Publication | null): ImpactAnalysisReport {
           severity: 'CRITICAL',
           confidence: 'HIGH',
           confidenceScore: 0.98,
-          aiInterpretation: 'Healthcare platforms must implement verifiable parental consent before processing any health records or biometric telemetry of data principals below 18 years of age.',
+          aiInterpretation: 'Data fiduciaries must implement verifiable parental consent before processing personal data or behavioural telemetry of data principals below 18 years of age.',
           potentialOrganizationalImpact: 'Patient registration workflows, pediatric telemedicine forms, and mobile app onboarding require identity verification and parental OTP integration.',
           recommendedAction: 'Deploy Aadhaar / DigiLocker-backed parental verification modal in the patient onboarding portal.',
           suggestedAction: 'Deploy Aadhaar / DigiLocker-backed parental verification modal in the patient onboarding portal.',

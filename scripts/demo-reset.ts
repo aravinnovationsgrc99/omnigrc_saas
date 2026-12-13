@@ -73,6 +73,7 @@ async function main(): Promise<void> {
   }
 
   const allowRemote = process.argv.includes('--allow-remote');
+  const isOffline = process.argv.includes('--offline');
   const apiDir = path.resolve(__dirname, '..', 'apps', 'api');
   const fileEnv = readEnvFallback(path.join(apiDir, '.env'));
   const databaseUrl = process.env.DATABASE_URL || fileEnv.DATABASE_URL;
@@ -86,7 +87,12 @@ async function main(): Promise<void> {
   assertLocalUrl('DATABASE_URL', databaseUrl, allowRemote);
   if (directUrl) assertLocalUrl('DIRECT_URL', directUrl, allowRemote);
 
-  const env = { ...process.env, DATABASE_URL: databaseUrl, DIRECT_URL: directUrl };
+  const env = {
+    ...process.env,
+    DATABASE_URL: databaseUrl,
+    DIRECT_URL: directUrl,
+    ...(isOffline ? { OFFLINE_DEMO: 'true' } : {}),
+  };
   const startedAt = Date.now();
 
   console.log('\n=== 1/6 Applying Prisma migrations ===');

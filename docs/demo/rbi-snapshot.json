@@ -1,0 +1,81 @@
+{
+  "retrievedAt": "2026-12-13T19:17:44.002Z",
+  "source": {
+    "regulatorCode": "RBI",
+    "displayName": "Reserve Bank of India — Official Notifications & Circulars Feed",
+    "officialDomain": "rbi.org.in",
+    "configuredEndpoint": "https://www.rbi.org.in/notifications_rss.xml"
+  },
+  "publications": [
+    {
+      "externalId": "13783",
+      "title": "Reserve Bank of India (Rural Co-operative Banks - Concentration Risk Management) Directions, 2026",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13783&Mode=0",
+      "publicationDate": "2026-12-10T12:30:00.000Z",
+      "contentHash": "e5be41651ce2d0f1b5c3294d1972a2e20692fae5ea19c77cb4e135a3ecfc2f7d"
+    },
+    {
+      "externalId": "13784",
+      "title": "Reserve Bank of India (Rural Co-operative Banks – Credit Facilities) – Amendment Directions, 2026",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13784&Mode=0",
+      "publicationDate": "2026-12-10T12:30:00.000Z",
+      "contentHash": "9fac3ddac81c563bbf6e7677199152c623949dd5ff4815ee0f33b731d24ec136"
+    },
+    {
+      "externalId": "13785",
+      "title": "Reserve Bank of India (Rural Co-operative Banks – Concentration Risk Management) Repeal Directions, 2026",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13785&Mode=0",
+      "publicationDate": "2026-12-10T12:30:00.000Z",
+      "contentHash": "deb42fc96dc495d117fc591e552804703b945ca7656120fe81c21ac6435c9a34"
+    },
+    {
+      "externalId": "13782",
+      "title": "Guidance on Responsible Adoption of Artificial Intelligence (RAAI Guidance) in the Financial Sector, 2026",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13782&Mode=0",
+      "publicationDate": "2026-12-10T10:10:00.000Z",
+      "contentHash": "8929aaca5de6070fa28da407b43fb018b3b16490256aa81a51cf6abb5f301dfd"
+    },
+    {
+      "externalId": "13781",
+      "title": "Re-organisation of districts in the NCT of Delhi - Lead Bank responsibility - North East district",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13781&Mode=0",
+      "publicationDate": "2026-12-10T05:55:00.000Z",
+      "contentHash": "23bd0f05788a64c6abd3fc05f46fcf6ea2bb4328056d30cb7e4e39f364b28c12"
+    },
+    {
+      "externalId": "13780",
+      "title": "Foreign Exchange Management (Debt Instruments) (Fifth Amendment) Regulations, 2026",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13780&Mode=0",
+      "publicationDate": "2026-12-08T03:45:00.000Z",
+      "contentHash": "5d776b3f5e22c867ed4de98fa736cff4207846097df381250a64578cff44d911"
+    },
+    {
+      "externalId": "13778",
+      "title": "Reserve Bank of India (Non-resident Investment in Debt Instruments) Directions, 2026",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13778&Mode=0",
+      "publicationDate": "2026-12-04T12:10:00.000Z",
+      "contentHash": "72d14373ffe7d3faff4160219e8d4d6b2d9927074bf58a1339222a474d585887"
+    },
+    {
+      "externalId": "13779",
+      "title": "Reserve Bank of India (Non-resident Investment in Debt Instruments) Directions, 2026",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13779&Mode=0",
+      "publicationDate": "2026-12-04T12:10:00.000Z",
+      "contentHash": "0903a3ce485f1584befacb821591e7bb3c0ecf5d49cc3a215df1d56008a60384"
+    },
+    {
+      "externalId": "13777",
+      "title": "Penal Interest on shortfall in CRR and SLR requirements - Change in Bank Rate",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13777&Mode=0",
+      "publicationDate": "2026-12-04T10:25:00.000Z",
+      "contentHash": "f2c6d7547220bcd501c9a85f998a35d7c608c401984d74aebf6dbb79b7292935"
+    },
+    {
+      "externalId": "13776",
+      "title": "Standing Liquidity Facility for Primary Dealers",
+      "canonicalUrl": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13776&Mode=0",
+      "publicationDate": "2026-12-04T05:50:00.000Z",
+      "contentHash": "45d06d6325c2ee5c5965b51cf2f9dae7f2e894fabb129a845276e88ae83b72d0"
+    }
+  ]
+}

@@ -121,6 +121,7 @@ export function AssetListView({ onNavigateToRisk, initialCriticality, initialTyp
 
   const getCriticalityBadgeClass = (criticality: AssetCriticality) => {
     switch (criticality) {
+      case AssetCriticality.CRITICAL:
       case AssetCriticality.HIGH:
         return 'omni-badge-rose';
       case AssetCriticality.MEDIUM:
@@ -194,6 +195,7 @@ export function AssetListView({ onNavigateToRisk, initialCriticality, initialTyp
             aria-label="Filter by criticality"
           >
             <option value="">All Criticality</option>
+            <option value={AssetCriticality.CRITICAL}>CRITICAL</option>
             <option value={AssetCriticality.HIGH}>HIGH</option>
             <option value={AssetCriticality.MEDIUM}>MEDIUM</option>
             <option value={AssetCriticality.LOW}>LOW</option>

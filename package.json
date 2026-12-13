@@ -16,11 +16,13 @@
     "prisma:migrate": "npm run prisma:migrate --workspace=apps/api",
     "prisma:migrate:deploy": "npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma",
     "seed": "npm run seed --workspace=apps/api",
-    "demo:reset": "npx ts-node -P apps/api/tsconfig.json scripts/demo-reset.ts"
+    "demo:reset": "npx ts-node -P apps/api/tsconfig.json scripts/demo-reset.ts",
+    "demo:preflight": "npx ts-node -P apps/api/tsconfig.json scripts/demo-preflight.ts"
   },
   "devDependencies": {
     "@types/node": "^20.11.16",
     "concurrently": "^8.2.2",
+    "playwright": "^1.66.0",
     "typescript": "^5.3.3"
   },
   "dependencies": {

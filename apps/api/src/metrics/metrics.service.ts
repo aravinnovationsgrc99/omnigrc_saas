@@ -23,6 +23,7 @@ import {
   VulnerabilityStatus,
   PolicyStatus,
   VendorStatus,
+  FrameworkCode,
   VendorAssessmentStatus,
   AuditPlanStatus,
   FindingStatus,
@@ -153,7 +154,7 @@ export class MetricsService {
     ] = await Promise.all([
       // Assets
       this.prisma.asset.count({ where: { ...scopeWhere, deletedAt: null } }),
-      this.prisma.asset.count({ where: { ...scopeWhere, deletedAt: null, criticality: 'HIGH' } }),
+      this.prisma.asset.count({ where: { ...scopeWhere, deletedAt: null, criticality: { in: ['HIGH', 'CRITICAL'] as any } } }),
       this.prisma.asset.count({ where: { ...scopeWhere, deletedAt: null, isManaged: true } }),
       this.prisma.asset.count({ where: { ...scopeWhere, deletedAt: null, isManaged: false } }),
       this.prisma.asset.groupBy({ by: ['environment'], where: { ...scopeWhere, deletedAt: null }, _count: true }),
@@ -374,16 +375,27 @@ export class MetricsService {
             ? 'PARTIAL'
             : 'COMPLETE';
 
-    const totalRefSummary = frameworkCoverage.reduce((sum, f) => sum + f.totalReferences, 0);
-    const coveredRefSummary = frameworkCoverage.reduce((sum, f) => sum + f.covered, 0);
-    const partialRefSummary = frameworkCoverage.reduce((sum, f) => sum + f.partial, 0);
-    const notCoveredRefSummary = frameworkCoverage.reduce((sum, f) => sum + f.notCovered, 0);
+    const HEADLINE_FRAMEWORK_CODES = new Set<string>([
+      FrameworkCode.DPDP,
+      FrameworkCode.ISO27001,
+      FrameworkCode.SOC2,
+      FrameworkCode.GDPR,
+      FrameworkCode.ISO42001,
+    ]);
+    const headlineFrameworks = frameworkCoverage.filter((f) => HEADLINE_FRAMEWORK_CODES.has(f.code));
+    const totalRefSummary = headlineFrameworks.reduce((sum, f) => sum + f.totalReferences, 0);
+    const coveredRefSummary = headlineFrameworks.reduce((sum, f) => sum + f.covered, 0);
+    const partialRefSummary = headlineFrameworks.reduce((sum, f) => sum + f.partial, 0);
+    const notCoveredRefSummary = headlineFrameworks.reduce((sum, f) => sum + f.notCovered, 0);
     const overallCoveragePercentage = totalRefSummary > 0
       ? Math.round((coveredRefSummary / totalRefSummary) * 1000) / 10
       : 0;
+    const totalControlsCount = this.prisma.control?.count
+      ? await this.prisma.control.count({ where: { ...scopeWhere, deletedAt: null } })
+      : 0;
 
     const controls: ControlCoverageMetricsDto = {
-      total: totalRefSummary,
+      total: totalControlsCount,
       covered: coveredRefSummary,
       partial: partialRefSummary,
       notCovered: notCoveredRefSummary,
