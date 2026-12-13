@@ -6,7 +6,7 @@ import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { LicenseVerificationService } from '../license-verification/license-verification.service';
 import { FrameworkEntitlementsService } from '../frameworks/framework-entitlements.service';
-import { generateDevSignedLicenseArtifact, Role, DeploymentModel, InvitationStatus } from '@omnigrc/shared';
+import { generateDevSignedLicenseArtifact, getRequiredSecret, Role, DeploymentModel, InvitationStatus } from '@omnigrc/shared';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 
@@ -17,7 +17,7 @@ describe('E2E Multi-Organization Provisioning & License Gate Suite', () => {
   let licenseVerificationService: LicenseVerificationService;
   let frameworkEntitlementsService: FrameworkEntitlementsService;
 
-  const M2M_SECRET = process.env.CONTROL_PLANE_PROVISIONING_SECRET || 'omnigrc-dev-control-plane-secret-change-in-prod';
+  let M2M_SECRET = 'omnigrc-dev-control-plane-secret-change-in-prod';
 
   // Test Organization IDs & Deployment IDs
   const TEST_ORG_A_ID = 'test-org-a-1111-1111-111111111111';
@@ -35,6 +35,8 @@ describe('E2E Multi-Organization Provisioning & License Gate Suite', () => {
 
     app = moduleFixture.createNestApplication();
     await app.init();
+
+    M2M_SECRET = getRequiredSecret('CONTROL_PLANE_PROVISIONING_SECRET', 'CONTROL_PLANE_M2M_SECRET');
 
     prisma = app.get(PrismaService);
     licenseVerificationService = app.get(LicenseVerificationService);

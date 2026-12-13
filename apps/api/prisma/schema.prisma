@@ -706,7 +706,7 @@ model ControlFrameworkMapping {
   frameworkReferenceId String?
   status               MappingStatus @default(SUGGESTED)
   confidenceScore      Float?
-  modelTier            ModelTier     @default(TIER_1)
+  modelTier            ModelTier?
   reviewReason         String?
   reviewFlaggedAt      DateTime?
   reviewedById         String?

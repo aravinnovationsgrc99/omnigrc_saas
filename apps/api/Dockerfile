@@ -20,7 +20,13 @@ RUN npm run build --workspace=packages/shared
 RUN npx prisma generate --schema=apps/api/prisma/schema.prisma
 RUN npm run build --workspace=apps/api
 
+# Tools stage (retains devDependencies such as ts-node, plus data/ and scripts/ for one-shot seeding)
+FROM builder AS tools
+COPY data ./data
+COPY scripts ./scripts
+
 # Prune devDependencies for production runtime, keeping Prisma CLI for one-off migration jobs
+FROM builder AS prod-builder
 RUN npm prune --production && npm install --no-save prisma@5.22.0
 
 # Stage 2: Production runner stage (No source code / tests / .git)
@@ -34,17 +40,18 @@ ENV PORT=4000
 COPY package*.json ./
 
 # Copy compiled shared package
-COPY --from=builder /app/packages/shared/package*.json ./packages/shared/
-COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
+COPY --from=prod-builder /app/packages/shared/package*.json ./packages/shared/
+COPY --from=prod-builder /app/packages/shared/dist ./packages/shared/dist
 
-# Copy compiled NestJS dist, Prisma schema/migrations, and docker-entrypoint.sh
-COPY --from=builder /app/apps/api/package*.json ./apps/api/
-COPY --from=builder /app/apps/api/dist ./apps/api/dist
-COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
-COPY --from=builder /app/apps/api/docker-entrypoint.sh ./apps/api/docker-entrypoint.sh
+# Copy compiled NestJS dist, PDF worker, Prisma schema/migrations, and docker-entrypoint.sh
+COPY --from=prod-builder /app/apps/api/package*.json ./apps/api/
+COPY --from=prod-builder /app/apps/api/dist ./apps/api/dist
+COPY --from=prod-builder /app/apps/api/src/document-intelligence/pdf-parser.worker.js ./apps/api/dist/src/document-intelligence/pdf-parser.worker.js
+COPY --from=prod-builder /app/apps/api/prisma ./apps/api/prisma
+COPY --from=prod-builder /app/apps/api/docker-entrypoint.sh ./apps/api/docker-entrypoint.sh
 
 # Copy production node_modules
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=prod-builder /app/node_modules ./node_modules
 
 RUN chmod +x /app/apps/api/docker-entrypoint.sh && mkdir -p /app/uploads/evidence && chown -R node:node /app/uploads
 

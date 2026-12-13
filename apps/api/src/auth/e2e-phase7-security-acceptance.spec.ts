@@ -9,6 +9,7 @@ import { DepartmentsService } from '../departments/departments.service';
 import { ProjectsService } from '../projects/projects.service';
 import { FrameworkEntitlementsService } from '../frameworks/framework-entitlements.service';
 import { EvidenceService } from '../evidence/evidence.service';
+import { EvidenceScannerService } from '../evidence/evidence-scanner.service';
 import { ApprovalEngineService } from '../approval/approval-engine.service';
 import { DocumentIntelligenceService } from '../document-intelligence/document-intelligence.service';
 import { WorkflowService } from '../workflow/workflow.service';
@@ -90,6 +91,13 @@ describe('Phase 7 — Dedicated Security, Settings, Access Control & Acceptance 
     projectsService = moduleRef.get<ProjectsService>(ProjectsService);
     entitlementService = moduleRef.get<FrameworkEntitlementsService>(FrameworkEntitlementsService);
     evidenceService = moduleRef.get<EvidenceService>(EvidenceService);
+    process.env.ENABLE_MALWARE_SCANNER = 'true';
+    const scannerService = moduleRef.get<EvidenceScannerService>(EvidenceScannerService);
+    scannerService.registerEngine({
+      engineName: 'TestCleanStubScanner',
+      isConfigured: () => true,
+      scan: async () => ({ status: EvidenceScanStatus.CLEAN, engineName: 'TestCleanStubScanner' }),
+    });
     approvalService = moduleRef.get<ApprovalEngineService>(ApprovalEngineService);
     docIntelService = moduleRef.get<DocumentIntelligenceService>(DocumentIntelligenceService);
     workflowService = moduleRef.get<WorkflowService>(WorkflowService);

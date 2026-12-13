@@ -203,7 +203,7 @@ describe('GRC Intelligence Chat & Security Acceptance Suite', () => {
     const originalEnv = process.env.NODE_ENV;
     try {
       process.env.NODE_ENV = 'production';
-      jest.spyOn(geminiProvider, 'isAvailable').mockReturnValue(false);
+      jest.spyOn(GeminiProvider.prototype, 'isAvailable').mockReturnValue(false);
 
       const res = await chatService.processChat(orgA, userAdminA.id, Role.ADMIN, {
         prompt: 'Test production failure handling',

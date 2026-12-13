@@ -5,8 +5,9 @@ import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { EvidenceService } from './evidence.service';
 import { EvidenceStorageService } from './evidence-storage.service';
+import { EvidenceScannerService } from './evidence-scanner.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
-import { Role, ProductAccessStatus, EvidenceType, EvidenceStatus } from '@omnigrc/shared';
+import { Role, ProductAccessStatus, EvidenceType, EvidenceStatus, EvidenceScanStatus } from '@omnigrc/shared';
 
 describe('E2E Phase 3: Universal Evidence & Proof Vault Suite', () => {
   registerTestSystemContext();
@@ -40,6 +41,13 @@ describe('E2E Phase 3: Universal Evidence & Proof Vault Suite', () => {
     evidenceService = app.get<EvidenceService>(EvidenceService);
     storageService = app.get<EvidenceStorageService>(EvidenceStorageService);
     auditLogsService = app.get<AuditLogsService>(AuditLogsService);
+    process.env.ENABLE_MALWARE_SCANNER = 'true';
+    const scannerService = app.get<EvidenceScannerService>(EvidenceScannerService);
+    scannerService.registerEngine({
+      engineName: 'TestCleanStubScanner',
+      isConfigured: () => true,
+      scan: async () => ({ status: EvidenceScanStatus.CLEAN, engineName: 'TestCleanStubScanner' }),
+    });
 
     // Seed test organizations & memberships
     await prisma.organization.upsert({

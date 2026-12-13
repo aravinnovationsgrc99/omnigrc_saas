@@ -609,6 +609,7 @@ export class ControlsService {
             frameworkClauseId: null,
             status: MappingStatus.OVERRIDDEN,
             confidenceScore: null, // Cleared because it is now a human decision
+            modelTier: null, // Cleared because it is now a human override
             reviewedById: userId,
             reviewedAt: new Date(),
             reviewFlaggedAt: null,
@@ -667,6 +668,7 @@ export class ControlsService {
             frameworkClauseId: dto.overrideClauseId,
             status: MappingStatus.OVERRIDDEN,
             confidenceScore: null, // Cleared because it is now a human decision
+            modelTier: null, // Cleared because it is now a human override
             reviewedById: userId,
             reviewedAt: new Date(),
           },

@@ -37,13 +37,17 @@ docker compose -f docker-compose.self-hosted.yml up -d --build
 
 ## 3. Seed Demo Data & Import NIST Catalogs
 
-Run with `NODE_ENV=development` (or any non-`production` value; `seed.ts` and `import-nist.ts` are for test/non-prod seeding, and `scripts/demo-sample-amendment.ts` refuses `NODE_ENV=production`):
+Run via the one-shot `tools` compose profile (built from the `tools` stage with `ts-node`, `prisma`, `data/`, and `scripts/` included; works on a host with only Docker and `git`):
 
 ```sh
-NODE_ENV=development npm run seed --workspace=apps/api
-NODE_ENV=development npx ts-node -P apps/api/tsconfig.json apps/api/prisma/migrate-framework-references.ts
-NODE_ENV=development npx ts-node -P apps/api/tsconfig.json scripts/import-nist.ts
+docker compose -f docker-compose.self-hosted.yml --profile tools build tools
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm tools npx ts-node -P apps/api/tsconfig.json apps/api/prisma/seed.ts
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm tools npx ts-node -P apps/api/tsconfig.json apps/api/prisma/ingest-framework-catalog.ts
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm tools npx ts-node -P apps/api/tsconfig.json apps/api/prisma/migrate-framework-references.ts
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm tools npx ts-node -P apps/api/tsconfig.json scripts/import-nist.ts
 ```
+
+Note: `seed.ts` and `import-nist.ts` are for test/non-prod seeding, and `scripts/demo-sample-amendment.ts` refuses `NODE_ENV=production`.
 
 ## 4. Health Checks
 

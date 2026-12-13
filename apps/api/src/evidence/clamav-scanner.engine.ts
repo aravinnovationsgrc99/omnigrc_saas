@@ -116,7 +116,7 @@ export class ClamAvScannerEngine implements IMalwareScannerEngine {
       });
 
       socket.on('end', () => {
-        const trimmed = response.trim();
+        const trimmed = response.replace(/\0/g, '').trim();
         this.logger.debug(`ClamAV raw response for "${storageKey}": ${trimmed}`);
 
         // Parse response

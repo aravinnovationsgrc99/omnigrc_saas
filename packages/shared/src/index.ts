@@ -1070,7 +1070,7 @@ export interface ControlFrameworkMappingDto {
   frameworkCode?: FrameworkCode;
   status: MappingStatus;
   confidenceScore?: number | null;
-  modelTier: ModelTier;
+  modelTier?: ModelTier | null;
   reviewReason?: string | null;
   reviewFlaggedAt?: string | null;
   reviewedById?: string | null;
@@ -3881,7 +3881,7 @@ export interface AnalysisRunDto {
   id: string;
   documentAnalysisId: string;
   providerName: string;
-  modelTier: ModelTier;
+  modelTier?: ModelTier | null;
   promptVersion: string;
   schemaVersion: string;
   promptTokens?: number | null;

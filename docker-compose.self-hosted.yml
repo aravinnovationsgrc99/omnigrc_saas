@@ -90,6 +90,9 @@ services:
       RESEND_FROM: ${RESEND_FROM:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      ENABLE_MALWARE_SCANNER: ${ENABLE_MALWARE_SCANNER:-true}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -99,6 +102,38 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      clamav:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  clamav:
+    image: clamav/clamav:latest
+    platform: linux/amd64
+    container_name: omnigrc-clamav
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  tools:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: tools
+    image: omnigrc-tools:v1.0.0
+    profiles: ["tools"]
+    working_dir: /app
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: ${DIRECT_URL:?DIRECT_URL is required}
+      DIRECT_URL: ${DIRECT_URL:?DIRECT_URL is required}
+    depends_on:
+      postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
