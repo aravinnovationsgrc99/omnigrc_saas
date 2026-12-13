@@ -97,8 +97,8 @@ async function main(): Promise<void> {
 
   const steps: [string, string][] = [
     ['3/6 Ingesting framework catalog', 'npx ts-node prisma/ingest-framework-catalog.ts'],
-    ['4/6 Migrating framework references', 'npx ts-node prisma/migrate-framework-references.ts'],
-    ['5/6 Importing NIST frameworks (skips if unchanged)', 'npx ts-node -P tsconfig.json ../../scripts/import-nist.ts'],
+    ['4/6 Importing NIST frameworks (skips if unchanged)', 'npx ts-node -P tsconfig.json ../../scripts/import-nist.ts'],
+    ['5/6 Migrating framework references', 'npx ts-node prisma/migrate-framework-references.ts'],
     ['6/6 Seeding demo organization and posture', 'npx ts-node prisma/seed.ts'],
   ];
 
