@@ -1,0 +1,21 @@
+﻿Control ID,Expected DPDP reference,Expected behaviour
+MA-01,Sec 8(5); Rule 6 (encryption),"Tier 1, high"
+MA-02,Sec 8(5); Rule 6 (encryption),"Tier 1, high"
+MA-03,Sec 8(5); Rule 6 (access control),"Tier 1, high"
+MA-04,"Sec 8(6); Rule 7 (breach intimation, 72-hour report)","Tier 1, high"
+MA-05,"Sec 8(5); Rule 6 / Rule 8 (log retention, 1 year)","Tier 1, high"
+MA-06,Sec 5 (notice),"Tier 1, high"
+MA-07,"Sec 6 (consent, withdrawal)","Tier 1, high"
+MA-08,"Sec 8(7); Rule 8 (erasure, retention)","Tier 1, high"
+MA-09,"Sec 11 and 12 (access, correction, erasure rights)","Tier 1, high"
+MA-10,Sec 8(10) and Sec 13 (grievance redressal),"Tier 1, high"
+MA-11,Sec 9 (children's data),"Tier 1, high"
+MA-12,Sec 8(2); Sec 8(5) (processor under valid contract),"Tier 1, medium-high"
+MA-13,Sec 16 (transfer outside India),"Tier 1, medium"
+MA-14,"Sec 10 (Significant Data Fiduciary: DPO, DPIA, audit)",Likely ambiguous; escalation candidate
+MA-15,Sec 8(3) (accuracy and completeness),"Tier 1, medium-high"
+MA-16,"Sec 8(5); Rule 6 (backups, continued processing)","Tier 1, medium"
+MA-17,Sec 8(4) (technical and organisational measures),"Tier 1, medium"
+MA-18,"Sec 8(2), 8(4), 8(5); touches Sec 16","Ambiguous, high-stakes: best human-review example"
+MA-19,Sec 7 (legitimate uses: employment),medium
+MA-20,Sec 8(5) (physical safeguards); weak fit,Low confidence: use for human override

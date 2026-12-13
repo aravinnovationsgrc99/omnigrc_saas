@@ -37,10 +37,28 @@ services:
     image: omnigrc-api:v1.0.0
     container_name: omnigrc-migrate
     restart: "no"
-    entrypoint: ["npx", "prisma", "migrate", "deploy", "--schema=/app/apps/api/prisma/schema.prisma"]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        npx prisma migrate deploy --schema=/app/apps/api/prisma/schema.prisma
+        node -e '
+          const { PrismaClient } = require("@prisma/client");
+          const pwd = process.env.OMNIGRC_APP_PASSWORD;
+          if (!pwd) { console.error("OMNIGRC_APP_PASSWORD is required"); process.exit(1); }
+          const safe = pwd.replace(/\x27/g, "\x27\x27");
+          (async () => {
+            const p = new PrismaClient({ datasources: { db: { url: process.env.DIRECT_URL } } });
+            await p.$$executeRawUnsafe("ALTER ROLE omnigrc_app WITH LOGIN PASSWORD \x27" + safe + "\x27");
+            await p.$$disconnect();
+            console.log("omnigrc_app LOGIN password configured.");
+          })().catch(e => { console.error(e); process.exit(1); });
+        '
     environment:
       DATABASE_URL: ${DIRECT_URL:?DIRECT_URL is required}
       DIRECT_URL: ${DIRECT_URL:?DIRECT_URL is required}
+      OMNIGRC_APP_PASSWORD: ${OMNIGRC_APP_PASSWORD:?OMNIGRC_APP_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy

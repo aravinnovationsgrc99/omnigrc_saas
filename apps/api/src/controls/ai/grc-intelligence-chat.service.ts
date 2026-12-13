@@ -117,7 +117,8 @@ export class GrcIntelligenceChatService {
         } else if (isPredefinedQuestion) {
           providerName = 'OMNiGRC Knowledge Base & Live Organization Context';
         } else {
-          providerName = 'Deterministic Grounded Engine (Live DB Grounding)';
+          providerName = 'AI unavailable: deterministic summary';
+          answer = `AI unavailable: deterministic summary\n\n${answer}`;
         }
       }
 

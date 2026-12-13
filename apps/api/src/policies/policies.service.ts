@@ -1837,7 +1837,7 @@ ${dto.keyRequirements || 'Standard enterprise controls, zero trust access princi
     let content = '';
     let providerUsed = 'Deterministic GRC Template (Heuristic Fallback)';
 
-    // 1. Try Claude first (High stakes / User preferred for Policy Drafting)
+    // 1. Use Claude if available, else Gemini if available (never fall back from Claude to Gemini)
     if (this.claudeProvider && this.claudeProvider.isAvailable()) {
       try {
         this.logger.log(`Attempting AI policy draft generation via Claude for "${title}"...`);
@@ -1847,12 +1847,9 @@ ${dto.keyRequirements || 'Standard enterprise controls, zero trust access princi
           this.logger.log(`Policy draft generated successfully via Claude (${content.length} chars).`);
         }
       } catch (err: any) {
-        this.logger.warn(`Claude policy drafting failed or timed out: ${err?.message || err}. Falling back to Gemini.`);
+        this.logger.warn(`Claude policy drafting failed or timed out: ${err?.message || err}. Using deterministic template.`);
       }
-    }
-
-    // 2. If Claude fails or is unavailable, fallback to Gemini
-    if (!content && this.geminiProvider && this.geminiProvider.isAvailable()) {
+    } else if (this.geminiProvider && this.geminiProvider.isAvailable()) {
       try {
         this.logger.log(`Attempting AI policy draft generation via Gemini for "${title}"...`);
         content = await this.geminiProvider.generateText(systemPrompt, userPrompt, 45000);
@@ -1861,16 +1858,16 @@ ${dto.keyRequirements || 'Standard enterprise controls, zero trust access princi
           this.logger.log(`Policy draft generated successfully via Gemini (${content.length} chars).`);
         }
       } catch (err: any) {
-        this.logger.warn(`Gemini policy drafting failed or timed out: ${err?.message || err}. Falling back to deterministic GRC template.`);
+        this.logger.warn(`Gemini policy drafting failed or timed out: ${err?.message || err}. Using deterministic template.`);
       }
     }
 
-    // 3. Fallback to rich deterministic template if both Claude and Gemini are unavailable
+    // 2. Fallback to deterministic template if AI is disabled or unavailable
     if (!content) {
-      providerUsed = 'Deterministic GRC Template (Heuristic Fallback)';
+      providerUsed = 'AI unavailable: deterministic template';
       this.logger.log(`Using deterministic GRC template fallback for policy "${title}".`);
       const catCode = category.slice(0, 3).toUpperCase();
-      content = `# ${title}
+      content = `> **AI unavailable: deterministic template** (external AI disabled or unconfigured)\n\n# ${title}
 
 ## 1. Document Control & Metadata
 | Property | Value |
@@ -2056,24 +2053,25 @@ Content:
 ${content.slice(0, 12000)}`;
 
     let aiRaw = '';
-    // Priority 1: Claude (if available)
+    // Use Claude if available, else Gemini if available (never fall back from Claude to Gemini)
     if (this.claudeProvider && this.claudeProvider.isAvailable()) {
       try {
         aiRaw = await this.claudeProvider.generateText(systemPrompt, userPrompt, 45000);
         modelUsed = 'Claude (Anthropic)';
       } catch (err: any) {
-        this.logger.warn(`Claude policy validation failed: ${err?.message || err}. Falling back to Gemini.`);
+        this.logger.warn(`Claude policy validation failed: ${err?.message || err}. Falling back to rule-based analysis.`);
       }
-    }
-
-    // Priority 2: Gemini
-    if (!aiRaw && this.geminiProvider && this.geminiProvider.isAvailable()) {
+    } else if (this.geminiProvider && this.geminiProvider.isAvailable()) {
       try {
         aiRaw = await this.geminiProvider.generateText(systemPrompt, userPrompt, 45000);
         modelUsed = 'Gemini (Google)';
       } catch (err: any) {
         this.logger.warn(`Gemini policy validation failed: ${err?.message || err}. Falling back to rule-based analysis.`);
       }
+    }
+
+    if (!aiRaw) {
+      modelUsed = 'AI unavailable: deterministic template';
     }
 
     if (aiRaw) {
@@ -2161,7 +2159,7 @@ ${content.slice(0, 12000)}`;
 
       overallScore = Math.max(35, 100 - deductions);
       status = overallScore >= 80 ? 'PASSED' : overallScore >= 60 ? 'NEEDS_REVISION' : 'DEFICIENT';
-      modelUsed = 'GRC Heuristic Rule Engine (Deterministic Fallback)';
+      modelUsed = 'AI unavailable: deterministic summary (GRC Heuristic Rule Engine)';
     }
 
     await this.auditLogsService.log({

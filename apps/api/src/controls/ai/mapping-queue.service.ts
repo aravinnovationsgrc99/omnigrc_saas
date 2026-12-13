@@ -230,6 +230,13 @@ export class MappingQueueService implements OnModuleInit, OnModuleDestroy {
       frameworkReferenceId: dto?.frameworkReferenceId,
     };
 
+    if (process.env.AI_ENABLED === 'false') {
+      jobState.status = 'failed';
+      jobState.error = 'AI unavailable: external AI is disabled (AI_ENABLED=false).';
+      this.jobStore.set(jobId, jobState);
+      return jobId;
+    }
+
     if (!this.isRedisConnected || !this.bullQueue) {
       if (isProduction) {
         this.logger.error('Production execution error: Redis/BullMQ queue is unavailable for durable Control Mapping.');
@@ -323,6 +330,14 @@ export class MappingQueueService implements OnModuleInit, OnModuleDestroy {
   }) {
     const { jobId, organizationId, userId, controlId, frameworkId, frameworkVersionId, frameworkReferenceId } = data;
     const state = this.jobStore.get(jobId);
+
+    if (process.env.AI_ENABLED === 'false') {
+      if (state) {
+        state.status = 'failed';
+        state.error = 'AI unavailable: external AI is disabled (AI_ENABLED=false).';
+      }
+      return;
+    }
 
     const capabilityResult = await this.effectiveServiceStateResolver.resolveEffectiveState(
       organizationId,

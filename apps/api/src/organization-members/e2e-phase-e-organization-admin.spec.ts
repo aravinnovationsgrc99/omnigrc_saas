@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AppModule } from '../app.module';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrganizationMembersService } from './organization-members.service';
 import { AuthService } from '../auth/auth.service';
@@ -13,6 +14,7 @@ import { FrameworkCode } from '@prisma/client';
 
 describe('Phase E — End-to-End GRC Workflow & Organization Administration', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let prisma: PrismaService;
   let membersService: OrganizationMembersService;

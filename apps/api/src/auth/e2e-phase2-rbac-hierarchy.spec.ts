@@ -8,6 +8,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { Role, ProductAccessStatus } from '@omnigrc/shared';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { TenantContext } from '../tenant/tenant.context';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 
 import { LicenseVerificationService } from '../license-verification/license-verification.service';
 import { FrameworkEntitlementsService } from '../frameworks/framework-entitlements.service';
@@ -30,6 +31,8 @@ describe('E2E Phase 2: Organization Hierarchy, Membership RBAC & Selective Acces
 
   let deptA1Id: string;
   let projA1Id: string;
+
+  registerTestSystemContext();
 
   beforeAll(async () => {
     jest.setTimeout(30000);

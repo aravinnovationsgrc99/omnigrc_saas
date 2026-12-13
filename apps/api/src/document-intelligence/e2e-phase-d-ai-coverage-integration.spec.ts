@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { AppModule } from '../app.module';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { DocumentIntelligenceService } from './document-intelligence.service';
 import { FrameworkCoverageService } from '../frameworks/framework-coverage.service';
@@ -19,6 +20,7 @@ import { FrameworkCode } from '@prisma/client';
 
 describe('Phase D — AI Document Intelligence → Framework/Control/Coverage Integration', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let prisma: PrismaService;
   let intelligenceService: DocumentIntelligenceService;

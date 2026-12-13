@@ -11,6 +11,7 @@ Set these variables in `.env` (or your shell) before starting Compose:
 - `POSTGRES_DB`
 - `DATABASE_URL` (restricted runtime role, e.g. `omnigrc_app` with `NOSUPERUSER NOBYPASSRLS`)
 - `DIRECT_URL` (privileged role for `migrate`, e.g. `postgres`)
+- `OMNIGRC_APP_PASSWORD` (required by `migrate` to configure `LOGIN` and password for `omnigrc_app`)
 - `REDIS_URL`
 - `JWT_SECRET`
 - `JWT_REFRESH_SECRET`
@@ -32,7 +33,7 @@ Set these variables in `.env` (or your shell) before starting Compose:
 docker compose -f docker-compose.self-hosted.yml up -d --build
 ```
 
-`migrate` runs `npx prisma migrate deploy --schema=/app/apps/api/prisma/schema.prisma` using `DIRECT_URL` and exits `0`. Before `api` starts with `DATABASE_URL` (`omnigrc_app`), ensure `omnigrc_app` has a login password set via `ALTER ROLE omnigrc_app WITH LOGIN PASSWORD '...'` (migrations create `omnigrc_app` with `NOLOGIN` and no default password).
+`migrate` runs `npx prisma migrate deploy --schema=/app/apps/api/prisma/schema.prisma` using `DIRECT_URL`, configures `LOGIN` and the password for `omnigrc_app` from `OMNIGRC_APP_PASSWORD`, and exits `0` before `api` starts with `DATABASE_URL`.
 
 ## 3. Seed Demo Data & Import NIST Catalogs
 

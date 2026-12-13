@@ -1,21 +1,21 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AiProvider, CandidateClause, AiMappingResponse, SuggestedMappingItem } from './ai-provider.interface';
-import { ModelTier } from '@omnigrc/shared';
+import { ModelTier, DEFAULT_CLAUDE_MODEL } from '@omnigrc/shared';
 
 @Injectable()
 export class ClaudeProvider implements AiProvider {
   private readonly logger = new Logger(ClaudeProvider.name);
   private apiKey: string | null = null;
-  private model: string = 'claude-3-5-sonnet-20241022';
+  private model: string = DEFAULT_CLAUDE_MODEL;
 
   constructor() {
     const key = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
     if (key && key.trim()) {
       this.apiKey = key.trim();
-      this.model = process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-20241022';
+      this.model = process.env.ANTHROPIC_MODEL || DEFAULT_CLAUDE_MODEL;
       this.logger.log(`ClaudeProvider initialized with API key (model: ${this.model}).`);
     } else {
-      this.logger.warn('ANTHROPIC_API_KEY / CLAUDE_API_KEY missing in environment. ClaudeProvider inactive (calls will fall back to Gemini).');
+      this.logger.warn('ANTHROPIC_API_KEY / CLAUDE_API_KEY missing in environment. ClaudeProvider inactive.');
     }
   }
 

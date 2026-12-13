@@ -734,6 +734,7 @@ export class FrameworksService {
             description: item.description ? item.description.trim() : item.title.trim(),
             normativeText: item.normativeText ? item.normativeText.trim() : null,
             sortOrder: item.sortOrder ?? idx + 1,
+            provenance: item.provenance ?? undefined,
           },
         });
         refIdByIdentifier.set(item.identifier.trim(), refRow.id);

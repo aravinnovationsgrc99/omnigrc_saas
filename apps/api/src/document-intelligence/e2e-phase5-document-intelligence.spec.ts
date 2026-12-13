@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ForbiddenException, ServiceUnavailableException, NotFoundException } from '@nestjs/common';
 import { AppModule } from '../app.module';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { DocumentIntelligenceService } from './document-intelligence.service';
 import { DocumentExtractionService } from './document-extraction.service';
@@ -23,6 +24,7 @@ import * as fs from 'fs';
 
 describe('E2E Phase 5: AI Document Intelligence & Compliance Analysis Suite', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let app: INestApplication;
   let prisma: PrismaService;

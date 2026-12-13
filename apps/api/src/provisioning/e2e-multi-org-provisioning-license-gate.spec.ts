@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ForbiddenException, BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
 import * as request from 'supertest';
 import { AppModule } from '../app.module';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { LicenseVerificationService } from '../license-verification/license-verification.service';
 import { FrameworkEntitlementsService } from '../frameworks/framework-entitlements.service';
@@ -10,6 +11,7 @@ import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 
 describe('E2E Multi-Organization Provisioning & License Gate Suite', () => {
+  registerTestSystemContext();
   let app: INestApplication;
   let prisma: PrismaService;
   let licenseVerificationService: LicenseVerificationService;

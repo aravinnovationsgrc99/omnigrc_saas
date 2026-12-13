@@ -101,13 +101,16 @@ function buildCprtReferences(frameworkCode: FrameworkCode, raw: any) {
     type: FrameworkReferenceType;
     parentIdentifier?: string;
     sortOrder: number;
+    provenance: { isWithdrawn: boolean; withdrawReason?: string };
   }> = [];
 
   for (const el of elements) {
     if (!targetTypes.has(el.element_type) || seen.has(el.element_identifier)) continue;
     seen.add(el.element_identifier);
     const discussion = (byId.get(`D-${el.element_identifier}`) || []).find((e) => e.element_type === 'discussion')?.text;
-    const withdraw = (byId.get(`W-${el.element_identifier}`) || []).find((e) => e.element_type === 'withdraw_reason')?.text;
+    const withdrawEl = (byId.get(`WR-${el.element_identifier}`) || []).find((e) => e.element_type === 'withdraw_reason');
+    const withdraw = withdrawEl?.text;
+    const isWithdrawn = Boolean(withdrawEl);
     const statement = frameworkCode === FrameworkCode.NIST_800_53 ? collectStatement(el.element_identifier) : (el.text || '').trim();
     const title = (el.title || el.element_identifier).trim();
     const normativeText = statement || (withdraw ? stripHtml(withdraw) : '') || (el.text || '').trim() || title;
@@ -120,6 +123,7 @@ function buildCprtReferences(frameworkCode: FrameworkCode, raw: any) {
       type: typeMap[el.element_type] || FrameworkReferenceType.CLAUSE,
       parentIdentifier: parentMap.get(el.element_identifier),
       sortOrder: references.length + 1,
+      provenance: { isWithdrawn, ...(withdraw ? { withdrawReason: stripHtml(withdraw) } : {}) },
     });
   }
 

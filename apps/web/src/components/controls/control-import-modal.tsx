@@ -253,6 +253,7 @@ export function ControlImportModal({
         frameworkReferenceId:
           i.action === 'MAP' ? i.suggestion.suggestedFrameworkReferenceId : undefined,
         status: i.action === 'MAP' ? MappingStatus.SUGGESTED : undefined,
+        confidenceScore: i.action === 'MAP' ? i.suggestion.confidenceScore : undefined,
       })),
     };
 

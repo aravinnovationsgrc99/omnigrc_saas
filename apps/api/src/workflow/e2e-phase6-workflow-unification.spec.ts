@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ForbiddenException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { AppModule } from '../app.module';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkflowService } from './workflow.service';
 import { ApprovalEngineService } from '../approval/approval-engine.service';
@@ -20,6 +21,7 @@ import {
 
 describe('Phase 6 — End-to-End GRC Workflow Unification E2E Suite', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
   let app: INestApplication;
   let prisma: PrismaService;
   let workflowService: WorkflowService;

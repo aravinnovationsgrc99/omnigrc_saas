@@ -982,7 +982,7 @@ describe('PoliciesService', () => {
       expect(result.providerUsed).toBe('Claude (Anthropic)');
     });
 
-    it('should fall back to Gemini when Claude fails', async () => {
+    it('should NOT silently fall back to Gemini when Claude fails', async () => {
       const mockClaude = {
         isAvailable: jest.fn().mockReturnValue(true),
         generateText: jest.fn().mockRejectedValue(new Error('Claude API error')),
@@ -999,9 +999,9 @@ describe('PoliciesService', () => {
       });
 
       expect(mockClaude.generateText).toHaveBeenCalled();
-      expect(mockGemini.generateText).toHaveBeenCalled();
-      expect(result.content).toBe('# Gemini Draft Policy Content');
-      expect(result.providerUsed).toBe('Gemini (Google)');
+      expect(mockGemini.generateText).not.toHaveBeenCalled();
+      expect(result.providerUsed).toBe('AI unavailable: deterministic template');
+      expect(result.content).toContain('AI unavailable: deterministic template');
     });
 
     it('should fall back to deterministic GRC template when both Claude and Gemini fail', async () => {
@@ -1020,7 +1020,7 @@ describe('PoliciesService', () => {
         title: 'Information Security Policy',
       });
 
-      expect(result.providerUsed).toBe('Deterministic GRC Template (Heuristic Fallback)');
+      expect(result.providerUsed).toBe('AI unavailable: deterministic template');
       expect(result.content).toContain('Purpose & Objectives');
     });
 

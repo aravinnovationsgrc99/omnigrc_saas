@@ -253,7 +253,7 @@ ${boundedContent}
     // Deterministic Rule-Based Fallback when external API is offline or returns an error
     if (isFallback || aiFindings.length === 0) {
       executiveSummary =
-        `The publication "${publication.title}" introduces mandatory governance and operational cyber resilience requirements from ${publication.source?.regulatorCode || 'the regulatory authority'}. Immediate focus is required on the 6-hour incident disclosure window and board oversight frameworks.`;
+        `AI unavailable: deterministic summary. The publication "${publication.title}" introduces mandatory governance and operational cyber resilience requirements from ${publication.source?.regulatorCode || 'the regulatory authority'}. Immediate focus is required on the 6-hour incident disclosure window and board oversight frameworks.`;
       overallRisk = 'HIGH';
 
       aiFindings = [

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ForbiddenException, BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { AppModule } from '../app.module';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { ResourceAuthorizationService } from './resource-authorization.service';
 import { OrganizationMembersService } from '../organization-members/organization-members.service';
@@ -71,6 +72,8 @@ describe('Phase 7 — Dedicated Security, Settings, Access Control & Acceptance 
     departmentIds: [],
     projectIds: [],
   };
+
+  registerTestSystemContext();
 
   beforeAll(async () => {
     const moduleRef: TestingModule = await Test.createTestingModule({

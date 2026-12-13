@@ -114,6 +114,7 @@ describe('NIST Enablement E2E (Real Local Postgres)', () => {
         { code: 'FRAMEWORK_ISO27001', name: 'ISO 27001', enabled: true },
         { code: 'FRAMEWORK_SOC2', name: 'SOC 2', enabled: true },
         { code: 'FRAMEWORK_HIPAA', name: 'HIPAA', enabled: true },
+        { code: 'FRAMEWORK_DPDP', name: 'DPDP', enabled: true },
         { code: 'FRAMEWORK_NIST_800_53', name: 'NIST SP 800-53', enabled: true },
         { code: 'FRAMEWORK_NIST_AI_RMF', name: 'NIST AI RMF', enabled: true },
       ],

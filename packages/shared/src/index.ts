@@ -120,14 +120,15 @@ export enum PodRegion {
 }
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5";
 
 export function isWithdrawnFrameworkReference(ref: {
+  provenance?: any;
   title?: string | null;
   description?: string | null;
   normativeText?: string | null;
 }): boolean {
-  const combined = `${ref.title || ''} ${ref.description || ''} ${ref.normativeText || ''}`.toLowerCase();
-  return combined.includes('withdrawn');
+  return Boolean(ref.provenance && typeof ref.provenance === 'object' && ref.provenance.isWithdrawn === true);
 }
 
 export enum PodStatus {
@@ -884,6 +885,7 @@ interface CreateDraftReferenceItemDto {
   type?: FrameworkReferenceType;
   parentIdentifier?: string;
   sortOrder?: number;
+  provenance?: Record<string, any>;
 }
 
 export interface CreateDraftFrameworkVersionDto {
@@ -1166,6 +1168,8 @@ export interface SignOffMappingDto {
 
 export interface ExtractedControlSuggestionDto {
   tempId: string;
+  controlId?: string;
+  owner?: string;
   sourceLocation: string;
   originalTitle: string;
   originalDescription: string;
@@ -1203,6 +1207,7 @@ export interface PersistImportedControlItemDto {
   frameworkReferenceId?: string;
   frameworkClauseId?: string;
   status?: MappingStatus;
+  confidenceScore?: number;
 }
 
 export interface PersistImportedControlsDto {

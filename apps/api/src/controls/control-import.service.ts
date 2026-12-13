@@ -1,5 +1,7 @@
 import { Injectable, Logger, BadRequestException, ForbiddenException } from '@nestjs/common';
 import * as path from 'path';
+import * as fs from 'fs';
+import { fork } from 'child_process';
 import * as ExcelJS from 'exceljs';
 import { Readable } from 'stream';
 import { PrismaService } from '../prisma/prisma.service';
@@ -21,6 +23,8 @@ const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_CONTROLS_PER_IMPORT = 50;
 
 interface RawExtractedControl {
+  controlId?: string;
+  owner?: string;
   title: string;
   description: string;
   category?: string;
@@ -125,6 +129,7 @@ export class ControlImportService {
         totalControlsDetected: 0,
         requiresOcr: false,
         extractionMessage:
+          extractionMessage ||
           'No recognizable control records or rows could be parsed from this document. Ensure column headers such as "Control Name", "Description", or "Requirement" are present.',
         coverage: {
           totalExtracted: 0,
@@ -199,6 +204,8 @@ export class ControlImportService {
 
           suggestions.push({
             tempId,
+            controlId: ctrl.controlId,
+            owner: ctrl.owner,
             sourceLocation: ctrl.sourceLocation,
             originalTitle: ctrl.title,
             originalDescription: ctrl.description,
@@ -220,6 +227,8 @@ export class ControlImportService {
           // Unmatched item
           suggestions.push({
             tempId,
+            controlId: ctrl.controlId,
+            owner: ctrl.owner,
             sourceLocation: ctrl.sourceLocation,
             originalTitle: ctrl.title,
             originalDescription: ctrl.description,
@@ -235,6 +244,8 @@ export class ControlImportService {
         this.logger.warn(`AI mapping failed for control "${ctrl.title}": ${err.message}`);
         suggestions.push({
           tempId,
+          controlId: ctrl.controlId,
+          owner: ctrl.owner,
           sourceLocation: ctrl.sourceLocation,
           originalTitle: ctrl.title,
           originalDescription: ctrl.description,
@@ -476,56 +487,161 @@ export class ControlImportService {
     requiresOcr: boolean;
     message?: string;
   }> {
-    const rawContent = buffer.toString('utf8');
-    const textMatches: string[] = [];
-
-    // Extract text in Tj and TJ operators
-    const tjRegex = /\(([^)]+)\)\s*Tj/g;
-    let match: RegExpExecArray | null;
-    while ((match = tjRegex.exec(rawContent)) !== null) {
-      if (match[1] && match[1].trim()) {
-        textMatches.push(match[1]);
+    let pdfText = '';
+    const workerCandidates = [
+      path.resolve(__dirname, '../document-intelligence/pdf-parser.worker.js'),
+      path.resolve(process.cwd(), 'apps/api/src/document-intelligence/pdf-parser.worker.js'),
+      path.resolve(process.cwd(), 'src/document-intelligence/pdf-parser.worker.js'),
+    ];
+    const workerScript = workerCandidates.find((p) => fs.existsSync(p));
+    if (workerScript) {
+      pdfText = await new Promise<string>((resolve) => {
+        let settled = false;
+        const child = fork(workerScript, [], {
+          env: {
+            NODE_ENV: process.env.NODE_ENV || 'production',
+            PATH: process.env.PATH || '',
+            SYSTEMROOT: process.env.SYSTEMROOT || '',
+          },
+          silent: true,
+          execArgv: ['--max-old-space-size=256'],
+        });
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            try { child.kill('SIGKILL'); } catch {}
+            resolve('');
+          }
+        }, 10000);
+        const done = (txt: string) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            try { if (!child.killed) child.kill('SIGKILL'); } catch {}
+            resolve(txt);
+          }
+        };
+        child.on('message', (msg: any) => {
+          if (msg?.type === 'PDF_RESULT') done(String(msg.result?.fullText || '').trim());
+          else if (msg?.type === 'PDF_ERROR') {
+            this.logger.warn(`pdf-parser.worker failed: ${msg.error || 'Unknown error'}`);
+            done('');
+          }
+        });
+        child.on('error', () => done(''));
+        child.on('exit', () => done(''));
+        child.send({ type: 'PARSE_PDF', payload: { bufferBase64: buffer.toString('base64') } });
+      });
+    } else {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const pdfParse = require('pdf-parse');
+        const parsed = await pdfParse(buffer);
+        pdfText = String(parsed?.text || '').trim();
+      } catch (err: any) {
+        this.logger.warn(`pdf-parse failed: ${err?.message || err}`);
+        pdfText = '';
       }
     }
 
-    let pdfText = textMatches.join(' ').replace(/\\\(|\\\)/g, '').trim();
-
-    // Fallback block extraction
+    // Fallback for uncompressed minimal PDFs if pdf-parse yielded < 30 chars
     if (pdfText.length < 30) {
-      const blockRegex = /BT[\s\S]*?ET/g;
-      const blocks = rawContent.match(blockRegex) || [];
-      const extractedWords: string[] = [];
-      for (const block of blocks) {
-        const words = block.match(/\(([^)]+)\)/g);
-        if (words) {
-          extractedWords.push(...words.map((w) => w.replace(/[()]/g, '')));
-        }
+      const rawContent = buffer.toString('utf8');
+      const textMatches: string[] = [];
+      const tjRegex = /\(([^)]+)\)\s*Tj/g;
+      let match: RegExpExecArray | null;
+      while ((match = tjRegex.exec(rawContent)) !== null) {
+        if (match[1] && match[1].trim()) textMatches.push(match[1]);
       }
-      pdfText = extractedWords.join(' ').trim();
+      pdfText = textMatches.join(' ').replace(/\\\(|\\\)/g, '').trim();
     }
 
-    // Detect scanned PDF
+    // Detect image-only / scanned PDF
     if (pdfText.length < 30) {
       return {
         controls: [],
         requiresOcr: true,
         message:
-          'Scanned PDF detected without readable text stream. Please upload a searchable text-based PDF or spreadsheet.',
+          'Scanned PDF detected without readable text stream. Please upload a searchable text-based PDF or use CSV/XLSX.',
       };
     }
 
-    // Split paragraphs into control items
+    // Rule 1: If extracted text contains repeated "Control ID:" labels, parse labelled blocks
+    // (Control ID, Control Title, Control Description, Owner) and ignore everything else.
+    const controlIdLabelMatches = pdfText.match(/\bControl\s+ID\s*:/gi) || [];
+    if (controlIdLabelMatches.length >= 2) {
+      const blocks = pdfText.split(/(?=\bControl\s+ID\s*:)/i);
+      const blockControls: RawExtractedControl[] = [];
+      for (const block of blocks) {
+        if (blockControls.length >= MAX_CONTROLS_PER_IMPORT) break;
+        if (!/^\s*Control\s+ID\s*:/i.test(block)) continue;
+
+        const idMatch = block.match(/Control\s+ID\s*:\s*([^\r\n]+)/i);
+        const titleMatch = block.match(/Control\s+Title\s*:\s*([^\r\n]+)/i);
+        const descMatch = block.match(/Control\s+Description\s*:\s*([\s\S]*?)(?=\n\s*Owner\s*:|\n\s*Control\s+ID\s*:|$)/i);
+        const ownerMatch = block.match(/Owner\s*:\s*([^\r\n]+)/i);
+
+        const controlId = idMatch?.[1]?.trim() || '';
+        const title = titleMatch?.[1]?.trim() || '';
+        const description = descMatch?.[1]?.replace(/\s*\r?\n\s*/g, ' ').trim() || '';
+        const owner = ownerMatch?.[1]?.trim() || undefined;
+
+        // Reject any block without an ID-like first field
+        if (!/^[A-Z]{2,10}-\d{1,5}\b/i.test(controlId) || !title) {
+          continue;
+        }
+
+        blockControls.push({
+          controlId,
+          owner,
+          title,
+          description: description || title,
+          category: 'Custom Control',
+          sourceLocation: `PDF: ${controlId}`,
+        });
+      }
+
+      if (blockControls.length === 0) {
+        return {
+          controls: [],
+          requiresOcr: false,
+          message: 'Could not reliably parse control rows from this PDF table. Please use CSV or XLSX format.',
+        };
+      }
+
+      return {
+        controls: blockControls,
+        requiresOcr: false,
+      };
+    }
+
+    // Rule 2: Table-style PDFs (header with Control ID / Control Title / Control Description without repeated Control ID: labels)
+    // cannot be reliably split into separate columns from flattened PDF text.
+    if (/\bControl\s+ID\b/i.test(pdfText) && /\bControl\s+Title\b/i.test(pdfText) && /\bControl\s+Description\b/i.test(pdfText)) {
+      return {
+        controls: [],
+        requiresOcr: false,
+        message: 'Could not reliably parse control rows from this PDF table. Please use CSV or XLSX format.',
+      };
+    }
+
+    // Split paragraphs or numbered control rows (e.g. MA-01, CTRL-01, Control 1)
     const rawParagraphs = pdfText
-      .split(/(?:\r?\n){2,}|(?=(?:Control\s+\d+|REQ-\d+|\b\d+\.\d+\b))/i)
+      .split(/(?:\r?\n){2,}|(?=(?:MA-\d+|CTRL-\d+|Control\s+\d+|REQ-\d+|\b\d+\.\d+\b))/i)
       .map((p) => p.trim())
       .filter((p) => p.length > 15);
 
+    const idLikeFirstFieldRegex = /^(?:[A-Z]{2,10}-\d{1,5}|Control\s+\d+|REQ-\d+|CTRL-\d+)\b/i;
     const controls: RawExtractedControl[] = [];
     for (let i = 0; i < rawParagraphs.length; i++) {
       if (controls.length >= MAX_CONTROLS_PER_IMPORT) break;
       const text = rawParagraphs[i];
       const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      const title = lines[0] ? lines[0].slice(0, 100) : `Extracted Control ${i + 1}`;
+      const firstLine = lines[0] || '';
+      if (!idLikeFirstFieldRegex.test(firstLine)) {
+        continue;
+      }
+      const title = firstLine.slice(0, 100);
       const description = lines.length > 1 ? lines.slice(1).join(' ') : text;
 
       controls.push({
@@ -534,6 +650,14 @@ export class ControlImportService {
         category: 'Custom Control',
         sourceLocation: `PDF: Section ${i + 1}`,
       });
+    }
+
+    if (controls.length === 0) {
+      return {
+        controls: [],
+        requiresOcr: false,
+        message: 'Could not reliably parse control rows from this PDF table. Please use CSV or XLSX format.',
+      };
     }
 
     return {

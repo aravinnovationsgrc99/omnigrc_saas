@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ForbiddenException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { AppModule } from '../app.module';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { EvidenceService } from './evidence.service';
 import { EvidenceStorageService } from './evidence-storage.service';
@@ -8,6 +9,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { Role, ProductAccessStatus, EvidenceType, EvidenceStatus } from '@omnigrc/shared';
 
 describe('E2E Phase 3: Universal Evidence & Proof Vault Suite', () => {
+  registerTestSystemContext();
   let app: INestApplication;
   let prisma: PrismaService;
   let evidenceService: EvidenceService;

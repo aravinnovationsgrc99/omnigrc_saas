@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsEnum, IsNumber, Min, IsArray, ValidateNested } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsEnum, IsNumber, Min, Max, IsArray, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { MappingStatus, AuditCheckResult } from '@omnigrc/shared';
 
@@ -245,6 +245,12 @@ export class PersistImportedControlItemDto {
   @IsEnum(MappingStatus)
   @IsOptional()
   status?: MappingStatus;
+
+  @IsNumber()
+  @IsOptional()
+  @Min(0)
+  @Max(1)
+  confidenceScore?: number;
 }
 
 export class PersistImportedControlsDto {

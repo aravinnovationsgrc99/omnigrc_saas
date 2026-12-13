@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AppModule } from '../app.module';
+import { registerTestSystemContext } from '../test-utils/tenant-test.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { RisksService } from '../risks/risks.service';
 import { ControlsService } from '../controls/controls.service';
@@ -9,6 +10,7 @@ import { Role, ProductAccessStatus } from '@omnigrc/shared';
 
 describe('Phase B — Department / Project Resource Authorization Suite', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let app: INestApplication;
   let prisma: PrismaService;
