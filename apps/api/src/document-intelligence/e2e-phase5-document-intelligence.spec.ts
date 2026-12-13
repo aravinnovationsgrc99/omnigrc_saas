@@ -585,8 +585,12 @@ describe('E2E Phase 5: AI Document Intelligence & Compliance Analysis Suite', ()
     ).rejects.toThrow(NotFoundException);
 
     // 2. Cannot read another tenant's evidence analyses list
-    const orgBAnalyses = await intelligenceService.findAllAnalysesForEvidence(ORG_B_ID, evidenceAId);
-    expect(orgBAnalyses.length).toBe(0);
+    await expect(
+      intelligenceService.findAllAnalysesForEvidence(
+        { organizationId: ORG_B_ID, userId: USER_ADMIN_B, role: Role.ADMIN },
+        evidenceAId,
+      ),
+    ).rejects.toThrow(NotFoundException);
 
     // 3. Cannot read another tenant's analysis by ID
     await expect(intelligenceService.findAnalysisById(ORG_B_ID, analysis.id)).rejects.toThrow(NotFoundException);

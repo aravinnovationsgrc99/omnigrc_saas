@@ -49,8 +49,13 @@ async function getReviewQueueSummary(prisma: PrismaService) {
 }
 
 async function main() {
-  if (process.env.NODE_ENV === 'production') {
-    console.error('REFUSED: demo-sample-amendment.ts cannot run when NODE_ENV=production.');
+  if (
+    process.env.NODE_ENV === 'production' &&
+    !(process.env.ALLOW_DEMO_AMENDMENT === 'true' && process.env.FRAMEWORK_OPERATOR_ROUTES_ENABLED === 'true')
+  ) {
+    console.error(
+      'REFUSED: demo-sample-amendment.ts cannot run when NODE_ENV=production unless ALLOW_DEMO_AMENDMENT=true and FRAMEWORK_OPERATOR_ROUTES_ENABLED=true.',
+    );
     process.exit(1);
   }
 

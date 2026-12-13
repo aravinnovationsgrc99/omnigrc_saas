@@ -35,19 +35,23 @@ docker compose -f docker-compose.self-hosted.yml up -d --build
 
 `migrate` runs `npx prisma migrate deploy --schema=/app/apps/api/prisma/schema.prisma` using `DIRECT_URL`, configures `LOGIN` and the password for `omnigrc_app` from `OMNIGRC_APP_PASSWORD`, and exits `0` before `api` starts with `DATABASE_URL`.
 
-## 3. Seed Demo Data & Import NIST Catalogs
+## 3. First Admin, Demo Seed & Import NIST Catalogs
 
-Run via the one-shot `tools` compose profile (built from the `tools` stage with `ts-node`, `prisma`, `data/`, and `scripts/` included; works on a host with only Docker and `git`):
+For a self-hosted pod, the first organisation and admin user are created via `scripts/create-first-admin.ts` (SaaS M2M provisioning is `NOT PROVEN` in this release). Run via the one-shot `tools` compose profile (built from the `tools` stage with `ts-node`, `prisma`, `data/`, and `scripts/` included; works on a host with only Docker and `git`):
 
 ```sh
 docker compose -f docker-compose.self-hosted.yml --profile tools build tools
-docker compose -f docker-compose.self-hosted.yml --profile tools run --rm tools npx ts-node -P apps/api/tsconfig.json apps/api/prisma/seed.ts
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm -e ADMIN_EMAIL=admin@example.com -e ADMIN_PASSWORD='<14+-char-secret>' -e ORG_NAME='Example Org' tools npx ts-node -P apps/api/tsconfig.json scripts/create-first-admin.ts
 docker compose -f docker-compose.self-hosted.yml --profile tools run --rm tools npx ts-node -P apps/api/tsconfig.json apps/api/prisma/ingest-framework-catalog.ts
 docker compose -f docker-compose.self-hosted.yml --profile tools run --rm tools npx ts-node -P apps/api/tsconfig.json apps/api/prisma/migrate-framework-references.ts
 docker compose -f docker-compose.self-hosted.yml --profile tools run --rm tools npx ts-node -P apps/api/tsconfig.json scripts/import-nist.ts
 ```
 
-Note: `seed.ts` and `import-nist.ts` are for test/non-prod seeding, and `scripts/demo-sample-amendment.ts` refuses `NODE_ENV=production`.
+For synthetic demo data only (`seed.ts` refuses `NODE_ENV=production` unless `ALLOW_DEMO_SEED=true`; `demo-sample-amendment.ts` refuses `NODE_ENV=production` unless `ALLOW_DEMO_AMENDMENT=true` and `FRAMEWORK_OPERATOR_ROUTES_ENABLED=true`):
+
+```sh
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm -e ALLOW_DEMO_SEED=true tools npx ts-node -P apps/api/tsconfig.json apps/api/prisma/seed.ts
+```
 
 ## 4. Health Checks
 

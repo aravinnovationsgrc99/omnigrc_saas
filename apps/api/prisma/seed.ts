@@ -39,6 +39,10 @@ import * as crypto from 'crypto';
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+    console.error('REFUSED: demo seed.ts cannot run when NODE_ENV=production unless ALLOW_DEMO_SEED=true.');
+    process.exit(1);
+  }
   console.log('Seeding OMNiGRC database...');
 
   // Create demo Organization

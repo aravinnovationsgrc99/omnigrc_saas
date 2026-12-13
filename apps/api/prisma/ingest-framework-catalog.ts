@@ -1,4 +1,5 @@
 import { PrismaClient, FrameworkReferenceType, FrameworkVersionStatus, FrameworkCode } from '@prisma/client';
+import { ALL_FRAMEWORK_CODES, FRAMEWORK_METADATA } from '@omnigrc/shared';
 import * as crypto from 'crypto';
 
 const prisma = new PrismaClient();
@@ -526,6 +527,18 @@ async function ingestCatalog() {
   console.log('====================================================');
   console.log(' Starting Deterministic Framework Catalog Ingestion');
   console.log('====================================================\n');
+
+  for (const code of ALL_FRAMEWORK_CODES) {
+    const meta = FRAMEWORK_METADATA[code];
+    await prisma.framework.upsert({
+      where: { code: code as FrameworkCode },
+      update: { name: meta.name },
+      create: {
+        code: code as FrameworkCode,
+        name: meta.name,
+      },
+    });
+  }
 
   let totalIngestedRefs = 0;
 
