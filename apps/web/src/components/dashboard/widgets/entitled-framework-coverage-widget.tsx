@@ -2,16 +2,13 @@
 
 import React from 'react';
 import { EntitledFrameworkCoverageSummaryDto, ControlCoverageMetricsDto } from '@omnigrc/shared';
-import { Layers, Lock, ShieldCheck, AlertCircle, HelpCircle, ChevronRight } from 'lucide-react';
-import { HorizontalBarChart, BarItem } from '../charts/horizontal-bar-chart';
-import { AnimatedCountUp } from '@/components/ui/animated-count-up';
-
+import { Layers, Lock, AlertCircle, ChevronRight } from 'lucide-react';
 import { ModuleNotLicensedCard } from '@/components/ui/module-not-licensed-card';
 
 interface EntitledFrameworkCoverageWidgetProps {
   metrics?: EntitledFrameworkCoverageSummaryDto[];
   controls?: ControlCoverageMetricsDto;
-  onNavigateToView?: (view: string) => void;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
 export function EntitledFrameworkCoverageWidget({
@@ -30,20 +27,11 @@ export function EntitledFrameworkCoverageWidget({
   }
 
   const colorPalette = ['#0d9488', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#6366f1'];
-
   const hasUnavailable = metrics.some((fw) => fw.status === 'UNAVAILABLE');
-
-  const coverageItems: BarItem[] = metrics.map((fw, index) => {
-    const isUnavailable = fw.status === 'UNAVAILABLE';
-    return {
-      key: fw.frameworkId || fw.code,
-      label: `${fw.code} (${fw.name})`,
-      value: isUnavailable ? 0 : fw.coveragePercentage,
-      percentage: isUnavailable ? 0 : fw.coveragePercentage,
-      color: isUnavailable ? '#94A3B8' : colorPalette[index % colorPalette.length],
-      badgeText: isUnavailable ? 'Calculation Unavailable (Timed out)' : `${fw.covered}/${fw.totalReferences} Covered`,
-    };
-  });
+  const inScopeFrameworks = metrics.filter((fw) => !fw.code.startsWith('NIST_'));
+  const activeScope = inScopeFrameworks.length > 0 ? inScopeFrameworks : metrics;
+  const dpdp = activeScope.find((fw) => fw.code === 'DPDP') || activeScope[0];
+  const otherFrameworks = activeScope.filter((fw) => !dpdp || fw.code !== dpdp.code);
 
   if (!metrics || metrics.length === 0) {
     return (
@@ -86,7 +74,7 @@ export function EntitledFrameworkCoverageWidget({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-slate-900 truncate">Entitled Framework Coverage</h3>
-              <p className="text-xs text-slate-500 truncate">Authoritative coverage for licensed frameworks</p>
+              <p className="text-xs text-slate-500 truncate">Authoritative clause coverage across licensed frameworks</p>
             </div>
           </div>
           <button
@@ -106,62 +94,93 @@ export function EntitledFrameworkCoverageWidget({
           </div>
         )}
 
-        {/* Horizontal Bar Chart for Entitled Frameworks */}
-        <div className="mb-4">
-          <HorizontalBarChart
-            items={coverageItems}
-            maxValue={100}
-            showPercentage={true}
-            emptyMessage="No coverage data available for entitled frameworks"
-          />
+        {/* Headline DPDP Coverage */}
+        {dpdp && (
+          <div
+            onClick={() => onNavigateToView?.('frameworks', { frameworkCode: dpdp.code })}
+            className="mb-4 p-3.5 rounded-lg border border-teal-200 bg-teal-50/60 hover:bg-teal-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-teal-800">
+                  Headline Framework · {dpdp.code}
+                </div>
+                <div className="text-xs text-slate-700 truncate mt-0.5">{dpdp.name}</div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-xl font-bold text-teal-900 omni-mono">{dpdp.coveragePercentage}%</div>
+                <div className="text-[11px] font-medium text-teal-800">
+                  {dpdp.covered} of {dpdp.totalReferences} clauses covered
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* In-Scope Frameworks List beneath */}
+        <div className="mb-3 space-y-2.5">
+          {otherFrameworks.length === 0 ? (
+            <div className="text-xs text-slate-500 text-center py-4 border border-dashed border-slate-200 rounded-lg">
+              No additional in-scope framework coverage data available
+            </div>
+          ) : (
+            otherFrameworks.map((fw, index) => {
+              const isUnavailable = fw.status === 'UNAVAILABLE';
+              const barColor = isUnavailable ? '#94A3B8' : colorPalette[index % colorPalette.length];
+              const pct = isUnavailable ? 0 : fw.coveragePercentage;
+              return (
+                <div
+                  key={fw.frameworkId || fw.code}
+                  onClick={() => onNavigateToView?.('frameworks', { frameworkCode: fw.code })}
+                  className="space-y-1 cursor-pointer group"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: barColor }} />
+                      <span className="font-semibold text-slate-800 group-hover:text-teal-700 truncate">
+                        {fw.code}
+                      </span>
+                      <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                        {isUnavailable
+                          ? 'Unavailable'
+                          : `${fw.covered} of ${fw.totalReferences} clauses covered`}
+                      </span>
+                    </div>
+                    <span className="font-bold text-slate-900 omni-mono shrink-0">{pct}%</span>
+                  </div>
+                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${Math.min(100, Math.max(0, pct))}%`, backgroundColor: barColor }}
+                    />
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
 
-      {/* Controls Coverage Breakdown */}
+      {/* Control Register Count & Review Link */}
       {controls && (
-        <div className="pt-3 border-t border-slate-100 min-w-0">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-medium mb-2">
-            <span className="truncate">Control Coverage ({controls.total} Controls)</span>
-            <span className="text-teal-700 font-bold omni-mono shrink-0">{controls.coveragePercentage}% Overall</span>
+        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-600 flex-wrap">
+          <div>
+            <button
+              type="button"
+              onClick={() => onNavigateToView?.('controls')}
+              className="font-semibold text-slate-800 hover:text-teal-700 hover:underline omni-mono"
+            >
+              {controls.total} controls
+            </button>
+            <span className="text-slate-500 ml-1">in control register</span>
           </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <div
-              onClick={() => onNavigateToView?.('controls')}
-              className="min-w-0 bg-emerald-50/50 p-2 rounded-lg border border-emerald-100/60 hover:bg-emerald-100/50 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-700 truncate">
-                <ShieldCheck size={12} className="shrink-0" /> <span className="truncate">Covered</span>
-              </div>
-              <div className="text-base font-bold text-emerald-900 mt-1 omni-mono">
-                <AnimatedCountUp value={controls.covered} />
-              </div>
-            </div>
-
-            <div
-              onClick={() => onNavigateToView?.('controls')}
-              className="min-w-0 bg-amber-50/50 p-2 rounded-lg border border-amber-100/60 hover:bg-amber-100/50 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-1 text-[11px] font-medium text-amber-700 truncate">
-                <HelpCircle size={12} className="shrink-0" /> <span className="truncate">Partial</span>
-              </div>
-              <div className="text-base font-bold text-amber-900 mt-1 omni-mono">
-                <AnimatedCountUp value={controls.partial} />
-              </div>
-            </div>
-
-            <div
-              onClick={() => onNavigateToView?.('controls')}
-              className="min-w-0 bg-rose-50/50 p-2 rounded-lg border border-rose-100/60 hover:bg-rose-100/50 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-1 text-[11px] font-medium text-rose-700 truncate">
-                <AlertCircle size={12} className="shrink-0" /> <span className="truncate">Uncovered</span>
-              </div>
-              <div className="text-base font-bold text-rose-900 mt-1 omni-mono">
-                <AnimatedCountUp value={controls.notCovered} />
-              </div>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateToView?.('controls', { status: 'NEEDS_REVIEW' })}
+            className="text-[11px] font-semibold text-amber-800 hover:text-amber-900 hover:underline"
+          >
+            Needs review →
+          </button>
         </div>
       )}
     </div>

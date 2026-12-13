@@ -144,7 +144,15 @@ const DEMO_COVERAGE_DATA: FrameworkCoverageResultDto = {
   ],
 };
 
-export function FrameworkCoverageView() {
+interface FrameworkCoverageViewProps {
+  initialFrameworkId?: string;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+}
+
+export function FrameworkCoverageView({
+  initialFrameworkId,
+  onNavigateToView,
+}: FrameworkCoverageViewProps = {}) {
   const [frameworks, setFrameworks] = useState<FrameworkItemDto[]>([]);
   const [selectedFrameworkId, setSelectedFrameworkId] = useState<string>('');
   const [versions, setVersions] = useState<VersionItem[]>([]);
@@ -169,7 +177,10 @@ export function FrameworkCoverageView() {
       const list = await apiRequest<FrameworkItemDto[]>('/frameworks');
       if (list && list.length > 0) {
         setFrameworks(list);
-        setSelectedFrameworkId(list[0].id);
+        const preferred = initialFrameworkId
+          ? list.find((f) => f.id === initialFrameworkId || f.code === initialFrameworkId)
+          : undefined;
+        setSelectedFrameworkId((preferred || list[0]).id);
       } else {
         setFrameworks([]);
         setSelectedFrameworkId('');
@@ -539,7 +550,22 @@ export function FrameworkCoverageView() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-4 shrink-0 justify-between sm:justify-end">
+                    <div className="flex items-center gap-3 shrink-0 justify-between sm:justify-end flex-wrap">
+                      {onNavigateToView && ref.status !== 'COVERED' && (
+                        <button
+                          type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onNavigateToView('controls', {
+                                frameworkId: selectedFrameworkId || coverageData?.framework?.id,
+                                referenceFilter: ref.referenceId,
+                              });
+                            }}
+                          className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition"
+                        >
+                          Map controls →
+                        </button>
+                      )}
                       {/* Status Badge */}
                       {ref.status === 'COVERED' ? (
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
@@ -632,7 +658,13 @@ export function FrameworkCoverageView() {
                                   className={`p-2.5 bg-white border ${isFailed ? 'border-rose-300 bg-rose-50/20' : 'border-slate-200'} rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs`}
                                 >
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="font-bold text-slate-900">{c.name}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onNavigateToView?.('controls', { controlId: c.controlId })}
+                                      className={`font-bold text-slate-900 text-left ${onNavigateToView ? 'hover:text-teal-700 hover:underline' : ''}`}
+                                    >
+                                      {c.name}
+                                    </button>
                                     {c.category && (
                                       <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
                                         {c.category}

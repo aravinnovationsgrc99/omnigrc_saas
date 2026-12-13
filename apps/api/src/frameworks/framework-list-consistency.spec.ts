@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { PrismaClient } from '@prisma/client';
 import {
   ALL_FRAMEWORK_CODES,
   FRAMEWORK_METADATA,
@@ -74,5 +75,27 @@ describe('Framework List Consistency (Single Source of Truth)', () => {
       'utf8',
     );
     expect(demoFallback).not.toContain('DEMO_FRAMEWORKS');
+  });
+
+  it('every framework in database has exactly one ACTIVE version with references > 0', async () => {
+    const prisma = new PrismaClient();
+    try {
+      const fws = await prisma.framework.findMany({
+        include: {
+          versions: {
+            where: { status: 'ACTIVE' },
+            include: { _count: { select: { references: true } } },
+          },
+        },
+        orderBy: { code: 'asc' },
+      });
+      expect(fws.length).toBe(8);
+      for (const fw of fws) {
+        expect(fw.versions.length).toBe(1);
+        expect(fw.versions[0]._count.references).toBeGreaterThan(0);
+      }
+    } finally {
+      await prisma.$disconnect();
+    }
   });
 });

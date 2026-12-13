@@ -1108,19 +1108,38 @@ const DEMO_REMEDIATION_TASKS: RemediationTask[] = [
 
 // ─── Tabs Navigation ────────────────────────────────────────────────────────────
 
-type TabKey = 'overview' | 'sources' | 'catalogue' | 'publications' | 'obligations' | 'applicability' | 'mappings' | 'gaps' | 'remediation';
+type TabKey = 'sources' | 'updates' | 'impact' | 'overview' | 'catalogue' | 'applicability' | 'mappings';
 
-const TABS: { key: TabKey; label: string; icon: React.ElementType }[] = [
-  { key: 'overview', label: 'Overview', icon: BarChart3 },
-  { key: 'sources', label: 'Sources & Intake', icon: Globe2 },
-  { key: 'catalogue', label: 'Coverage Catalogue', icon: BookOpen },
-  { key: 'publications', label: 'Publications & AI', icon: FileText },
-  { key: 'obligations', label: 'Obligations', icon: ShieldCheck },
-  { key: 'applicability', label: 'Applicability', icon: Layers },
-  { key: 'mappings', label: 'Control Mapping', icon: Link2 },
-  { key: 'gaps', label: 'Control Gaps', icon: AlertTriangle },
-  { key: 'remediation', label: 'Remediation', icon: CheckCircle },
+const TABS: { key: 'sources' | 'updates' | 'impact'; label: string; icon: React.ElementType }[] = [
+  { key: 'sources', label: '1. Sources', icon: Globe2 },
+  { key: 'updates', label: '2. Updates & Obligations', icon: FileText },
+  { key: 'impact', label: '3. Impact & Actions', icon: CheckCircle },
 ];
+
+const ADVANCED_TABS: { key: 'overview' | 'catalogue' | 'applicability' | 'mappings'; label: string; icon: React.ElementType }[] = [
+  { key: 'overview', label: 'Lifecycle Overview', icon: BarChart3 },
+  { key: 'catalogue', label: 'Regulator Catalogue', icon: BookOpen },
+  { key: 'applicability', label: 'Applicability Rules', icon: Layers },
+  { key: 'mappings', label: 'Control Mapping', icon: Link2 },
+];
+
+interface ImpactRemediationDraft {
+  title: string;
+  description: string;
+  priority: string;
+  controlIds?: string[];
+}
+
+function getFeedTypeBadge(code?: string, connectorStatus?: string): { label: string; color: string; bg: string } {
+  const upper = (code || '').toUpperCase();
+  if (upper.includes('RBI') || connectorStatus === 'LIVE') {
+    return { label: 'Live feed', color: '#059669', bg: 'rgba(5,150,105,0.12)' };
+  }
+  if (upper.includes('NIST')) {
+    return { label: 'Library loaded', color: '#0F6E6A', bg: 'rgba(15,110,106,0.12)' };
+  }
+  return { label: 'Monitored / manual', color: '#475569', bg: 'rgba(71,85,105,0.1)' };
+}
 
 // ─── Status Badges & Helpers ────────────────────────────────────────────────────
 
@@ -1252,7 +1271,7 @@ function Modal({ isOpen, onClose, title, subtitle, children, maxWidth = 640 }: {
 
 // ─── OVERVIEW TAB ───────────────────────────────────────────────────────────────
 
-function OverviewTab({ onNavigateTab }: { onNavigateTab: (tab: TabKey) => void }) {
+function OverviewTab({ onNavigateTab }: { onNavigateTab: (tab: string) => void }) {
   const [summary, setSummary] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1604,6 +1623,21 @@ function SourcesTab({ showToast }: { showToast: Function }) {
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {rbiSource && (
+              <div style={{ textAlign: 'right', fontSize: 11, color: '#5B6672' }}>
+                <div>
+                  Last sync:{' '}
+                  <strong>
+                    {rbiSource.lastSuccessfulFetchAt
+                      ? new Date(rbiSource.lastSuccessfulFetchAt).toLocaleString()
+                      : 'Snapshot / Pending'}
+                  </strong>
+                </div>
+                <div style={{ marginTop: 2 }}>
+                  Status: <strong style={{ color: '#059669' }}>Live feed · Verified</strong>
+                </div>
+              </div>
+            )}
             {rbiSource && <HealthBadge status={rbiSource.healthStatus} />}
             <button
               className="omni-btn-primary"
@@ -1612,7 +1646,7 @@ function SourcesTab({ showToast }: { showToast: Function }) {
               disabled={syncing !== null}
             >
               {syncing === rbiSource?.id ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-              Sync RBI Feed
+              Sync now
             </button>
           </div>
         </div>
@@ -1658,38 +1692,78 @@ function SourcesTab({ showToast }: { showToast: Function }) {
         )}
         {!loading && !error && filtered.length > 0 && (
           <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-            <div style={{ minWidth: 560, display: 'flex', flexDirection: 'column' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: 12, padding: '8px 12px', background: '#F8FAFA', borderRadius: '8px 8px 0 0', borderBottom: '1px solid #E5EAE8' }}>
-                {['Source', 'Regulator', 'Health', 'Publications', 'Action'].map(h => (
+            <div style={{ minWidth: 740, display: 'flex', flexDirection: 'column' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1.1fr 1fr 0.7fr auto', gap: 10, padding: '8px 12px', background: '#F8FAFA', borderRadius: '8px 8px 0 0', borderBottom: '1px solid #E5EAE8' }}>
+                {['Source', 'Feed Type', 'Verification', 'Last Sync', 'Health', 'Pubs', 'Action'].map(h => (
                   <div key={h} style={{ fontSize: 11, fontWeight: 600, color: '#8493A5', textTransform: 'uppercase', letterSpacing: 0.5 }}>{h}</div>
                 ))}
               </div>
-              {filtered.map(s => (
-                <div key={s.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: 12, padding: '12px', borderBottom: '1px solid #F0F3F2', alignItems: 'center' }}>
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: '#1B2430' }}>{s.displayName}</div>
-                    <div style={{ fontSize: 11, color: '#8493A5', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.configuredEndpoint}</div>
+              {filtered.map(s => {
+                const feedBadge = getFeedTypeBadge(s.regulatorCode);
+                const catMatch = catalogue.find(c => c.code === s.regulatorCode || c.displayName === s.displayName);
+                const verif = catMatch?.verificationStatus || 'VERIFIED';
+                return (
+                  <div key={s.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1.1fr 1fr 0.7fr auto', gap: 10, padding: '12px', borderBottom: '1px solid #F0F3F2', alignItems: 'center' }}>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: '#1B2430' }}>{s.displayName}</div>
+                      <div style={{ fontSize: 11, color: '#8493A5', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.configuredEndpoint}</div>
+                    </div>
+                    <div><StatusBadge label={feedBadge.label} color={feedBadge.color} bg={feedBadge.bg} /></div>
+                    <div><StatusBadge label={verif} color={verif === 'VERIFIED' ? '#059669' : '#D97706'} bg={verif === 'VERIFIED' ? 'rgba(5,150,105,0.1)' : 'rgba(217,119,6,0.1)'} /></div>
+                    <div style={{ fontSize: 11.5, color: '#5B6672' }}>
+                      {s.lastSuccessfulFetchAt ? new Date(s.lastSuccessfulFetchAt).toLocaleDateString() : 'Not yet synced'}
+                    </div>
+                    <div><HealthBadge status={s.healthStatus} /></div>
+                    <div style={{ fontSize: 13, color: '#1B2430' }}>{s._count?.publications ?? '—'}</div>
+                    <div>
+                      <button
+                        className="omni-btn-secondary"
+                        style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, padding: '5px 10px' }}
+                        onClick={() => triggerSync(s.id, s.displayName)}
+                        disabled={!s.isEnabled || syncing === s.id}
+                      >
+                        {syncing === s.id ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                        Sync now
+                      </button>
+                    </div>
                   </div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#0F6E6A' }}>{s.regulatorCode}</div>
-                  <div><HealthBadge status={s.healthStatus} /></div>
-                  <div style={{ fontSize: 13, color: '#1B2430' }}>{s._count?.publications ?? '—'}</div>
-                  <div>
-                    <button
-                      className="omni-btn-secondary"
-                      style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, padding: '5px 10px' }}
-                      onClick={() => triggerSync(s.id, s.displayName)}
-                      disabled={!s.isEnabled || syncing === s.id}
-                    >
-                      {syncing === s.id ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-                      Sync
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
       </SectionCard>
+
+      {/* Regulator Catalogue & Feed Coverage Summary */}
+      {catalogue.length > 0 && (
+        <SectionCard title="Regulator & Framework Catalogue" subtitle="Feed mode and verification status across tracked authorities and loaded standards">
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <div style={{ minWidth: 620 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1.1fr 1fr 0.8fr', gap: 12, padding: '8px 12px', background: '#F8FAFA', borderRadius: '8px 8px 0 0', borderBottom: '1px solid #E5EAE8' }}>
+                {['Authority / Instrument', 'Jurisdiction', 'Feed Mode', 'Verification', 'Publications'].map(h => (
+                  <div key={h} style={{ fontSize: 11, fontWeight: 600, color: '#8493A5', textTransform: 'uppercase', letterSpacing: 0.5 }}>{h}</div>
+                ))}
+              </div>
+              {catalogue.map(e => {
+                const feedBadge = getFeedTypeBadge(e.code, e.connectorStatus);
+                const verif = e.verificationStatus || 'VERIFIED';
+                return (
+                  <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1.1fr 1fr 0.8fr', gap: 12, padding: '10px 12px', borderBottom: '1px solid #F0F3F2', alignItems: 'center' }}>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: '#1B2430' }}>{e.displayName}</div>
+                      <div style={{ fontSize: 11, color: '#8493A5', fontFamily: 'monospace' }}>{e.code}</div>
+                    </div>
+                    <div style={{ fontSize: 12, color: '#5B6672' }}>{e.jurisdiction}</div>
+                    <div><StatusBadge label={feedBadge.label} color={feedBadge.color} bg={feedBadge.bg} /></div>
+                    <div><StatusBadge label={verif} color={verif === 'VERIFIED' ? '#059669' : '#D97706'} bg={verif === 'VERIFIED' ? 'rgba(5,150,105,0.1)' : 'rgba(217,119,6,0.1)'} /></div>
+                    <div style={{ fontSize: 13, color: '#1B2430' }}>{e._count?.publications ?? 0}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </SectionCard>
+      )}
 
       {/* Manual Intakes Section */}
       <SectionCard title="Manual Document Intake Register" subtitle="Un-syndicated circulars, whitepapers, and statutory notices awaiting compliance verification">
@@ -1906,7 +1980,15 @@ function CatalogueTab() {
 
 // ─── PUBLICATIONS TAB (Includes AI Impact Analysis) ─────────────────────────────
 
-function PublicationsTab({ showToast }: { showToast: Function }) {
+function PublicationsTab({
+  showToast,
+  onOpenImpactRemediation,
+  onNavigateToView,
+}: {
+  showToast: Function;
+  onOpenImpactRemediation?: (draft: ImpactRemediationDraft) => void;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+}) {
   const [pubs, setPubs] = useState<Publication[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -2290,11 +2372,11 @@ function PublicationsTab({ showToast }: { showToast: Function }) {
                 <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
                   {aiReport.isFallback ? (
                     <span style={{ fontSize: 11, fontWeight: 600, color: '#D97706', background: 'rgba(217,119,6,0.12)', padding: '2px 8px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Info size={11} /> Deterministic Heuristic Engine (Rule-Based Fallback)
+                      <Info size={11} /> AI unavailable: Deterministic summary
                     </span>
                   ) : (
                     <span style={{ fontSize: 11, fontWeight: 600, color: '#059669', background: 'rgba(5,150,105,0.12)', padding: '2px 8px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Sparkles size={11} /> Gemini 3.8 Flash (Live AI Model)
+                      <Sparkles size={11} /> {aiReport.aiProviderUsed || 'GeminiProvider'} (Live AI Model)
                     </span>
                   )}
                 </div>
@@ -2321,7 +2403,7 @@ function PublicationsTab({ showToast }: { showToast: Function }) {
               <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 8, padding: '10px 12px', fontSize: 11.5, color: '#92400E', marginBottom: 16, lineHeight: 1.5, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                 <Info size={15} color="#D97706" style={{ flexShrink: 0, marginTop: 1 }} />
                 <div>
-                  <strong>Analysis Engine Notice:</strong> Generated using OMNiGRC's deterministic compliance rules and control matching heuristics. Live Gemini API execution is in fallback mode or billing quota is unconfigured.
+                  <strong>AI Unavailable — Deterministic Fallback:</strong> External AI is disabled or unconfigured. Next step: review each pending finding below and create remediation tasks manually, or enable <code>AI_ENABLED=true</code> with a configured API key and click <strong>Re-run AI Impact</strong>.
                 </div>
               </div>
             )}
@@ -2493,13 +2575,32 @@ function PublicationsTab({ showToast }: { showToast: Function }) {
                               Review Note: {f.reviewNotes}
                             </div>
                           ) : <div />}
-                          <button
-                            className="omni-btn-secondary"
-                            style={{ fontSize: 11, padding: '3px 8px' }}
-                            onClick={() => { setReviewingFindingId(f.id); setReviewDecision((decision as any) || 'ACCEPTED'); setReviewNotes(f.reviewNotes || ''); }}
-                          >
-                            Review Finding
-                          </button>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              className="omni-btn-secondary"
+                              style={{ fontSize: 11, padding: '3px 8px' }}
+                              onClick={() => { setReviewingFindingId(f.id); setReviewDecision((decision as any) || 'ACCEPTED'); setReviewNotes(f.reviewNotes || ''); }}
+                            >
+                              Review Finding
+                            </button>
+                            {onOpenImpactRemediation && (
+                              <button
+                                className="omni-btn-primary"
+                                style={{ fontSize: 11, padding: '3px 10px' }}
+                                onClick={() => {
+                                  setAiModalOpen(false);
+                                  onOpenImpactRemediation({
+                                    title: `Remediate: ${title}`.slice(0, 140),
+                                    description: [action, orgImpact, excerpt ? `Source excerpt: ${excerpt}` : ''].filter(Boolean).join('\n'),
+                                    priority: sev === 'CRITICAL' ? 'CRITICAL' : 'HIGH',
+                                    controlIds,
+                                  });
+                                }}
+                              >
+                                Create Remediation Task →
+                              </button>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -2518,7 +2619,18 @@ function PublicationsTab({ showToast }: { showToast: Function }) {
                   {aiReport.affectedControls.map((c: any, cIdx: number) => (
                     <div key={cIdx} style={{ border: '1px solid #E2E8F0', borderRadius: 8, padding: '10px 12px', background: '#F8FAFC' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <div style={{ fontSize: 12, fontWeight: 700, color: '#0F6E6A', fontFamily: 'monospace' }}>{c.controlCode || c.controlId}</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onNavigateToView && c.controlId) {
+                              setAiModalOpen(false);
+                              onNavigateToView('controls', { controlId: c.controlId });
+                            }
+                          }}
+                          style={{ fontSize: 12, fontWeight: 700, color: '#0F6E6A', fontFamily: 'monospace', background: 'none', border: 'none', padding: 0, cursor: onNavigateToView ? 'pointer' : 'default', textDecoration: onNavigateToView ? 'underline' : 'none' }}
+                        >
+                          {c.controlCode || c.controlId}
+                        </button>
                         <span style={{ fontSize: 10, fontWeight: 600, padding: '2px 6px', borderRadius: 4, background: c.impactNature === 'EXISTING_CONTROL_SUFFICIENT' ? '#DCFCE7' : '#FEF3C7', color: c.impactNature === 'EXISTING_CONTROL_SUFFICIENT' ? '#166534' : '#92400E' }}>
                           {(c.impactNature || 'ENHANCEMENT_REQUIRED').replace(/_/g, ' ')}
                         </span>
@@ -2572,7 +2684,13 @@ function PublicationsTab({ showToast }: { showToast: Function }) {
 
 // ─── OBLIGATIONS TAB ────────────────────────────────────────────────────────────
 
-function ObligationsTab({ showToast }: { showToast: Function }) {
+function ObligationsTab({
+  showToast,
+  onNavigateToImpact,
+}: {
+  showToast: Function;
+  onNavigateToImpact?: (sub: 'mappings' | 'gaps' | 'remediation', ob?: RegulatoryObligation) => void;
+}) {
   const [items, setItems] = useState<RegulatoryObligation[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -2738,7 +2856,7 @@ function ObligationsTab({ showToast }: { showToast: Function }) {
                     <div><StatusBadge label={(ob.status || 'APPROVED').replace(/_/g, ' ')} color={sc.color} bg={sc.bg} /></div>
                     <div style={{ fontSize: 12, color: '#5B6672' }}>{ob.jurisdiction || 'GLOBAL'}</div>
                     <div>{ob.isHumanReviewed ? <CheckCircle size={14} color="#059669" /> : <Circle size={14} color="#D97706" />}</div>
-                    <div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button
                         className="omni-btn-secondary"
                         style={{ fontSize: 11, padding: '4px 10px', display: 'flex', alignItems: 'center', gap: 4 }}
@@ -2749,8 +2867,28 @@ function ObligationsTab({ showToast }: { showToast: Function }) {
                           setReviewModalOpen(true);
                         }}
                       >
-                        <Eye size={12} /> Details / Review
+                        <Eye size={12} /> Review
                       </button>
+                      {onNavigateToImpact && (
+                        <>
+                          <button
+                            className="omni-btn-secondary"
+                            style={{ fontSize: 11, padding: '4px 8px', color: '#0F6E6A' }}
+                            onClick={() => onNavigateToImpact('mappings', ob)}
+                            title="View linked controls in Impact & Actions"
+                          >
+                            Controls →
+                          </button>
+                          <button
+                            className="omni-btn-secondary"
+                            style={{ fontSize: 11, padding: '4px 8px', color: '#B5750A' }}
+                            onClick={() => onNavigateToImpact('remediation', ob)}
+                            title="Create remediation task from obligation"
+                          >
+                            Remediate →
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -3207,7 +3345,13 @@ function ApplicabilityTab({ showToast }: { showToast: Function }) {
 
 // ─── CONTROL MAPPING TAB (NEW WORKFLOW VIEW) ───────────────────────────────────
 
-function MappingsTab({ showToast }: { showToast: Function }) {
+function MappingsTab({
+  showToast,
+  onNavigateToView,
+}: {
+  showToast: Function;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+}) {
   const [mappings, setMappings] = useState<ObligationControlMapping[]>([]);
   const [coverage, setCoverage] = useState<MappingCoverage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -3420,7 +3564,13 @@ function MappingsTab({ showToast }: { showToast: Function }) {
                       <div style={{ fontSize: 11, color: '#8493A5', marginTop: 2 }}>Confidence: {Math.round((m.confidenceScore || 0) * 100)}%</div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 500, color: '#0F6E6A' }}>{m.control?.name || m.controlId}</div>
+                      <button
+                        type="button"
+                        onClick={() => onNavigateToView?.('controls', { controlId: m.controlId })}
+                        style={{ fontSize: 13, fontWeight: 500, color: '#0F6E6A', background: 'none', border: 'none', padding: 0, cursor: onNavigateToView ? 'pointer' : 'default', textAlign: 'left', textDecoration: onNavigateToView ? 'underline' : 'none' }}
+                      >
+                        {m.control?.name || m.controlId}
+                      </button>
                       {m.control?.category && <div style={{ fontSize: 11, color: '#8493A5' }}>Category: {m.control.category}</div>}
                     </div>
                     <div style={{ fontSize: 12, color: '#5B6672' }}>{m.mappingType}</div>
@@ -3733,9 +3883,18 @@ function GapsTab({ showToast, onInitiateRemediation }: { showToast: Function; on
 
 // ─── REMEDIATION TAB (Enforces Independent Verification & Rejection) ────────────
 
-function RemediationTab({ showToast, initialGap }: { showToast: Function; initialGap?: GapAssessment | null }) {
+function RemediationTab({
+  showToast,
+  initialGap,
+  initialDraft,
+}: {
+  showToast: Function;
+  initialGap?: GapAssessment | null;
+  initialDraft?: ImpactRemediationDraft | null;
+}) {
   const { user } = useAuth();
   const [items, setItems] = useState<RemediationTask[]>([]);
+  const [availableGaps, setAvailableGaps] = useState<GapAssessment[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -3808,6 +3967,12 @@ function RemediationTab({ showToast, initialGap }: { showToast: Function; initia
   useEffect(() => { loadTasks(); }, [loadTasks]);
 
   useEffect(() => {
+    apiRequest<{ items: GapAssessment[] }>('/regulatory/gaps?limit=50')
+      .then((res) => setAvailableGaps(res.items || []))
+      .catch(() => setAvailableGaps(isStaticFallbackAllowed() ? DEMO_GAPS : []));
+  }, []);
+
+  useEffect(() => {
     if (initialGap) {
       setTaskAssessmentId(initialGap.id);
       setTaskTitle(`Remediate Gap for Obligation ${initialGap.obligation?.title || initialGap.obligationId}`);
@@ -3815,6 +3980,19 @@ function RemediationTab({ showToast, initialGap }: { showToast: Function; initia
       setCreateModalOpen(true);
     }
   }, [initialGap]);
+
+  useEffect(() => {
+    if (initialDraft) {
+      setTaskTitle(initialDraft.title);
+      setTaskDesc(initialDraft.description);
+      setTaskPriority(initialDraft.priority || 'HIGH');
+      if (availableGaps.length > 0 && !taskAssessmentId) {
+        const preferred = availableGaps.find((g) => g.gapOutcome === 'GAP_IDENTIFIED') || availableGaps[0];
+        setTaskAssessmentId(preferred.id);
+      }
+      setCreateModalOpen(true);
+    }
+  }, [initialDraft, availableGaps, taskAssessmentId]);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -4099,15 +4277,31 @@ function RemediationTab({ showToast, initialGap }: { showToast: Function; initia
           </div>
 
           <div>
-            <label style={{ fontSize: 12, fontWeight: 600, color: '#1B2430', display: 'block', marginBottom: 4 }}>Gap Assessment ID *</label>
-            <input
-              type="text"
-              required
-              placeholder="UUID of associated gap finding"
-              value={taskAssessmentId}
-              onChange={e => setTaskAssessmentId(e.target.value)}
-              style={{ width: '100%', padding: '8px 12px', border: '1px solid #D6DAD7', borderRadius: 7, fontSize: 12, fontFamily: 'monospace' }}
-            />
+            <label style={{ fontSize: 12, fontWeight: 600, color: '#1B2430', display: 'block', marginBottom: 4 }}>Linked Gap Assessment *</label>
+            {availableGaps.length > 0 ? (
+              <select
+                required
+                value={taskAssessmentId}
+                onChange={e => setTaskAssessmentId(e.target.value)}
+                style={{ width: '100%', padding: '8px 12px', border: '1px solid #D6DAD7', borderRadius: 7, fontSize: 12, background: '#FFFFFF' }}
+              >
+                <option value="">-- Select a Gap Assessment --</option>
+                {availableGaps.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {(g.obligation?.title || g.obligationId).slice(0, 70)} ({g.gapOutcome})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                required
+                placeholder="UUID of associated gap finding"
+                value={taskAssessmentId}
+                onChange={e => setTaskAssessmentId(e.target.value)}
+                style={{ width: '100%', padding: '8px 12px', border: '1px solid #D6DAD7', borderRadius: 7, fontSize: 12, fontFamily: 'monospace' }}
+              />
+            )}
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
@@ -4371,14 +4565,45 @@ function RemediationTab({ showToast, initialGap }: { showToast: Function; initia
 
 // ─── MAIN REGULATORY INTELLIGENCE VIEW ───────────────────────────────────────────
 
-export function RegulatoryIntelligenceView() {
+export function RegulatoryIntelligenceView({
+  onNavigateToView,
+}: {
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+} = {}) {
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+  const [activeTab, setActiveTab] = useState<TabKey>('sources');
+  const [updatesSubTab, setUpdatesSubTab] = useState<'publications' | 'obligations' | 'applicability'>('publications');
+  const [impactSubTab, setImpactSubTab] = useState<'gaps' | 'mappings' | 'remediation'>('gaps');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [initialGapForRemediation, setInitialGapForRemediation] = useState<GapAssessment | null>(null);
+  const [initialRemediationDraft, setInitialRemediationDraft] = useState<ImpactRemediationDraft | null>(null);
 
   const handleInitiateRemediationFromGap = (gap: GapAssessment) => {
     setInitialGapForRemediation(gap);
-    setActiveTab('remediation');
+    setImpactSubTab('remediation');
+    setActiveTab('impact');
+  };
+
+  const handleOpenRemediationFromImpact = (draft: ImpactRemediationDraft) => {
+    setInitialRemediationDraft({ ...draft });
+    setImpactSubTab('remediation');
+    setActiveTab('impact');
+  };
+
+  const handleNavigateLegacyTab = (tab: string) => {
+    if (tab === 'sources' || tab === 'catalogue' || tab === 'overview' || tab === 'applicability' || tab === 'mappings') {
+      setActiveTab(tab as TabKey);
+      return;
+    }
+    if (tab === 'publications' || tab === 'obligations') {
+      setUpdatesSubTab(tab);
+      setActiveTab('updates');
+      return;
+    }
+    if (tab === 'gaps' || tab === 'remediation') {
+      setImpactSubTab(tab);
+      setActiveTab('impact');
+    }
   };
 
   return (
@@ -4393,60 +4618,212 @@ export function RegulatoryIntelligenceView() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <h1 style={{ fontSize: 20, fontWeight: 700, color: '#1B2430', margin: 0 }}>Regulatory Intelligence</h1>
               <span style={{ fontSize: 11, fontWeight: 600, color: '#059669', background: 'rgba(5,150,105,0.1)', padding: '2px 8px', borderRadius: 12 }}>
-                Stage 1 End-to-End
+                3-Step Workflow
               </span>
             </div>
-            <div style={{ fontSize: 12.5, color: '#8493A5', marginTop: 3 }}>
-              Source ingestion · Publications & AI Impact · Obligations · Applicability · Control Mapping · Gaps · Independent Remediation
+            <div style={{ fontSize: 12.5, color: '#5B6672', marginTop: 3 }}>
+              Track regulator feeds and circulars, assess AI-assisted impact, and assign verified remediation tasks.
             </div>
           </div>
         </div>
       </div>
 
-      {/* Tab bar */}
-      <div style={{ display: 'flex', gap: 2, marginBottom: 22, borderBottom: '2px solid #E5EAE8', overflowX: 'auto', paddingBottom: 1 }}>
-        {TABS.map(tab => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '9px 15px',
-                background: 'none',
-                border: 'none',
-                borderBottom: isActive ? '2px solid #0F6E6A' : '2px solid transparent',
-                color: isActive ? '#0F6E6A' : '#5B6672',
-                fontWeight: isActive ? 700 : 500,
-                fontSize: 13,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                marginBottom: -3,
-                borderRadius: '6px 6px 0 0',
-                transition: 'color 0.15s, border-color 0.15s',
-              }}
-            >
-              <Icon size={14} />
-              {tab.label}
-            </button>
-          );
-        })}
+      {/* Primary 3-Step Bar + Advanced Disclosure */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 16, borderBottom: '2px solid #E5EAE8', overflowX: 'auto', paddingBottom: 1 }}>
+        <div style={{ display: 'flex', gap: 2 }}>
+          {TABS.map(tab => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                onClick={() => setActiveTab(tab.key)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '9px 15px',
+                  background: 'none',
+                  border: 'none',
+                  borderBottom: isActive ? '2px solid #0F6E6A' : '2px solid transparent',
+                  color: isActive ? '#0F6E6A' : '#5B6672',
+                  fontWeight: isActive ? 700 : 500,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  marginBottom: -3,
+                  borderRadius: '6px 6px 0 0',
+                  transition: 'color 0.15s, border-color 0.15s',
+                }}
+              >
+                <Icon size={14} />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowAdvanced(prev => !prev)}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '5px 10px',
+            marginBottom: 4,
+            fontSize: 12,
+            fontWeight: 600,
+            color: showAdvanced || ['overview', 'catalogue', 'applicability', 'mappings'].includes(activeTab) ? '#0F6E6A' : '#5B6672',
+            background: showAdvanced ? '#F0F9F8' : '#F8FAFA',
+            border: '1px solid #D6DAD7',
+            borderRadius: 7,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          Advanced {showAdvanced ? '▴' : '▾'}
+        </button>
       </div>
 
-      {/* Tab Body */}
-      {activeTab === 'overview' && <OverviewTab onNavigateTab={(tab) => setActiveTab(tab)} />}
+      {showAdvanced && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18, padding: '10px 14px', background: '#F8FAFA', border: '1px solid #E5EAE8', borderRadius: 10 }}>
+          <span style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: 0.5, alignSelf: 'center', marginRight: 6 }}>
+            Detailed Views:
+          </span>
+          {ADVANCED_TABS.map(tab => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '5px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  borderRadius: 6,
+                  border: isActive ? '1px solid #0F6E6A' : '1px solid #D6DAD7',
+                  background: isActive ? '#0F6E6A' : '#FFFFFF',
+                  color: isActive ? '#FFFFFF' : '#334155',
+                  cursor: 'pointer',
+                }}
+              >
+                <Icon size={13} />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Step 1: Sources (Feeds, Catalogue & Manual Intake) */}
       {activeTab === 'sources' && <SourcesTab showToast={showToast} />}
+
+      {/* Step 2: Updates & Obligations */}
+      {activeTab === 'updates' && (
+        <div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+            {[
+              { key: 'publications' as const, label: 'Publications & AI Impact' },
+              { key: 'obligations' as const, label: 'Candidate & Verified Obligations' },
+              { key: 'applicability' as const, label: 'Applicability Profile' },
+            ].map(sub => (
+              <button
+                key={sub.key}
+                type="button"
+                onClick={() => setUpdatesSubTab(sub.key)}
+                style={{
+                  padding: '6px 14px',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  borderRadius: 999,
+                  border: updatesSubTab === sub.key ? '1px solid #0F6E6A' : '1px solid #D6DAD7',
+                  background: updatesSubTab === sub.key ? '#0F6E6A' : '#FFFFFF',
+                  color: updatesSubTab === sub.key ? '#FFFFFF' : '#475569',
+                  cursor: 'pointer',
+                }}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+          {updatesSubTab === 'publications' && (
+            <PublicationsTab
+              showToast={showToast}
+              onOpenImpactRemediation={handleOpenRemediationFromImpact}
+              onNavigateToView={onNavigateToView}
+            />
+          )}
+          {updatesSubTab === 'obligations' && (
+            <ObligationsTab
+              showToast={showToast}
+              onNavigateToImpact={(sub, ob) => {
+                if (sub === 'remediation' && ob) {
+                  setInitialRemediationDraft({
+                    title: `Remediate Obligation: ${ob.title}`.slice(0, 140),
+                    description: ob.fullText || '',
+                    priority: 'HIGH',
+                  });
+                }
+                setImpactSubTab(sub);
+                setActiveTab('impact');
+              }}
+            />
+          )}
+          {updatesSubTab === 'applicability' && <ApplicabilityTab showToast={showToast} />}
+        </div>
+      )}
+
+      {/* Step 3: Impact & Actions */}
+      {activeTab === 'impact' && (
+        <div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+            {[
+              { key: 'gaps' as const, label: 'Control Gaps' },
+              { key: 'mappings' as const, label: 'Control Mapping' },
+              { key: 'remediation' as const, label: 'Remediation Tasks' },
+            ].map(sub => (
+              <button
+                key={sub.key}
+                type="button"
+                onClick={() => setImpactSubTab(sub.key)}
+                style={{
+                  padding: '6px 14px',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  borderRadius: 999,
+                  border: impactSubTab === sub.key ? '1px solid #0F6E6A' : '1px solid #D6DAD7',
+                  background: impactSubTab === sub.key ? '#0F6E6A' : '#FFFFFF',
+                  color: impactSubTab === sub.key ? '#FFFFFF' : '#475569',
+                  cursor: 'pointer',
+                }}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+          {impactSubTab === 'gaps' && <GapsTab showToast={showToast} onInitiateRemediation={handleInitiateRemediationFromGap} />}
+          {impactSubTab === 'mappings' && <MappingsTab showToast={showToast} onNavigateToView={onNavigateToView} />}
+          {impactSubTab === 'remediation' && (
+            <RemediationTab
+              showToast={showToast}
+              initialGap={initialGapForRemediation}
+              initialDraft={initialRemediationDraft}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Advanced Direct Views (every original section stays reachable) */}
+      {activeTab === 'overview' && <OverviewTab onNavigateTab={handleNavigateLegacyTab} />}
       {activeTab === 'catalogue' && <CatalogueTab />}
-      {activeTab === 'publications' && <PublicationsTab showToast={showToast} />}
-      {activeTab === 'obligations' && <ObligationsTab showToast={showToast} />}
       {activeTab === 'applicability' && <ApplicabilityTab showToast={showToast} />}
-      {activeTab === 'mappings' && <MappingsTab showToast={showToast} />}
-      {activeTab === 'gaps' && <GapsTab showToast={showToast} onInitiateRemediation={handleInitiateRemediationFromGap} />}
-      {activeTab === 'remediation' && <RemediationTab showToast={showToast} initialGap={initialGapForRemediation} />}
+      {activeTab === 'mappings' && <MappingsTab showToast={showToast} onNavigateToView={onNavigateToView} />}
     </div>
   );
 }

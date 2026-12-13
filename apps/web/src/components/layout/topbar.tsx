@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Building2, ChevronDown, LogOut, Bell, CheckCheck, Clock, Menu } from 'lucide-react';
+import { Building2, ChevronDown, LogOut, Bell, CheckCheck, Clock, Menu, ArrowLeft } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import { apiRequest } from '@/lib/api-client';
 import { NotificationDto, PaginatedNotificationsDto, NotificationType } from '@omnigrc/shared';
@@ -11,6 +11,7 @@ interface TopbarProps {
   onToggleMobileSidebar?: () => void;
   mobileSidebarOpen?: boolean;
   onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+  onBack?: () => void;
   currentView?: string;
   viewParams?: Record<string, any>;
 }
@@ -19,6 +20,7 @@ export function Topbar({
   onToggleMobileSidebar,
   mobileSidebarOpen,
   onNavigateToView,
+  onBack,
   currentView,
   viewParams,
 }: TopbarProps) {
@@ -195,7 +197,18 @@ export function Topbar({
 
           <span className="text-slate-300 font-light hidden sm:inline select-none" aria-hidden="true">|</span>
 
-          {/* Standardized Breadcrumbs Navigation */}
+          {/* Standardized Back Path & Breadcrumbs Navigation */}
+          {currentView && currentView !== 'dashboard' && onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-slate-700 hover:text-teal-800 bg-white hover:bg-slate-50 border border-slate-200 rounded-md transition-colors shrink-0"
+              title="Back to previous view"
+            >
+              <ArrowLeft size={13} />
+              <span>Back</span>
+            </button>
+          )}
           <div className="hidden sm:flex items-center min-w-0 flex-1 overflow-hidden">
             <Breadcrumbs
               currentView={currentView}

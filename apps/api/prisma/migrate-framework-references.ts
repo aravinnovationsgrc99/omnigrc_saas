@@ -65,6 +65,22 @@ async function migrate() {
   const clauseIdToReferenceIdMap = new Map<string, string>();
 
   for (const fw of frameworks) {
+    // Skip frameworks with no legacy FrameworkClauses (e.g., NIST_800_53 / NIST_AI_RMF imported via JSON),
+    // and remove any empty placeholder "1.0" version if one exists.
+    if (fw.clauses.length === 0) {
+      const deleted = await prisma.frameworkVersion.deleteMany({
+        where: {
+          frameworkId: fw.id,
+          version: '1.0',
+          references: { none: {} },
+        },
+      });
+      if (deleted.count > 0) {
+        console.log(`Removed ${deleted.count} empty placeholder version(s) for '${fw.code}'.`);
+      }
+      continue;
+    }
+
     const vDef = VERSION_DEFS[fw.code] || {
       version: '1.0',
       name: `${fw.name} Reference Version`,

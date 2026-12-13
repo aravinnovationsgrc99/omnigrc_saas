@@ -51,10 +51,20 @@ function getFrameworkAccent(code?: string): { bg: string; color: string; border:
 }
 
 interface ControlMappingViewProps {
-  onNavigateToView?: (view: string) => void;
+  initialControlId?: string;
+  initialStatus?: string;
+  initialFrameworkId?: string;
+  initialReferenceFilter?: string;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
-export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps = {}) {
+export function ControlMappingView({
+  initialControlId,
+  initialStatus,
+  initialFrameworkId,
+  initialReferenceFilter,
+  onNavigateToView,
+}: ControlMappingViewProps = {}) {
   const { showToast } = useToast();
   const [controls, setControls] = useState<ControlDto[]>([]);
   const [frameworks, setFrameworks] = useState<FrameworkApiDto[]>([]);
@@ -63,14 +73,24 @@ export function ControlMappingView({ onNavigateToView }: ControlMappingViewProps
   const [error, setError] = useState<string | null>(null);
 
   // Active Selected Control ID for Detail View
-  const [selectedControlId, setSelectedControlId] = useState<string | null>(null);
+  const [selectedControlId, setSelectedControlId] = useState<string | null>(initialControlId || null);
 
   // Filters & Search
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('');
-  const [frameworkFilter, setFrameworkFilter] = useState<string>('');
-  const [referenceFilter, setReferenceFilter] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<string>(initialStatus || '');
+  const [frameworkFilter, setFrameworkFilter] = useState<string>(initialFrameworkId || '');
+  const [referenceFilter, setReferenceFilter] = useState<string>(initialReferenceFilter || '');
+
+  useEffect(() => {
+    if (initialControlId !== undefined) setSelectedControlId(initialControlId || null);
+  }, [initialControlId]);
+
+  useEffect(() => {
+    if (initialStatus !== undefined) setStatusFilter(initialStatus || '');
+    if (initialFrameworkId !== undefined) setFrameworkFilter(initialFrameworkId || '');
+    if (initialReferenceFilter !== undefined) setReferenceFilter(initialReferenceFilter || '');
+  }, [initialStatus, initialFrameworkId, initialReferenceFilter]);
 
   // Drawer state (Create Mode)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);

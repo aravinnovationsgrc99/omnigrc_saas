@@ -6,7 +6,7 @@ import { ShieldCheck, ShieldAlert, AlertTriangle, ArrowRight, CheckCircle2 } fro
 
 interface ExecutivePostureBannerProps {
   metrics: OverviewMetricsDto;
-  onNavigateToView?: (view: string) => void;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
 export function ExecutivePostureBanner({ metrics, onNavigateToView }: ExecutivePostureBannerProps) {
@@ -94,14 +94,24 @@ export function ExecutivePostureBanner({ metrics, onNavigateToView }: ExecutiveP
           </div>
         </div>
 
-        {overdueTotal > 0 && onNavigateToView && (
-          <button
-            onClick={() => onNavigateToView('vulnerabilities')}
-            className="px-3.5 py-2 bg-white/90 hover:bg-white text-slate-900 border border-black/10 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors shrink-0"
-          >
-            Review Exceptions <ArrowRight size={14} />
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {onNavigateToView && (
+            <button
+              onClick={() => onNavigateToView('incidents', { status: 'OPEN' })}
+              className="px-3 py-2 bg-white/90 hover:bg-white text-slate-900 border border-black/10 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors"
+            >
+              Open Incidents <ArrowRight size={14} />
+            </button>
+          )}
+          {overdueTotal > 0 && onNavigateToView && (
+            <button
+              onClick={() => onNavigateToView('vulnerabilities')}
+              className="px-3.5 py-2 bg-white/90 hover:bg-white text-slate-900 border border-black/10 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors"
+            >
+              Review Exceptions <ArrowRight size={14} />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Deterministic Executive Readings Strip */}

@@ -74,13 +74,27 @@ function getFileIcon(fileName: string) {
   return <FileIcon className="w-4 h-4 text-slate-500 shrink-0" />;
 }
 
-export function VendorListView() {
+interface VendorListViewProps {
+  initialStatus?: string;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+}
+
+export function VendorListView({
+  initialStatus,
+  onNavigateToView,
+}: VendorListViewProps = {}) {
   const { addToast } = useToast();
   const [vendors, setVendors] = useState<VendorDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterCriticality, setFilterCriticality] = useState<string>('ALL');
-  const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [filterStatus, setFilterStatus] = useState<string>(initialStatus || 'ALL');
   const [activeStageFilter, setActiveStageFilter] = useState<string>('ALL');
+
+  useEffect(() => {
+    if (initialStatus !== undefined) {
+      setFilterStatus(initialStatus || 'ALL');
+    }
+  }, [initialStatus]);
 
   // Modals state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -144,7 +158,7 @@ export function VendorListView() {
     try {
       const params = new URLSearchParams();
       if (filterCriticality !== 'ALL') params.set('criticality', filterCriticality);
-      if (filterStatus !== 'ALL') params.set('status', filterStatus);
+      if (filterStatus !== 'ALL' && filterStatus !== 'OVERDUE') params.set('status', filterStatus);
 
       const queryString = params.toString() ? `?${params.toString()}` : '';
       const res = await apiRequest<PaginatedVendorsDto>(`/vendors${queryString}`);
@@ -462,8 +476,12 @@ export function VendorListView() {
     );
   });
 
-  // Filter vendors based on activeStageFilter
+  // Filter vendors based on activeStageFilter and OVERDUE review filter
   const displayedVendors = vendors.filter((v) => {
+    if (filterStatus === 'OVERDUE') {
+      const due = v.nextReviewDate ? new Date(v.nextReviewDate) : null;
+      if (!due || due >= new Date() || v.status === 'INACTIVE') return false;
+    }
     if (activeStageFilter === 'ALL') return true;
     const s = v.dueDiligenceStatus || (v.tprmData as any)?.lifecycleStage || 'DRAFT';
     if (activeStageFilter === 'DUE_DILIGENCE') {
@@ -551,6 +569,7 @@ export function VendorListView() {
               className="text-xs border border-slate-300 rounded-md px-2.5 py-1 bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 cursor-pointer"
             >
               <option value="ALL">All Statuses</option>
+              <option value="OVERDUE">Overdue Review</option>
               <option value="ACTIVE">Active</option>
               <option value="UNDER_REVIEW">Under Review</option>
               <option value="INACTIVE">Inactive</option>
@@ -567,8 +586,31 @@ export function VendorListView() {
       {loading ? (
         <div className="p-8 text-center text-sm text-slate-500">Loading vendors...</div>
       ) : displayedVendors.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-500">
-          No vendors found matching criteria.
+        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-600 space-y-2">
+          <div className="text-sm font-semibold text-slate-800">No vendors match the current filters</div>
+          <p className="text-xs text-slate-500">Reset filters or register a new third-party vendor to begin due diligence.</p>
+          <div className="pt-1 flex justify-center gap-2">
+            {(filterCriticality !== 'ALL' || filterStatus !== 'ALL' || activeStageFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterCriticality('ALL');
+                  setFilterStatus('ALL');
+                  setActiveStageFilter('ALL');
+                }}
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white hover:bg-slate-50 text-slate-700"
+              >
+                Clear Filters
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-700 hover:bg-teal-800 text-white"
+            >
+              Register New Vendor
+            </button>
+          </div>
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
@@ -732,6 +774,7 @@ export function VendorListView() {
           onUpdated={() => {
             fetchVendors();
           }}
+          onNavigateToView={onNavigateToView}
         />
       )}
 

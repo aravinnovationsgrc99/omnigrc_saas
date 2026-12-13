@@ -101,7 +101,7 @@ export const getMitigationBadgeStyle = (type: RiskControlMitigationType) => {
 interface ControlDetailViewProps {
   controlId: string;
   onBack: () => void;
-  onNavigateToView?: (view: string) => void;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
 export function ControlDetailView({ controlId, onBack, onNavigateToView }: ControlDetailViewProps) {
@@ -621,7 +621,9 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
         } else if (res.status === 'failed') {
           clearInterval(interval);
           setActiveJobId(null);
-          setErrorMsg(`AI suggestion job failed: ${res.error || 'Provider execution error'}`);
+          setErrorMsg(
+            `AI suggestion unavailable (${res.error || 'Provider execution error'}). Next action: ensure AI_ENABLED=true with a configured API key, or map framework references manually below.`,
+          );
         }
       } catch {
         clearInterval(interval);
@@ -1075,6 +1077,18 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
                   </span>
                 </div>
 
+                {onNavigateToView && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateToView('frameworks', { frameworkCode: fwCode })}
+                      style={{ fontSize: 11.5, fontWeight: 600, color: '#0F6E6A', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textDecoration: 'underline' }}
+                    >
+                      Open {fwCode} in Framework Library →
+                    </button>
+                  </div>
+                )}
+
                 <div style={{ fontSize: 14, fontWeight: 600, color: '#1B2430' }}>
                   {refTitle}
                 </div>
@@ -1380,6 +1394,16 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
             >
               <RotateCw size={13} />
             </button>
+            {onNavigateToView && canAccessEvidenceVault && (
+              <button
+                type="button"
+                onClick={() => onNavigateToView('evidence')}
+                className="omni-btn-secondary"
+                style={{ fontSize: 12, height: 32, padding: '0 10px' }}
+              >
+                Open Evidence Vault →
+              </button>
+            )}
           </div>
         </div>
 
@@ -1653,14 +1677,26 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
               {associatedPolicies.length}
             </span>
           </div>
-          <button
-            onClick={fetchAssociatedPolicies}
-            className="omni-btn-ghost"
-            style={{ fontSize: 12, height: 32, padding: '0 10px', display: 'flex', alignItems: 'center', gap: 6 }}
-            title="Refresh mapped policies"
-          >
-            <RotateCw size={13} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              onClick={fetchAssociatedPolicies}
+              className="omni-btn-ghost"
+              style={{ fontSize: 12, height: 32, padding: '0 10px', display: 'flex', alignItems: 'center', gap: 6 }}
+              title="Refresh mapped policies"
+            >
+              <RotateCw size={13} />
+            </button>
+            {onNavigateToView && (
+              <button
+                type="button"
+                onClick={() => onNavigateToView('policies')}
+                className="omni-btn-secondary"
+                style={{ fontSize: 12, height: 32, padding: '0 10px' }}
+              >
+                Open Policy Management →
+              </button>
+            )}
+          </div>
         </div>
         <p style={{ fontSize: 13, color: '#5B6672', marginBottom: 20 }}>
           Organizational policies and procedures governing or implemented by this control. Establishes bi-directional governance traceability.

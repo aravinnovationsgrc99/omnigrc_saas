@@ -42,6 +42,7 @@ export default function MainPage() {
   const { user, organization, loading, licenseError, clearLicenseError, hasCapability, getCapabilityState } = useAuth();
   const [view, setView] = useState('dashboard');
   const [viewParams, setViewParams] = useState<Record<string, any>>({});
+  const [viewHistory, setViewHistory] = useState<{ view: string; params: Record<string, any> }[]>([]);
   const [showWizard, setShowWizard] = useState<boolean>(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -70,6 +71,7 @@ export default function MainPage() {
   const navigateToView = (nextView: string, params?: Record<string, any>) => {
     let resolvedView = nextView;
     if (resolvedView === 'compliance') resolvedView = 'board';
+    setViewHistory((prev) => [...prev.slice(-19), { view, params: viewParams }]);
     setView(resolvedView);
     setViewParams(params || {});
     setMobileSidebarOpen(false);
@@ -118,6 +120,17 @@ export default function MainPage() {
     window.addEventListener('popstate', handleUrlSync);
     return () => window.removeEventListener('popstate', handleUrlSync);
   }, []);
+
+  const handleNavigateBack = () => {
+    if (viewHistory.length > 0) {
+      const prev = viewHistory[viewHistory.length - 1];
+      setViewHistory((h) => h.slice(0, -1));
+      setView(prev.view);
+      setViewParams(prev.params || {});
+      return;
+    }
+    navigateToView('dashboard');
+  };
 
   useEffect(() => {
     if (organization && organization.onboardingCompleted === false) {
@@ -173,6 +186,7 @@ export default function MainPage() {
             onToggleMobileSidebar={() => setMobileSidebarOpen((v) => !v)}
             mobileSidebarOpen={mobileSidebarOpen}
             onNavigateToView={(v, params) => navigateToView(v, params)}
+            onBack={handleNavigateBack}
             currentView={view}
             viewParams={viewParams}
           />
@@ -215,12 +229,31 @@ export default function MainPage() {
                     initialFilter={viewParams?.initialFilter || viewParams?.filter}
                   />
                 )}
-                {view === 'incidents' && <IncidentListView />}
+                {view === 'incidents' && (
+                  <IncidentListView
+                    initialStatus={viewParams?.initialStatus || viewParams?.status}
+                    onNavigateToView={(v, params) => navigateToView(v, params)}
+                  />
+                )}
                 {view === 'remediation' && (
                   <RemediationView onNavigateToView={(v, params) => navigateToView(v, params)} />
                 )}
-                {view === 'controls' && <ControlMappingView onNavigateToView={(v) => navigateToView(v)} />}
-                {view === 'frameworks' && <FrameworkLibraryView />}
+                {view === 'controls' && (
+                  <ControlMappingView
+                    initialControlId={viewParams?.controlId || viewParams?.id}
+                    initialStatus={viewParams?.status}
+                    initialFrameworkId={viewParams?.frameworkId}
+                    initialReferenceFilter={viewParams?.referenceFilter}
+                    onNavigateToView={(v, params) => navigateToView(v, params)}
+                  />
+                )}
+                {view === 'frameworks' && (
+                  <FrameworkLibraryView
+                    initialTab={viewParams?.tab}
+                    initialFrameworkCode={viewParams?.frameworkCode || viewParams?.frameworkId}
+                    onNavigateToView={(v, params) => navigateToView(v, params)}
+                  />
+                )}
                 {view === 'policies' && (
                   <PolicyListView
                     initialStatus={viewParams?.initialStatus || viewParams?.status}
@@ -233,9 +266,15 @@ export default function MainPage() {
                   <AuditListView
                     initialStatus={viewParams?.initialStatus || viewParams?.status}
                     initialTab={viewParams?.initialTab || viewParams?.tab}
+                    onNavigateToView={(v, params) => navigateToView(v, params)}
                   />
                 )}
-                {view === 'vendors' && <VendorListView />}
+                {view === 'vendors' && (
+                  <VendorListView
+                    initialStatus={viewParams?.initialStatus || viewParams?.status}
+                    onNavigateToView={(v, params) => navigateToView(v, params)}
+                  />
+                )}
                 {view === 'evidence' && <EvidenceVaultView />}
                 {view === 'board' && (
                   <ComplianceBoardView
@@ -247,7 +286,11 @@ export default function MainPage() {
                     onNavigateToView={(v, params) => navigateToView(v, params)}
                   />
                 )}
-                {view === 'regulatory-intelligence' && <RegulatoryIntelligenceView />}
+                {view === 'regulatory-intelligence' && (
+                  <RegulatoryIntelligenceView
+                    onNavigateToView={(v, params) => navigateToView(v, params)}
+                  />
+                )}
                 {view === 'integrations' && <IntegrationsView />}
                 {view === 'mssp' && <MsspPartnerPortalView />}
                 {view === 'settings' && <SettingsView />}

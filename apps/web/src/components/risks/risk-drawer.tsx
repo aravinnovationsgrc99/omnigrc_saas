@@ -49,7 +49,7 @@ interface RiskDrawerProps {
   onSuccess: () => void;
   defaultAssetId?: string;
   zIndex?: number;
-  onNavigateToView?: (view: string) => void;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
 export const LIKELIHOOD_LABELS: Record<number, string> = {
@@ -240,6 +240,7 @@ export function RiskDrawer({ risk, isOpen, onClose, onSuccess, defaultAssetId, z
       setStatus(risk.status || RiskStatus.OPEN);
       setOwner(risk.owner || '');
       setDepartmentId(risk.departmentId || '');
+      setAssetId(risk.assetId || '');
       setFrameworkId(risk.frameworkId || '');
       setFrameworkReferenceId(risk.frameworkReferenceId || '');
 
@@ -673,9 +674,37 @@ export function RiskDrawer({ risk, isOpen, onClose, onSuccess, defaultAssetId, z
               </div>
             </div>
 
-            <label style={{ fontSize: 12.5, fontWeight: 600, color: '#5B6672', display: 'block', marginBottom: 6 }}>
-              Linked Asset (Optional)
-            </label>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <label style={{ fontSize: 12.5, fontWeight: 600, color: '#5B6672', display: 'block' }}>
+                Linked Asset (Optional)
+              </label>
+              {onNavigateToView && assetId && (
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onNavigateToView('assets');
+                    }}
+                    style={{ fontSize: 11.5, fontWeight: 600, color: '#0F6E6A', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textDecoration: 'underline' }}
+                  >
+                    Inspect Asset →
+                  </button>
+                  {availableAssets.find((a) => a.id === assetId)?.vendorName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigateToView('vendors');
+                      }}
+                      style={{ fontSize: 11.5, fontWeight: 600, color: '#1E40AF', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textDecoration: 'underline' }}
+                    >
+                      Open Vendor ({availableAssets.find((a) => a.id === assetId)?.vendorName}) →
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             <select
               className="omni-input"
               value={assetId}
@@ -962,11 +991,25 @@ export function RiskDrawer({ risk, isOpen, onClose, onSuccess, defaultAssetId, z
                             }}>
                               {badge.label}
                             </span>
-                            {ac.notes && (
-                              <span style={{ fontSize: 11, color: '#717D8A', fontStyle: 'italic', maxWidth: '60%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={ac.notes}>
-                                Note: {ac.notes}
-                              </span>
-                            )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              {ac.notes && (
+                                <span style={{ fontSize: 11, color: '#717D8A', fontStyle: 'italic', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={ac.notes}>
+                                  Note: {ac.notes}
+                                </span>
+                              )}
+                              {onNavigateToView && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onClose();
+                                    onNavigateToView('controls', { controlId: ac.controlId });
+                                  }}
+                                  style={{ fontSize: 11, fontWeight: 600, color: '#0F6E6A', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textDecoration: 'underline', whiteSpace: 'nowrap' }}
+                                >
+                                  Open Control →
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );

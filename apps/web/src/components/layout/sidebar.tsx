@@ -261,12 +261,18 @@ export function Sidebar({
         {/* Scrollable Navigation Items */}
         <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }} className="omni-scroll">
           {NAV_SECTIONS.map((section, sIdx) => {
+            const isDemoMode =
+              process.env.NEXT_PUBLIC_DEMO_MODE === 'true' ||
+              (typeof document !== 'undefined' && document.body?.dataset?.demoMode === 'true');
             const visibleItems = section.items.filter((item) => {
               if (item.roles && !hasRole(userRole, item.roles)) return false;
               if (item.key === 'mssp') {
                 const isMsspRole = userRole === Role.MSSP_ADMIN || userRole === Role.MSSP_ANALYST;
                 const isMsspOrg = organization?.type === OrgType.MSSP_PROVIDER;
                 if (!isMsspRole && !isMsspOrg) return false;
+              }
+              if (isDemoMode && item.capabilityCode && capabilities && !hasCapability(item.capabilityCode)) {
+                return false;
               }
               return true;
             });

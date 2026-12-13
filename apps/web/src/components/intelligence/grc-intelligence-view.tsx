@@ -147,7 +147,9 @@ export function GrcIntelligenceView({ onNavigateToView }: GrcIntelligenceViewPro
       const errorMsg: ChatMessage = {
         id: `msg-err-${Date.now()}`,
         role: 'assistant',
-        content: err.message || 'Error executing GRC Intelligence query. Please try again shortly.',
+        content:
+          (err.message || 'GRC Intelligence request failed.') +
+          ' Next action: retry your query or verify AI_ENABLED and provider credentials.',
         isError: true,
       };
       setMessages((prev) => [...prev, errorMsg]);
@@ -213,16 +215,16 @@ export function GrcIntelligenceView({ onNavigateToView }: GrcIntelligenceViewPro
               title="Live LLM inference powered by Google Gemini 2.5 Flash connected to verified organization context."
             >
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Google Gemini 2.5 Flash (Live AI)</span>
+              <span>Gemini (Live AI)</span>
             </div>
           ) : (
             <div
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold shadow-2xs"
               data-testid="provider-badge-fallback"
-              title="Deterministic Rule-based Fallback. Live Gemini AI is currently unavailable or in grounded simulation mode."
+              title="AI unavailable: deterministic summary from your local database. Enable AI_ENABLED=true with a configured API key to use Live AI."
             >
               <span className="w-2 h-2 rounded-full bg-amber-500" />
-              <span>Deterministic Rule-based Fallback</span>
+              <span>AI Unavailable · Deterministic Summary</span>
             </div>
           )}
 

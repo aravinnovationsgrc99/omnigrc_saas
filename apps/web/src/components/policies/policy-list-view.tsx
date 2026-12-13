@@ -598,9 +598,12 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
       if (draft.suggestedCadenceDays) setReviewCadenceDays(draft.suggestedCadenceDays);
       setAiProviderUsed(draft.providerUsed);
       setCreateMode('manual');
-      addToast(`AI Draft generated successfully using ${draft.providerUsed}! Review and save as Draft.`, 'success');
+      addToast(`AI Draft generated using ${draft.providerUsed}. Review the draft below and click Save Policy when ready.`, 'success');
     } catch (err: any) {
-      addToast(`AI Draft generation failed: ${err.message}`, 'error');
+      addToast(
+        `AI Draft unavailable (${err.message}). Next action: switch to Manual Authoring or configure AI_ENABLED=true and an AI provider key.`,
+        'error',
+      );
     } finally {
       setGeneratingAiDraft(false);
     }
@@ -614,10 +617,12 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
       });
       setValidationResult(res);
       setShowValidationModal(true);
-      addToast(`Policy validated with AI (${res.modelUsed}). Score: ${res.overallScore}%`, 'success');
+      addToast(`Policy validated (${res.modelUsed}). Score: ${res.overallScore}%`, 'success');
     } catch (err: any) {
-      addToast(`Validation failed: ${err.message}`, 'error');
-    } finally {
+      addToast(
+        `AI validation unavailable (${err.message}). Next action: review policy clauses manually or enable AI_ENABLED=true with an API key.`,
+        'error',
+      );
       setValidatingAi(false);
     }
   }

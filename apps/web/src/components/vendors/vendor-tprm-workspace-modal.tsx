@@ -49,6 +49,7 @@ interface VendorTprmWorkspaceModalProps {
   initialTab?: string;
   onClose: () => void;
   onUpdated: () => void;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
 export function VendorTprmWorkspaceModal({
@@ -56,6 +57,7 @@ export function VendorTprmWorkspaceModal({
   initialTab = 'overview',
   onClose,
   onUpdated,
+  onNavigateToView,
 }: VendorTprmWorkspaceModalProps) {
   const { addToast } = useToast();
   const [vendor, setVendor] = useState<VendorDto>(initialVendor);
@@ -755,6 +757,35 @@ export function VendorTprmWorkspaceModal({
                   </p>
                 </div>
               </div>
+
+              {/* Cross-Module Links (Risks & Incidents) */}
+              {onNavigateToView && (
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-3 flex-wrap text-xs">
+                  <span className="font-semibold text-slate-700">Related Operational Records</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigateToView('risk');
+                      }}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-semibold text-teal-800 hover:bg-teal-50"
+                    >
+                      View Risks →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigateToView('incidents');
+                      }}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      View Incidents →
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Progress Callout */}
               <div className="p-4 bg-teal-50/60 border border-teal-200 rounded-xl flex items-center justify-between gap-4">

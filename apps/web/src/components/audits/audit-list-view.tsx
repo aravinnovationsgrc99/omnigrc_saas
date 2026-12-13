@@ -60,9 +60,10 @@ interface OrgMemberOption {
 export interface AuditListViewProps {
   initialStatus?: string;
   initialTab?: string;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
-export function AuditListView({ initialStatus, initialTab }: AuditListViewProps = {}) {
+export function AuditListView({ initialStatus, initialTab, onNavigateToView }: AuditListViewProps = {}) {
   const { addToast } = useToast();
   let currentUser: any = null;
   try {
@@ -1584,6 +1585,15 @@ export function AuditListView({ initialStatus, initialTab }: AuditListViewProps 
                           <Wrench size={13} />
                           <span>Manage CAPA ({fCapas.length})</span>
                         </button>
+                        {onNavigateToView && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateToView('remediation')}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors flex items-center gap-1"
+                          >
+                            <span>Remediation Board →</span>
+                          </button>
+                        )}
 
                         {(f.status === FindingStatus.READY_FOR_VERIFICATION || f.status === FindingStatus.IN_REMEDIATION) && (
                           <button

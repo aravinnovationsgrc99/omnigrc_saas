@@ -70,8 +70,20 @@ function formatVerificationStatus(verifiedAt?: string | null): { verified: boole
   };
 }
 
-export function FrameworkLibraryView() {
-  const [activeTab, setActiveTab] = useState<'catalog' | 'coverage' | 'review-queue'>('catalog');
+interface FrameworkLibraryViewProps {
+  initialTab?: string;
+  initialFrameworkCode?: string;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+}
+
+export function FrameworkLibraryView({
+  initialTab,
+  initialFrameworkCode,
+  onNavigateToView,
+}: FrameworkLibraryViewProps = {}) {
+  const [activeTab, setActiveTab] = useState<'catalog' | 'coverage' | 'review-queue'>(
+    initialTab === 'coverage' || initialTab === 'review-queue' ? initialTab : 'catalog',
+  );
   const [frameworks, setFrameworks] = useState<FrameworkItemDto[]>([]);
   const [selectedFramework, setSelectedFramework] = useState<FrameworkItemDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -179,7 +191,10 @@ export function FrameworkLibraryView() {
         setFrameworks(list);
         setUsingSampleData(false);
         if (!selectedFramework) {
-          handleSelectFramework(list[0]);
+          const preferred = initialFrameworkCode
+            ? list.find((f) => f.code === initialFrameworkCode || f.id === initialFrameworkCode)
+            : undefined;
+          handleSelectFramework(preferred || list[0]);
         }
       } else {
         setFrameworks([]);
@@ -400,7 +415,10 @@ export function FrameworkLibraryView() {
       </div>
 
       {activeTab === 'coverage' ? (
-        <FrameworkCoverageView />
+        <FrameworkCoverageView
+          initialFrameworkId={initialFrameworkCode || selectedFramework?.id}
+          onNavigateToView={onNavigateToView}
+        />
       ) : activeTab === 'review-queue' ? (
         <div className="space-y-4">
           <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -480,8 +498,17 @@ export function FrameworkLibraryView() {
                         )}
                       </div>
                       {item.reviewFlaggedAt && (
-                        <div className="text-[11px] text-slate-500 shrink-0 font-mono">
-                          Flagged {new Date(item.reviewFlaggedAt).toLocaleDateString()}
+                        <div className="text-[11px] text-slate-500 shrink-0 font-mono flex flex-col items-end gap-1">
+                          <span>Flagged {new Date(item.reviewFlaggedAt).toLocaleDateString()}</span>
+                          {onNavigateToView && (item.controlId || item.controlName) && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigateToView('controls', { controlId: item.controlId })}
+                              className="font-sans text-[11px] font-semibold text-teal-700 hover:underline"
+                            >
+                              Open Control Mapping →
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

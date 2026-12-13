@@ -31,7 +31,15 @@ import { apiRequest } from '@/lib/api-client';
 import { DEMO_INCIDENTS } from '@/lib/demo-data';
 import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
-export function IncidentListView() {
+interface IncidentListViewProps {
+  initialStatus?: string;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+}
+
+export function IncidentListView({
+  initialStatus,
+  onNavigateToView,
+}: IncidentListViewProps = {}) {
   const [data, setData] = useState<PaginatedIncidentsDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,8 +47,14 @@ export function IncidentListView() {
 
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<string>(initialStatus || '');
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    if (initialStatus !== undefined) {
+      setStatusFilter(initialStatus || '');
+    }
+  }, [initialStatus]);
 
   // Modal State (Create)
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -907,6 +921,55 @@ export function IncidentListView() {
                   <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-200 leading-relaxed">
                     {selectedIncident.description}
                   </p>
+                </div>
+              )}
+
+              {/* Related Entities Cross-Links (Asset, Risk, Vendor) */}
+              {(selectedIncident.affectedAssetId || selectedIncident.affectedAssetName || onNavigateToView) && (
+                <div className="p-3 rounded-xl bg-teal-50/50 border border-teal-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-semibold text-slate-600">Affected Asset: </span>
+                    <span className="font-bold text-slate-900">
+                      {selectedIncident.affectedAssetName || (selectedIncident.affectedAssetId ? `${selectedIncident.affectedAssetId.slice(0, 8)}...` : 'Organization-wide')}
+                    </span>
+                  </div>
+                  {onNavigateToView && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedIncident.affectedAssetId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedIncident(null);
+                            onNavigateToView('assets');
+                          }}
+                          className="px-2.5 py-1 bg-white border border-teal-200 rounded-md font-semibold text-teal-800 hover:bg-teal-50"
+                        >
+                          Inspect Asset →
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const aid = selectedIncident.affectedAssetId || undefined;
+                          setSelectedIncident(null);
+                          onNavigateToView('risk', aid ? { assetId: aid } : undefined);
+                        }}
+                        className="px-2.5 py-1 bg-white border border-slate-200 rounded-md font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Related Risks →
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedIncident(null);
+                          onNavigateToView('vendors');
+                        }}
+                        className="px-2.5 py-1 bg-white border border-slate-200 rounded-md font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Vendors →
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
