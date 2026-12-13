@@ -77,7 +77,7 @@ describe('Phase 3 Notifications Specification & Traceability Suite', () => {
       expect(prisma.user.findFirst).toHaveBeenCalledWith({
         where: {
           organizationId: 'org-tenant-1',
-          OR: [{ id: 'usr-1' }, { email: 'usr-1' }],
+          OR: [{ email: 'usr-1' }, { name: { contains: 'usr-1', mode: 'insensitive' } }],
         },
         select: { id: true, email: true, name: true, emailNotifications: true },
       });

@@ -1,3 +1,4 @@
+import { PrismaClient } from '@prisma/client';
 import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -30,7 +31,42 @@ function assertLocalUrl(label: string, raw: string, allowRemote: boolean): void 
   }
 }
 
-function main(): void {
+async function dropDemoOrg(dbUrl: string): Promise<void> {
+  const orgId = '00000000-0000-0000-0000-000000000001';
+  const prisma = new PrismaClient({ datasources: { db: { url: dbUrl } } });
+  try {
+    const tables = await prisma.$queryRaw<Array<{ relname: string }>>`
+      SELECT c.relname
+      FROM pg_attribute a
+      JOIN pg_class c ON a.attrelid = c.oid
+      JOIN pg_namespace n ON c.relnamespace = n.oid
+      WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attname = 'organizationId'
+    `;
+    let remaining = tables.map((t) => t.relname);
+    for (let pass = 0; pass < 10 && remaining.length > 0; pass++) {
+      const next: string[] = [];
+      for (const table of remaining) {
+        try {
+          await prisma.$executeRawUnsafe(
+            `DELETE FROM "${table}" WHERE "organizationId" = $1`,
+            orgId,
+          );
+        } catch {
+          next.push(table);
+        }
+      }
+      remaining = next;
+    }
+    if (remaining.length > 0) {
+      throw new Error(`Could not clear demo org rows from: ${remaining.join(', ')}`);
+    }
+    await prisma.organization.deleteMany({ where: { id: orgId } });
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
     console.error('Refusing demo:reset when NODE_ENV=production.');
     process.exit(1);
@@ -51,17 +87,30 @@ function main(): void {
   if (directUrl) assertLocalUrl('DIRECT_URL', directUrl, allowRemote);
 
   const env = { ...process.env, DATABASE_URL: databaseUrl, DIRECT_URL: directUrl };
-  const steps = [
-    ['1/3 Applying Prisma migrations', 'npx prisma migrate deploy'],
-    ['2/3 Seeding demo organization and posture', 'npx ts-node prisma/seed.ts'],
-    ['3/3 Migrating framework references', 'npx ts-node prisma/migrate-framework-references.ts'],
+  const startedAt = Date.now();
+
+  console.log('\n=== 1/6 Applying Prisma migrations ===');
+  execSync('npx prisma migrate deploy', { cwd: apiDir, env, stdio: 'inherit' });
+
+  console.log('\n=== 2/6 Dropping demo organization data ===');
+  await dropDemoOrg(directUrl || databaseUrl);
+
+  const steps: [string, string][] = [
+    ['3/6 Ingesting framework catalog', 'npx ts-node prisma/ingest-framework-catalog.ts'],
+    ['4/6 Migrating framework references', 'npx ts-node prisma/migrate-framework-references.ts'],
+    ['5/6 Importing NIST frameworks (skips if unchanged)', 'npx ts-node -P tsconfig.json ../../scripts/import-nist.ts'],
+    ['6/6 Seeding demo organization and posture', 'npx ts-node prisma/seed.ts'],
   ];
 
   for (const [label, cmd] of steps) {
     console.log(`\n=== ${label} ===`);
     execSync(cmd, { cwd: apiDir, env, stdio: 'inherit' });
   }
-  console.log('\ndemo:reset complete.');
+  const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+  console.log(`\ndemo:reset complete in ${elapsedSec}s.`);
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -108,12 +108,18 @@ describe('AssetsService', () => {
   });
 
   it('should log audit entry on asset creation', async () => {
+    const ownerUuid = '00000000-0000-0000-0000-000000000010';
+    prisma.user.findFirst.mockResolvedValue({
+      id: ownerUuid,
+      organizationId: 'org-1',
+      memberships: [{ organizationId: 'org-1', status: 'ACTIVE' }],
+    });
     const newAsset = {
       id: 'asset-new',
       organizationId: 'org-1',
       name: 'DB Cluster',
       type: AssetType.DATA_STORE,
-      owner: 'DBA',
+      owner: ownerUuid,
       criticality: AssetCriticality.HIGH,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -126,7 +132,7 @@ describe('AssetsService', () => {
     const result = await service.create(authCtx, {
       name: 'DB Cluster',
       type: AssetType.DATA_STORE,
-      owner: 'DBA',
+      owner: ownerUuid,
       criticality: AssetCriticality.HIGH,
     });
 
@@ -224,35 +230,17 @@ describe('AssetsService', () => {
       expect(res.id).toBe('asset-created');
     });
 
-    it('should accept asset creation when owner is an email belonging to active member', async () => {
+    it('should reject asset creation when owner is an email instead of a stable user ID', async () => {
       const validEmail = 'compliance@meridian.com';
-      prisma.user.findFirst.mockResolvedValue({
-        id: '00000000-0000-0000-0000-000000000003',
-        email: validEmail,
-        organizationId: 'org-1',
-        memberships: [{ organizationId: 'org-1', status: 'ACTIVE' }],
-      });
-      prisma.asset.create.mockResolvedValue({
-        id: 'asset-email',
-        organizationId: 'org-1',
-        name: 'Server E',
-        type: AssetType.SOFTWARE,
-        owner: validEmail,
-        criticality: AssetCriticality.HIGH,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        createdById: 'user-1',
-      });
-
       const authCtx = { userId: 'user-1', organizationId: 'org-1', role: Role.ADMIN };
-      const res = await service.create(authCtx, {
-        name: 'Server E',
-        type: AssetType.SOFTWARE,
-        owner: validEmail,
-        criticality: AssetCriticality.HIGH,
-      });
-
-      expect(res.id).toBe('asset-email');
+      await expect(
+        service.create(authCtx, {
+          name: 'Server E',
+          type: AssetType.SOFTWARE,
+          owner: validEmail,
+          criticality: AssetCriticality.HIGH,
+        }),
+      ).rejects.toThrow('Owner must be the stable ID of an active organization member');
     });
 
     it('should reject asset update when updated owner belongs to another organization', async () => {
@@ -270,16 +258,16 @@ describe('AssetsService', () => {
       };
       prisma.asset.findFirst.mockResolvedValue(existingAsset);
 
-      const foreignEmail = 'attacker@other-org.com';
+      const foreignUserId = '00000000-0000-0000-0000-000000000999';
       prisma.user.findFirst.mockResolvedValue({
-        id: 'user-foreign',
-        email: foreignEmail,
+        id: foreignUserId,
         organizationId: 'org-other',
+        memberships: [{ organizationId: 'org-other', status: 'ACTIVE' }],
       });
 
       const authCtx = { userId: 'user-1', organizationId: 'org-1', role: Role.ADMIN };
       await expect(
-        service.update(authCtx, 'asset-1', { owner: foreignEmail }),
+        service.update(authCtx, 'asset-1', { owner: foreignUserId }),
       ).rejects.toThrow('Assigned owner does not belong to this organization');
     });
   });

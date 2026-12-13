@@ -149,6 +149,13 @@ describe('VendorsService - TPRM Complete Lifecycle (Stage 2 Acceptance)', () => 
       user: {
         findUnique: jest.fn().mockResolvedValue({ id: authCtx.userId, name: 'TPRM Lead Auditor', email: 'auditor@example.com' }),
         findMany: jest.fn().mockResolvedValue([{ id: authCtx.userId, name: 'TPRM Lead Auditor', email: 'auditor@example.com' }]),
+        findFirst: jest.fn().mockResolvedValue({
+          id: authCtx.userId,
+          name: 'TPRM Lead Auditor',
+          email: 'auditor@example.com',
+          organizationId: authCtx.organizationId,
+          memberships: [{ organizationId: authCtx.organizationId, status: 'ACTIVE' }],
+        }),
       },
     };
 

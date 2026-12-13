@@ -28,6 +28,15 @@ export function Topbar({
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [loadingNotifs, setLoadingNotifs] = useState(false);
+  const [isDemoMode, setIsDemoMode] = useState(
+    process.env.NEXT_PUBLIC_DEMO_MODE === 'true',
+  );
+
+  useEffect(() => {
+    if (typeof document !== 'undefined' && document.body?.dataset?.demoMode === 'true') {
+      setIsDemoMode(true);
+    }
+  }, []);
 
   const userName = user?.name || 'User';
   const orgName = organization?.name || 'Workspace';
@@ -197,6 +206,14 @@ export function Topbar({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }} className="shrink-0">
+          {isDemoMode && (
+            <span
+              data-testid="demo-environment-banner"
+              className="hidden md:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 shrink-0"
+            >
+              Demo environment: fictional bank, synthetic data
+            </span>
+          )}
           {/* Notification Bell Icon */}
           <div style={{ position: 'relative' }}>
             <button

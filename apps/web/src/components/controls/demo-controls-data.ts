@@ -30,7 +30,10 @@ function makeMapping(
   };
 }
 
-export const DEMO_CONTROLS: ControlDto[] = [
+export const DEMO_CONTROLS: ControlDto[] =
+  process.env.NODE_ENV === 'production'
+    ? []
+    : [
   {
     id: 'c0000000-0000-0000-0000-000000000001',
     organizationId: '00000000-0000-0000-0000-000000000001',

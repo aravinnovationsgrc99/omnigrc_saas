@@ -38,7 +38,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`${ibmPlexSans.variable} ${ibmPlexMono.variable}`}>
-      <body className="omni-root font-sans">
+      <body className="omni-root font-sans" data-demo-mode={process.env.DEMO_MODE === 'true' ? 'true' : undefined}>
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

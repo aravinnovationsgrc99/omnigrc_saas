@@ -30,6 +30,7 @@ import {
   EvidenceScanStatus,
   PolicyStatus,
   PolicyExceptionStatus,
+  generateDevSignedLicenseArtifact,
 } from '@omnigrc/shared';
 import * as bcrypt from 'bcrypt';
 import * as fs from 'fs';
@@ -57,7 +58,16 @@ async function main() {
   });
 
   // Create demo users and organization memberships for Meridian Health
-  const passwordHash = await bcrypt.hash('Admin@123456', 10);
+  const demoPassword =
+    process.env.DEMO_PASSWORD ||
+    (process.env.NODE_ENV === 'development' ? 'Admin@123456' : '');
+  if (!demoPassword) {
+    console.error(
+      'ERROR: DEMO_PASSWORD environment variable is required unless NODE_ENV=development.',
+    );
+    process.exit(1);
+  }
+  const passwordHash = await bcrypt.hash(demoPassword, 10);
   const demoUsers = [
     {
       id: '00000000-0000-0000-0000-000000000002',
@@ -357,11 +367,13 @@ async function main() {
   }
 
   // Seed Active Framework Entitlements for Meridian Health
-  // Meridian Health is licensed for ISO 27001, SOC 2, and HIPAA
+  // Meridian Health is licensed for ISO 27001, SOC 2, GDPR, DPDP, ISO 42001, NIST 800-53, and NIST AI RMF (not HIPAA)
   const entitledFrameworkCodes = [
     FrameworkCode.ISO27001,
     FrameworkCode.SOC2,
-    FrameworkCode.HIPAA,
+    FrameworkCode.GDPR,
+    FrameworkCode.DPDP,
+    FrameworkCode.ISO42001,
     FrameworkCode.NIST_800_53,
     FrameworkCode.NIST_AI_RMF,
   ];
@@ -401,6 +413,56 @@ async function main() {
       });
     }
   }
+
+  const demoServiceCapabilities = [
+    'GRC_CORE_ASSETS',
+    'GRC_CORE_RISKS',
+    'GRC_CORE_CONTROLS',
+    'GRC_CORE_TASKS',
+    'FRAMEWORK_LIBRARY',
+    'FRAMEWORK_COVERAGE',
+    'EVIDENCE_VAULT',
+    'APPROVAL_ENGINE',
+    'POLICIES_MODULE',
+    'BUSINESS_AUDITS',
+    'VENDOR_RISK',
+    'INCIDENT_MGMT',
+    'AI_DOC_INTELLIGENCE',
+    'AI_GRC_CHAT',
+    'AI_CONTROL_MAPPING',
+    'REPORTING_MODULE',
+    'REGULATORY_INTELLIGENCE',
+  ];
+
+  const demoLicenseArtifact = generateDevSignedLicenseArtifact({
+    licenseId: 'demo-license-meridian-001',
+    licenseFormatVersion: '2.0',
+    organizationId: org.id,
+    deploymentId: process.env.DEPLOYMENT_ID || 'deploy-dev-100',
+    entitlements: [
+      ...entitledFrameworkCodes.map((code) => ({ code, name: code, enabled: true })),
+      ...demoServiceCapabilities.map((cap) => ({
+        code: `service:${cap}`,
+        name: cap,
+        enabled: true,
+      })),
+    ],
+  });
+
+  await prisma.systemLicenseState.upsert({
+    where: { organizationId: org.id },
+    update: {
+      deploymentId: demoLicenseArtifact.payload.deploymentId,
+      signedArtifactJson: demoLicenseArtifact as any,
+      verifiedAt: new Date(),
+    },
+    create: {
+      organizationId: org.id,
+      deploymentId: demoLicenseArtifact.payload.deploymentId,
+      signedArtifactJson: demoLicenseArtifact as any,
+      verifiedAt: new Date(),
+    },
+  });
 
   // Seed 7 Realistic Demo Assets
   const demoAssets = [

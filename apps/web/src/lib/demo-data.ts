@@ -172,7 +172,8 @@ export const DEMO_EXECUTIVE_METRICS: OverviewMetricsDto = {
 };
 
 // ─── 2. Demo Assets for Meridian Health ───────────────────────────────────────
-export const DEMO_ASSETS: AssetDto[] = [
+export const DEMO_ASSETS: AssetDto[] =
+  process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 'a0000000-0000-0000-0000-000000000001',
     organizationId: DEMO_TENANT_ID,
@@ -274,7 +275,8 @@ export const DEMO_ASSETS: AssetDto[] = [
 ];
 
 // ─── 3. Demo Risks for Meridian Health ────────────────────────────────────────
-export const DEMO_RISKS: RiskDto[] = [
+export const DEMO_RISKS: RiskDto[] =
+  process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 'r0000000-0000-0000-0000-000000000001',
     organizationId: DEMO_TENANT_ID,
@@ -642,7 +644,8 @@ export const DEMO_RISKS: RiskDto[] = [
 ];
 
 // ─── 4. Demo Vulnerabilities for Meridian Health ──────────────────────────────
-export const DEMO_VULNERABILITIES: VulnerabilityDto[] = [
+export const DEMO_VULNERABILITIES: VulnerabilityDto[] =
+  process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 'vuln-01',
     organizationId: DEMO_TENANT_ID,
@@ -721,7 +724,8 @@ export const DEMO_VULNERABILITIES: VulnerabilityDto[] = [
 ];
 
 // ─── 5. Demo Policies for Meridian Health ────────────────────────────────────
-export const DEMO_POLICIES: PolicyDto[] = [
+export const DEMO_POLICIES: PolicyDto[] =
+  process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 'pol-01',
     organizationId: DEMO_TENANT_ID,
@@ -842,7 +846,8 @@ export const DEMO_POLICIES: PolicyDto[] = [
 ];
 
 // ─── 6. Demo Vendors for Meridian Health ──────────────────────────────────────
-export const DEMO_VENDORS: VendorDto[] = [
+export const DEMO_VENDORS: VendorDto[] =
+  process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 'ven-01',
     organizationId: DEMO_TENANT_ID,
@@ -966,7 +971,8 @@ export const DEMO_VENDORS: VendorDto[] = [
 ];
 
 // ─── 7. Demo Compliance Tasks for Meridian Health ─────────────────────────────
-export const DEMO_COMPLIANCE_TASKS: ComplianceTaskDto[] = [
+export const DEMO_COMPLIANCE_TASKS: ComplianceTaskDto[] =
+  process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 'task-01',
     organizationId: DEMO_TENANT_ID,
@@ -1054,7 +1060,8 @@ export const DEMO_COMPLIANCE_TASKS: ComplianceTaskDto[] = [
 ];
 
 // ─── 8. Demo Incidents for Meridian Health ────────────────────────────────────
-export const DEMO_INCIDENTS: IncidentDto[] = [
+export const DEMO_INCIDENTS: IncidentDto[] =
+  process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 'inc-00000000-0000-0000-0000-000000000001',
     organizationId: DEMO_TENANT_ID,
@@ -1142,7 +1149,8 @@ export const DEMO_INCIDENTS: IncidentDto[] = [
 ];
 
 // ─── 9. Demo Remediation & Action Items for Meridian Health ──────────────────
-export const DEMO_REMEDIATION_ACTIONS: RemediationActionDto[] = [
+export const DEMO_REMEDIATION_ACTIONS: RemediationActionDto[] =
+  process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 'rem-01',
     sourceType: 'AUDIT_CAPA',

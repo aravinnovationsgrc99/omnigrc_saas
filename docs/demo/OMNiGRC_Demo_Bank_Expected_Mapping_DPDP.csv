@@ -1,0 +1,21 @@
+﻿Control ID,Expected DPDP Act reference (section level),Related DPDP Rule 2025 (context only)
+MB-01,Sec 8 (security safeguards),Rule 6 (encryption)
+MB-02,Sec 8 (security safeguards),Rule 6
+MB-03,Sec 8 (security safeguards),Rule 6 (access control)
+MB-04,Sec 8 (breach intimation),Rule 7 (without delay; 72-hour detailed report to the Board)
+MB-05,Sec 8 (security safeguards),Rule 6 (logs retained at least one year)
+MB-06,Sec 5 (notice),Rule 3
+MB-07,"Sec 6 (consent, withdrawal)",Rule 3 / Rule 4 (consent managers)
+MB-08,Sec 8 (erasure) or Sec 12 (right to erasure),Rule 8
+MB-09,Sec 11 / Sec 12 (rights of the data principal),Rule 14
+MB-10,Sec 8 (grievance redressal) or Sec 13,Rule 14 (grievance within 90 days at most)
+MB-11,Sec 9 (children's data),Rules 10 to 12
+MB-12,Sec 8 (processor under a valid contract),Rule 6
+MB-13,Sec 16 (transfer outside India),Rule 15
+MB-14,Sec 10 (Significant Data Fiduciary),Rule 13
+MB-15,Sec 8 (accuracy and completeness) or Sec 12,-
+MB-16,Sec 8 (security safeguards),"Rule 6 (backups, continued processing)"
+MB-17,Sec 8 (organisational measures),Rule 6
+MB-18,Sec 8; touches Sec 16,Rule 6 / Rule 15
+MB-19,Sec 7 (legitimate uses: employment),-
+MB-20,Sec 8 (physical safeguards); weak fit,Rule 6

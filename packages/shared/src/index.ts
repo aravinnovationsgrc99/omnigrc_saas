@@ -1784,7 +1784,7 @@ export function generateDevSignedLicenseArtifact(
 ): SignedLicenseArtifact {
   const payload: SignedLicensePayload = {
     licenseId: overrides.licenseId || 'dev-license-100',
-    licenseFormatVersion: '1.0',
+    licenseFormatVersion: overrides.licenseFormatVersion || '1.0',
     product: LicenseProduct.OMNIGRC,
     status: overrides.status || LicenseStatus.ACTIVE,
     customerId: overrides.customerId || 'cust-dev-100',

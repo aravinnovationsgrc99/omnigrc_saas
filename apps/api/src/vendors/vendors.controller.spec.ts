@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { VendorsController } from './vendors.controller';
 import { VendorsService } from './vendors.service';
+import { VendorImportService } from './vendor-import.service';
 import { Role, EvidenceStatus, EvidenceScanStatus } from '@omnigrc/shared';
 
 describe('VendorsController - Document Attachments Suite', () => {
@@ -53,6 +54,10 @@ describe('VendorsController - Document Attachments Suite', () => {
         {
           provide: VendorsService,
           useValue: mockVendorsService,
+        },
+        {
+          provide: VendorImportService,
+          useValue: {},
         },
       ],
     }).compile();

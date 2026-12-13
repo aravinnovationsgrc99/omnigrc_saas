@@ -2,6 +2,9 @@
 const nextConfig = {
   transpilePackages: ['@omnigrc/shared'],
   output: 'standalone',
+  env: {
+    NEXT_PUBLIC_DEMO_MODE: process.env.DEMO_MODE || process.env.NEXT_PUBLIC_DEMO_MODE || 'false',
+  },
   images: {
     unoptimized: true,
   },
