@@ -51,6 +51,19 @@ export class RemediationService {
         orderBy: { createdAt: 'desc' },
       });
 
+      const ownerIds = Array.from(
+        new Set(capas.map((c) => c.ownerId).filter((id): id is string => Boolean(id))),
+      );
+      const ownerUsers = ownerIds.length
+        ? await this.prisma.user.findMany({
+            where: { id: { in: ownerIds } },
+            select: { id: true, name: true, email: true },
+          })
+        : [];
+      const ownerNameById = new Map(
+        ownerUsers.map((u) => [u.id, u.name?.trim() || u.email || u.id]),
+      );
+
       for (const capa of capas) {
         const isOverdue = capa.dueDate ? new Date(capa.dueDate) < now : false;
         actions.push({
@@ -62,7 +75,7 @@ export class RemediationService {
             capa.preventiveAction ? ` | Preventive: ${capa.preventiveAction}` : ''
           }`,
           organizationId: capa.organizationId,
-          owner: capa.ownerId,
+          owner: (capa.ownerId && ownerNameById.get(capa.ownerId)) || capa.ownerId,
           status: capa.status,
           priorityOrSeverity: capa.finding?.severity || 'MEDIUM',
           dueDate: capa.dueDate ? capa.dueDate.toISOString() : null,
