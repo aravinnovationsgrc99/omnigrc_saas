@@ -101,6 +101,15 @@ export class ReportsService {
           { domain: 'Risks', metricName: 'High Score Band', metricValue: overview.risks.byScoreBand.HIGH, unit: 'count' },
           { domain: 'Risks', metricName: 'Medium Score Band', metricValue: overview.risks.byScoreBand.MEDIUM, unit: 'count' },
           { domain: 'Risks', metricName: 'Low Score Band', metricValue: overview.risks.byScoreBand.LOW, unit: 'count' },
+
+          ...(overview.controls
+            ? [
+                { domain: 'Controls', metricName: 'Total Registered Controls', metricValue: overview.controls.total, unit: 'controls' },
+                { domain: 'Framework Coverage', metricName: 'In-Scope Framework Clauses Covered', metricValue: overview.controls.covered, unit: 'clauses' },
+                { domain: 'Framework Coverage', metricName: 'In-Scope Framework Clauses Not Covered', metricValue: overview.controls.notCovered, unit: 'clauses' },
+                { domain: 'Framework Coverage', metricName: 'Overall In-Scope Clause Coverage', metricValue: overview.controls.coveragePercentage, unit: '%' },
+              ]
+            : []),
         ];
         total = rows.length;
         break;

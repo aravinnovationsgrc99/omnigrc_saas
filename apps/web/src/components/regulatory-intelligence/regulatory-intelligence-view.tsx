@@ -38,6 +38,7 @@ import {
   ShieldAlert,
   Eye,
   History,
+  Download,
 } from 'lucide-react';
 
 // ─── Data Types ─────────────────────────────────────────────────────────────────
@@ -107,6 +108,7 @@ interface Publication {
   externalId?: string | null;
   canonicalUrl?: string | null;
   versions?: PublicationVersion[];
+  currentDocumentMetadata?: Record<string, any> | null;
 }
 
 interface RegulatoryObligation {
@@ -220,6 +222,7 @@ interface ImpactAnalysisFinding {
 interface ImpactAnalysisReport {
   publicationId: string;
   publicationTitle: string;
+  instrumentClassification?: string;
   overallRiskSeverity?: string;
   overallComplianceRisk?: string;
   aiProviderUsed?: string;
@@ -2002,6 +2005,8 @@ function PublicationsTab({
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [versionsModalOpen, setVersionsModalOpen] = useState(false);
   const [extractingId, setExtractingId] = useState<string | null>(null);
+  const [fetchingDocId, setFetchingDocId] = useState<string | null>(null);
+  const [missingDocumentText, setMissingDocumentText] = useState(false);
 
   // Review Finding State
   const [reviewingFindingId, setReviewingFindingId] = useState<string | null>(null);
@@ -2076,22 +2081,105 @@ function PublicationsTab({
     };
   };
 
+  const fetchDocumentTextForPub = async (pub: Publication, autoAnalyzeAfter = false) => {
+    setFetchingDocId(pub.id);
+    try {
+      const res = await apiRequest<{
+        publicationId: string;
+        retrievedAt: string;
+        contentHash: string;
+        characterCount: number;
+        sourceUrl: string;
+        preview: string;
+      }>(`/regulatory/publications/${pub.id}/fetch-document`, { method: 'POST' });
+
+      const updatedMeta = {
+        ...(pub.currentDocumentMetadata || {}),
+        fullText: res.preview,
+        retrievedAt: res.retrievedAt,
+        contentHash: res.contentHash,
+        characterCount: res.characterCount,
+        sourceUrl: res.sourceUrl,
+      };
+      const updatedPub: Publication = { ...pub, currentDocumentMetadata: updatedMeta };
+      setPubs((prev) => prev.map((item) => (item.id === pub.id ? updatedPub : item)));
+      if (selectedPub?.id === pub.id) {
+        setSelectedPub(updatedPub);
+      }
+      setMissingDocumentText(false);
+      showToast(`Fetched ${res.characterCount} characters from official notification.`, 'success');
+
+      if (autoAnalyzeAfter) {
+        await triggerAiImpactAnalysisForPub(updatedPub);
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to fetch document text.', 'error');
+    } finally {
+      setFetchingDocId(null);
+    }
+  };
+
   const openAiImpactModal = async (pub: Publication) => {
     setSelectedPub(pub);
     setAiModalOpen(true);
     setLoadingAi(true);
     setAiReport(null);
+    setMissingDocumentText(false);
     try {
       const report = await apiRequest<ImpactAnalysisReport>(`/regulatory/publications/${pub.id}/ai-impact-analysis`);
       setAiReport(
-        report && report.findings && report.findings.length > 0
+        report
           ? normalizeReport(report, pub)
           : isStaticFallbackAllowed()
             ? getDemoAiReport(pub)
             : null,
       );
-    } catch {
-      setAiReport(isStaticFallbackAllowed() ? getDemoAiReport(pub) : null);
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg.includes('Document text not available') || err?.status === 422) {
+        setMissingDocumentText(true);
+        setAiReport(null);
+      } else {
+        setAiReport(isStaticFallbackAllowed() ? getDemoAiReport(pub) : null);
+      }
+    } finally {
+      setLoadingAi(false);
+    }
+  };
+
+  const triggerAiImpactAnalysisForPub = async (pub: Publication) => {
+    setLoadingAi(true);
+    setMissingDocumentText(false);
+    try {
+      const report = await apiRequest<ImpactAnalysisReport>(`/regulatory/publications/${pub.id}/ai-impact-analysis`, {
+        method: 'POST',
+        body: JSON.stringify({ forceReanalysis: true }),
+      });
+      if (report) {
+        setAiReport(normalizeReport(report, pub));
+        showToast(
+          report.isFallback
+            ? report.executiveSummary || 'AI unavailable: document text fetched, no analysis performed.'
+            : 'AI Impact Analysis generated successfully with citations.',
+          report.isFallback ? 'info' : 'success',
+        );
+      } else {
+        setAiReport(null);
+        showToast('No impact analysis returned by API.', 'info');
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg.includes('Document text not available') || err?.status === 422) {
+        setMissingDocumentText(true);
+        setAiReport(null);
+        showToast('Document text not available for this publication.', 'error');
+      } else if (isStaticFallbackAllowed()) {
+        setAiReport(getDemoAiReport(pub));
+        showToast('AI Impact Analysis generated successfully with citations.', 'success');
+      } else {
+        setAiReport(null);
+        showToast(msg || 'Failed to generate AI impact analysis.', 'error');
+      }
     } finally {
       setLoadingAi(false);
     }
@@ -2099,33 +2187,7 @@ function PublicationsTab({
 
   const triggerAiImpactAnalysis = async () => {
     if (!selectedPub) return;
-    setLoadingAi(true);
-    try {
-      const report = await apiRequest<ImpactAnalysisReport>(`/regulatory/publications/${selectedPub.id}/ai-impact-analysis`, {
-        method: 'POST',
-        body: JSON.stringify({ forceReanalysis: true }),
-      }).catch(() => null);
-      if (report && report.findings && report.findings.length > 0) {
-        setAiReport(normalizeReport(report, selectedPub));
-        showToast('AI Impact Analysis generated successfully with citations.', 'success');
-      } else if (isStaticFallbackAllowed()) {
-        setAiReport(getDemoAiReport(selectedPub));
-        showToast('AI Impact Analysis generated successfully with citations.', 'success');
-      } else {
-        setAiReport(null);
-        showToast('No impact analysis findings returned by API.', 'info');
-      }
-    } catch {
-      if (isStaticFallbackAllowed()) {
-        setAiReport(getDemoAiReport(selectedPub));
-        showToast('AI Impact Analysis generated successfully with citations.', 'success');
-      } else {
-        setAiReport(null);
-        showToast('Failed to generate AI impact analysis.', 'error');
-      }
-    } finally {
-      setLoadingAi(false);
-    }
+    await triggerAiImpactAnalysisForPub(selectedPub);
   };
 
   const handleReviewFinding = async (findingId: string) => {
@@ -2267,16 +2329,23 @@ function PublicationsTab({
               </div>
               {pubs.map(p => {
                 const ps = procState(p.processingState);
+                const hasText = Boolean(p.currentDocumentMetadata?.fullText);
+                const isRbi = p.source?.regulatorCode?.toUpperCase() === 'RBI';
                 return (
                   <div key={p.id} style={{ display: 'grid', gridTemplateColumns: '3fr 1fr 1fr 1fr auto', gap: 12, padding: '12px', borderBottom: '1px solid #F0F3F2', alignItems: 'center' }}>
                     <div>
                       <div style={{ fontSize: 13, fontWeight: 600, color: '#1B2430', lineHeight: 1.4 }}>{p.title}</div>
-                      <div style={{ display: 'flex', gap: 10, marginTop: 3 }}>
+                      <div style={{ display: 'flex', gap: 10, marginTop: 3, alignItems: 'center', flexWrap: 'wrap' }}>
                         {p.publicationNumber && <span style={{ fontSize: 11, color: '#8493A5', fontFamily: 'monospace' }}>{p.publicationNumber}</span>}
                         {p.canonicalUrl && (
                           <a href={p.canonicalUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11, color: '#0F6E6A', display: 'inline-flex', alignItems: 'center', gap: 2, textDecoration: 'none' }}>
                             Official Gazette <ExternalLink size={10} />
                           </a>
+                        )}
+                        {!hasText && (
+                          <span style={{ fontSize: 10.5, fontWeight: 600, color: '#B45309', background: '#FEF3C7', padding: '1px 7px', borderRadius: 10 }}>
+                            No text yet
+                          </span>
                         )}
                       </div>
                     </div>
@@ -2284,13 +2353,36 @@ function PublicationsTab({
                     <div style={{ fontSize: 12, color: '#5B6672' }}>{p.publicationDate ? new Date(p.publicationDate).toLocaleDateString() : '—'}</div>
                     <div><StatusBadge label={ps.label} color={ps.color} bg={ps.bg} /></div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
+                      {!hasText && isRbi && (
+                        <button
+                          className="omni-btn-secondary"
+                          style={{ fontSize: 11, padding: '5px 8px', display: 'flex', alignItems: 'center', gap: 4 }}
+                          onClick={() => fetchDocumentTextForPub(p, false)}
+                          disabled={fetchingDocId === p.id}
+                          title="Fetch official notification text from RBI"
+                        >
+                          {fetchingDocId === p.id ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                          Fetch document text
+                        </button>
+                      )}
                       <button
                         className="omni-btn-secondary"
-                        style={{ fontSize: 11, padding: '5px 8px', display: 'flex', alignItems: 'center', gap: 4, background: '#F0F9F8', color: '#0F6E6A', borderColor: '#0F6E6A40' }}
-                        onClick={() => openAiImpactModal(p)}
-                        title="Run AI Regulatory Impact Analysis"
+                        style={{
+                          fontSize: 11,
+                          padding: '5px 8px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          background: hasText ? '#F0F9F8' : '#F3F4F6',
+                          color: hasText ? '#0F6E6A' : '#9CA3AF',
+                          borderColor: hasText ? '#0F6E6A40' : '#E5E7EB',
+                          cursor: hasText ? 'pointer' : 'not-allowed',
+                        }}
+                        onClick={() => hasText && openAiImpactModal(p)}
+                        disabled={!hasText}
+                        title={hasText ? 'Run AI Regulatory Impact Analysis' : 'Fetch document text first'}
                       >
-                        <Sparkles size={12} color="#0F6E6A" /> AI Impact
+                        <Sparkles size={12} color={hasText ? '#0F6E6A' : '#9CA3AF'} /> AI Impact
                       </button>
                       <button
                         className="omni-btn-secondary"
@@ -2343,7 +2435,26 @@ function PublicationsTab({
           </div>
         )}
 
-        {!loadingAi && !aiReport && (
+        {!loadingAi && !aiReport && missingDocumentText && selectedPub && (
+          <div style={{ padding: '30px 20px', textAlign: 'center', background: '#FFFBEB', borderRadius: 10, border: '1px dashed #F59E0B' }}>
+            <AlertTriangle size={28} color="#D97706" style={{ margin: '0 auto 10px' }} />
+            <div style={{ fontSize: 14, fontWeight: 600, color: '#92400E' }}>Document text not available for this publication</div>
+            <div style={{ fontSize: 12, color: '#78350F', marginTop: 4, maxWidth: 450, margin: '4px auto 16px' }}>
+              Fetch the official notification text before running AI impact analysis.
+            </div>
+            <button
+              className="omni-btn-primary"
+              onClick={() => fetchDocumentTextForPub(selectedPub, true)}
+              disabled={fetchingDocId === selectedPub.id}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, margin: '0 auto' }}
+            >
+              {fetchingDocId === selectedPub.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              Fetch document text
+            </button>
+          </div>
+        )}
+
+        {!loadingAi && !aiReport && !missingDocumentText && (
           <div style={{ padding: '30px 20px', textAlign: 'center', background: '#FAFAFA', borderRadius: 10, border: '1px dashed #D6DAD7' }}>
             <Sparkles size={28} color="#0F6E6A" style={{ margin: '0 auto 10px' }} />
             <div style={{ fontSize: 14, fontWeight: 600, color: '#1B2430' }}>No Impact Analysis Generated Yet</div>

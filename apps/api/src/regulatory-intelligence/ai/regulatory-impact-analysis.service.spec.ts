@@ -1,3 +1,4 @@
+import { UnprocessableEntityException } from '@nestjs/common';
 import { RegulatoryImpactAnalysisService } from './regulatory-impact-analysis.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
@@ -32,8 +33,13 @@ describe('RegulatoryImpactAnalysisService (AI Regulatory Documentation & Impact 
       },
       control: {
         findMany: jest.fn().mockResolvedValue([
-          { id: 'ctrl-1', category: 'INCIDENT', name: 'Incident Response Policy', description: 'Mandates incident reporting.' },
-          { id: 'ctrl-2', category: 'ACCESS', name: 'MFA Enforcement', description: 'Requires MFA on admin accounts.' },
+          { id: 'ctrl-1', externalId: 'MB-01', category: 'INCIDENT', name: 'Incident Response Policy', description: 'Mandates incident reporting.' },
+          { id: 'ctrl-2', externalId: 'MB-02', category: 'ACCESS', name: 'MFA Enforcement', description: 'Requires MFA on admin accounts.' },
+        ]),
+      },
+      policy: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'pol-1', title: 'AI Use Policy', status: 'ACTIVE' },
         ]),
       },
       regulatoryRemediationTask: {
@@ -65,7 +71,23 @@ describe('RegulatoryImpactAnalysisService (AI Regulatory Documentation & Impact 
   });
 
   describe('1. analyzePublicationImpact', () => {
-    it('should analyze publication impact using fallback deterministic engine when Gemini is unavailable', async () => {
+    it('should throw 422 when document text is not available for the publication', async () => {
+      mockPrisma.regulatoryPublication.findUnique.mockResolvedValueOnce({
+        id: 'pub-no-text',
+        title: 'Guidance on Responsible Adoption of Artificial Intelligence (RAAI Guidance)',
+        publicationNumber: 'RBI/2026-27/327',
+        source: { regulatorCode: 'RBI', displayName: 'Reserve Bank of India' },
+        currentVersionNumber: 1,
+        versions: [],
+        currentDocumentMetadata: {},
+      });
+
+      await expect(
+        service.analyzePublicationImpact('pub-no-text', mockOrgId, mockActorId, { forceReanalysis: true }),
+      ).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('should return AI-off no-analysis response without inventing findings when Gemini is unavailable', async () => {
       const report = await service.analyzePublicationImpact(mockPubId, mockOrgId, mockActorId, {
         forceReanalysis: true,
       });
@@ -73,17 +95,11 @@ describe('RegulatoryImpactAnalysisService (AI Regulatory Documentation & Impact 
       expect(report.publicationId).toBe(mockPubId);
       expect(report.regulatorCode).toBe('RBI');
       expect(report.isFallback).toBe(true);
-      expect(report.findings.length).toBeGreaterThan(0);
+      expect(report.aiProviderUsed).toBe('AiUnavailableNoAnalysis');
+      expect(report.executiveSummary).toBe('AI unavailable: document text fetched, no analysis performed');
+      expect(report.findings).toHaveLength(0);
       expect(report.humanReviewRequired).toBe(true);
       expect(report.status).toBe('PENDING_HUMAN_REVIEW');
-
-      // Verify each finding has source text, AI interpretation, and recommended action
-      for (const f of report.findings) {
-        expect(f.sourceTextExcerpt).toBeTruthy();
-        expect(f.aiInterpretation).toBeTruthy();
-        expect(f.recommendedAction).toBeTruthy();
-        expect(f.isHumanReviewed).toBe(false);
-      }
 
       // Verify audit log call
       expect(mockAuditLogs.log).toHaveBeenCalledWith(
@@ -95,7 +111,73 @@ describe('RegulatoryImpactAnalysisService (AI Regulatory Documentation & Impact 
       );
     });
 
-    it('should generate structured analysis via Gemini when GeminiProvider is available', async () => {
+    it('should generate structured analysis via Gemini, filter missing refs, and label Guidance as advisory', async () => {
+      mockPrisma.regulatoryPublication.findUnique.mockResolvedValueOnce({
+        id: 'pub-raai-guidance',
+        title: 'Guidance on Responsible Adoption of Artificial Intelligence (RAAI Guidance) in the Financial Sector, 2026',
+        publicationNumber: 'RBI/2026-27/327',
+        source: { regulatorCode: 'RBI', displayName: 'Reserve Bank of India' },
+        currentVersionNumber: 1,
+        versions: [],
+        currentDocumentMetadata: {
+          fullText: 'Guidance I – Foundational Principles: The Seven Sutras.\n\nTrust is the foundation of responsible AI adoption in financial services.',
+        },
+      });
+      mockGeminiProvider.isAvailable.mockReturnValue(true);
+      mockGeminiProvider.generateText.mockResolvedValueOnce(
+        JSON.stringify({
+          executiveSummary: 'Gemini evaluated RBI Guidance with advisory recommendations.',
+          overallComplianceRisk: 'MEDIUM',
+          findings: [
+            {
+              sourceTextExcerpt: 'Trust is the foundation of responsible AI adoption in financial services.',
+              clauseReference: 'Guidance I (Sutra 1)',
+              changeType: 'NEW',
+              aiInterpretation: 'Advisory principle for trustworthy AI.',
+              potentialOrganizationalImpact: 'AI governance review.',
+              recommendedAction: 'Align AI Use Policy.',
+              confidence: 'HIGH',
+              confidenceScore: 0.95,
+            },
+            {
+              sourceTextExcerpt: 'Missing clause ref should be dropped.',
+              clauseReference: '',
+              changeType: 'NEW',
+              aiInterpretation: 'Should be rejected.',
+              recommendedAction: 'None.',
+            },
+          ],
+          affectedControls: [
+            {
+              controlId: 'ctrl-1',
+              controlName: 'Incident Response Policy',
+              impactNature: 'CONTROL_ENHANCEMENT_REQUIRED',
+              rationale: 'Review AI incident triage.',
+              suggestedAction: 'Update procedure.',
+            },
+          ],
+          affectedRemediations: [],
+        }),
+      );
+
+      const report = await service.analyzePublicationImpact('pub-raai-guidance', mockOrgId, mockActorId, {
+        forceReanalysis: true,
+      });
+
+      expect(report.aiProviderUsed).toBe('GeminiProvider');
+      expect(report.isFallback).toBe(false);
+      expect(report.instrumentClassification).toBe('advisory / voluntary guidance');
+      expect(report.findings).toHaveLength(1);
+      expect(report.findings[0].clauseReference).toBe('Guidance I (Sutra 1)');
+      expect(report.findings[0].impactType).toBe('GUIDANCE_ADVISORY');
+      expect(report.findings[0].isHumanReviewed).toBe(false);
+      expect(report.findings[0].reviewDecision).toBe('PENDING_REVIEW');
+      expect(report.humanReviewRequired).toBe(true);
+    });
+  });
+
+  describe('2. reviewFinding (Human Review Workflow)', () => {
+    it('should record compliance officer review decision and update review status', async () => {
       mockGeminiProvider.isAvailable.mockReturnValue(true);
       mockGeminiProvider.generateText.mockResolvedValueOnce(
         JSON.stringify({
@@ -113,34 +195,10 @@ describe('RegulatoryImpactAnalysisService (AI Regulatory Documentation & Impact 
               confidenceScore: 0.98,
             },
           ],
-          affectedControls: [
-            {
-              controlId: 'ctrl-1',
-              controlName: 'Incident Response Policy',
-              impactNature: 'CONTROL_ENHANCEMENT_REQUIRED',
-              rationale: 'Must reflect 6-hour threshold.',
-              suggestedAction: 'Update procedure.',
-            },
-          ],
+          affectedControls: [],
           affectedRemediations: [],
         }),
       );
-
-      const report = await service.analyzePublicationImpact(mockPubId, mockOrgId, mockActorId, {
-        forceReanalysis: true,
-      });
-
-      expect(report.aiProviderUsed).toBe('GeminiProvider');
-      expect(report.isFallback).toBe(false);
-      expect(report.overallComplianceRisk).toBe('CRITICAL');
-      expect(report.findings).toHaveLength(1);
-      expect(report.findings[0].clauseReference).toBe('Section 5.3');
-      expect(report.humanReviewRequired).toBe(true);
-    });
-  });
-
-  describe('2. reviewFinding (Human Review Workflow)', () => {
-    it('should record compliance officer review decision and update review status', async () => {
       // 1. Generate report
       const initialReport = await service.analyzePublicationImpact(mockPubId, mockOrgId, mockActorId, {
         forceReanalysis: true,

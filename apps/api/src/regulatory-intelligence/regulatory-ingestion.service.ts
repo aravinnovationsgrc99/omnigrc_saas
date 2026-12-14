@@ -472,6 +472,7 @@ export class RegulatoryIngestionService {
     if (isContentUnchanged) {
       // Substantive content has NOT changed.
       // Update publication metadata (title, publicationNumber, publicationDate) without creating a new version!
+      const existingMeta = (existingPublication.currentDocumentMetadata as Record<string, any>) || {};
       await this.prisma.regulatoryPublication.update({
         where: { id: existingPublication.id },
         data: {
@@ -482,6 +483,15 @@ export class RegulatoryIngestionService {
           currentDocumentMetadata: {
             documentUrls: item.documentUrls || [],
             ...item.rawMetadata,
+            ...(existingMeta.fullText
+              ? {
+                  fullText: existingMeta.fullText,
+                  retrievedAt: existingMeta.retrievedAt,
+                  contentHash: existingMeta.contentHash,
+                  sourceUrl: existingMeta.sourceUrl,
+                  characterCount: existingMeta.characterCount,
+                }
+              : {}),
           },
         },
       });
@@ -545,5 +555,81 @@ export class RegulatoryIngestionService {
     });
 
     return { status: 'CREATED_VERSION', publicationId: existingPublication.id };
+  }
+
+  /**
+   * Fetches the full notification text for an RBI publication from its official canonicalUrl
+   * via the SSRF-safe HTTP client and stores it in currentDocumentMetadata.
+   */
+  async fetchPublicationDocumentText(
+    publicationId: string,
+    context?: { actorId?: string; organizationId?: string },
+  ) {
+    const publication = await this.prisma.regulatoryPublication.findUnique({
+      where: { id: publicationId },
+      include: { source: true },
+    });
+
+    if (!publication) {
+      throw new NotFoundException(`Regulatory publication "${publicationId}" not found.`);
+    }
+
+    if (publication.source?.regulatorCode?.toUpperCase() !== 'RBI') {
+      throw new BadRequestException(
+        `Document text fetch is currently only supported for RBI publications (got ${publication.source?.regulatorCode || 'unknown'}).`,
+      );
+    }
+
+    if (!publication.canonicalUrl) {
+      throw new BadRequestException(`Publication "${publicationId}" has no canonicalUrl to fetch.`);
+    }
+
+    const fetched = await this.rbiAdapter.fetchNotificationDocumentText(publication.canonicalUrl);
+    const existingMeta = (publication.currentDocumentMetadata as Record<string, any>) || {};
+
+    await this.prisma.regulatoryPublication.update({
+      where: { id: publicationId },
+      data: {
+        currentDocumentMetadata: {
+          ...existingMeta,
+          fullText: fetched.fullText,
+          retrievedAt: fetched.retrievedAt,
+          contentHash: fetched.contentHash,
+          sourceUrl: fetched.sourceUrl,
+          characterCount: fetched.characterCount,
+        },
+      },
+    });
+
+    if (context?.organizationId && context?.actorId && this.auditLogsService) {
+      try {
+        await this.auditLogsService.log({
+          organizationId: context.organizationId,
+          actorId: context.actorId,
+          action: 'REGULATORY_PUBLICATION_DOCUMENT_FETCHED',
+          entityType: 'REGULATORY_PUBLICATION',
+          entityId: publicationId,
+          metadata: {
+            sourceUrl: fetched.sourceUrl,
+            retrievedAt: fetched.retrievedAt,
+            contentHash: fetched.contentHash,
+            characterCount: fetched.characterCount,
+          },
+        });
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return {
+      publicationId,
+      title: publication.title,
+      sourceUrl: fetched.sourceUrl,
+      retrievedAt: fetched.retrievedAt,
+      contentHash: fetched.contentHash,
+      characterCount: fetched.characterCount,
+      byteSize: fetched.byteSize,
+      preview: fetched.fullText.slice(0, 600),
+    };
   }
 }

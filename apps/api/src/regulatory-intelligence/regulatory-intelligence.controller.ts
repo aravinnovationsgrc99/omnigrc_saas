@@ -322,6 +322,16 @@ export class RegulatoryIntelligenceController {
     return publication;
   }
 
+  @Post('publications/:id/fetch-document')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN, Role.ANALYST)
+  async fetchPublicationDocumentText(
+    @Param('id') id: string,
+    @CurrentUser('id') actorId: string,
+    @CurrentUser('organizationId') organizationId: string,
+  ) {
+    return this.ingestionService.fetchPublicationDocumentText(id, { actorId, organizationId });
+  }
+
   @Post('publications/:id/ai-impact-analysis')
   @Roles(Role.ADMIN, Role.MSSP_ADMIN, Role.ANALYST)
   async generatePublicationImpactAnalysis(

@@ -8,7 +8,7 @@ DEMO_PASSWORD=<strong-demo-password>
 ENFORCE_LICENSE_IN_DEV=true
 DEMO_MODE=true
 NEXT_PUBLIC_DEMO_MODE=true
-GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_MODEL=gemini-3.6-flash
 AI_ENABLED=true
 ENABLE_MALWARE_SCANNER=true
 CLAMAV_HOST=localhost
@@ -39,7 +39,7 @@ NODE_ENV=production DEMO_MODE=true NEXT_PUBLIC_DEMO_MODE=true npm run build --wo
    ```
 3. **API**:
    ```bash
-   cd apps/api && PORT=3001 NODE_ENV=development ENFORCE_LICENSE_IN_DEV=true DEMO_MODE=true SCHEDULER_ENABLED=false DEPLOYMENT_ID=deploy-dev-100 GEMINI_MODEL=gemini-3.5-flash-lite AI_ENABLED=true ENABLE_MALWARE_SCANNER=true CLAMAV_HOST=localhost CLAMAV_PORT=3310 node dist/src/main.js
+   cd apps/api && PORT=3001 NODE_ENV=development ENFORCE_LICENSE_IN_DEV=true DEMO_MODE=true SCHEDULER_ENABLED=false DEPLOYMENT_ID=deploy-dev-100 GEMINI_MODEL=gemini-3.6-flash AI_ENABLED=true ENABLE_MALWARE_SCANNER=true CLAMAV_HOST=localhost CLAMAV_PORT=3310 node dist/src/main.js
    ```
 4. **Web**:
    ```bash

@@ -66,19 +66,31 @@ export interface AffectedRemediationImpact {
   impactDescription: string;
 }
 
+export interface AffectedPolicyImpact {
+  policyId: string;
+  policyTitle: string;
+  impactNature: string;
+  rationale: string;
+}
+
 export interface RegulatoryImpactAnalysisReport {
   publicationId: string;
   publicationTitle: string;
   publicationNumber?: string | null;
   regulatorCode: string;
+  instrumentClassification?: 'advisory / voluntary guidance' | 'regulatory directive';
   analyzedAt: string;
   aiProviderUsed: string;
   isFallback: boolean;
   versionComparedWith?: number | null;
+  sentDocumentChars?: number;
+  totalDocumentChars?: number;
+  wasDocumentTruncated?: boolean;
   executiveSummary: string;
   overallComplianceRisk: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
   findings: RegulatoryFindingItem[];
   affectedControls: AffectedControlImpact[];
+  affectedPolicies?: AffectedPolicyImpact[];
   affectedRemediations: AffectedRemediationImpact[];
   humanReviewRequired: boolean;
   status: 'PENDING_HUMAN_REVIEW' | 'PARTIALLY_REVIEWED' | 'REVIEW_COMPLETED';

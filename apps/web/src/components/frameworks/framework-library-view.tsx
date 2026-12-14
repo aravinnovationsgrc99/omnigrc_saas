@@ -634,9 +634,9 @@ export function FrameworkLibraryView({
                       ) : null}
                     </div>
                     <div className="text-xs text-slate-600 font-medium mt-1 line-clamp-1">{fw.name}</div>
-                    {fw.version && (
+                    {(fw.version || fw.code === 'NIST_AI_RMF') && (
                       <div className="text-[10px] text-teal-800 font-mono mt-1 font-semibold">
-                        Version {fw.version} · Active
+                        {fw.code === 'NIST_AI_RMF' ? 'AI RMF 1.0 (dataset 1.1.0)' : `Version ${fw.version} · Active`}
                       </div>
                     )}
                   </button>

@@ -89,6 +89,7 @@ describe('ReportsService', () => {
         obligations: { total: 6, upcomingCount: 2, overdueCount: 0, completedCount: 4, completionRate: 66.67 },
         audits: { totalPlans: 1, assessmentCount: 1, overallAuditScore: 92.5, findingsTotal: 2, findingsOpen: 1, findingsOverdue: 0, capaOpenCount: 0, byPlanStatus: {}, findingsBySeverity: {} },
         risks: { totalOpen: 3, byScoreBand: { HIGH: 1, MEDIUM: 1, LOW: 1 }, byStatus: {} },
+        controls: { total: 45, covered: 184, partial: 0, notCovered: 202, coveragePercentage: 47.67, isAvailable: true },
       }),
     };
 

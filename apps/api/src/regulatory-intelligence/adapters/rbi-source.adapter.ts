@@ -242,4 +242,123 @@ export class RbiSourceAdapter implements RegulatorySourceAdapter {
 
     return urls;
   }
+
+  /**
+   * Fetches an official RBI notification HTML page via the SSRF-safe HTTP client
+   * and extracts clean plain text from the main notification body.
+   */
+  async fetchNotificationDocumentText(canonicalUrl: string): Promise<{
+    fullText: string;
+    retrievedAt: string;
+    contentHash: string;
+    sourceUrl: string;
+    characterCount: number;
+    byteSize: number;
+  }> {
+    this.httpClient.validateUrl(canonicalUrl, this.ALLOWED_DOMAINS);
+
+    const response = await this.httpClient.get(canonicalUrl, {
+      allowedDomains: this.ALLOWED_DOMAINS,
+      acceptedContentTypes: ['text/html', 'application/xhtml+xml', 'text/plain'],
+      maxSizeBytes: 5 * 1024 * 1024, // 5 MB
+      timeoutMs: 20000,
+    });
+
+    const html = response.body.toString('utf8');
+    const fullText = this.extractNotificationPlainText(html);
+
+    if (!fullText || fullText.length < 50) {
+      throw new BadRequestException(
+        `Extracted notification text from "${canonicalUrl}" was empty or too short.`,
+      );
+    }
+
+    const retrievedAt = new Date().toISOString();
+    const contentHash = crypto.createHash('sha256').update(fullText, 'utf8').digest('hex');
+
+    return {
+      fullText,
+      retrievedAt,
+      contentHash,
+      sourceUrl: response.finalUrl || canonicalUrl,
+      characterCount: fullText.length,
+      byteSize: response.body.length,
+    };
+  }
+
+  /**
+   * Extracts the main notification body from an RBI NotificationUser/Circular HTML page,
+   * dropping navigation menus, scripts, styles, archive accordions, and footers.
+   */
+  public extractNotificationPlainText(html: string): string {
+    if (!html) return '';
+
+    let section = html;
+
+    // Narrow to the main RBI notification container if present
+    const bodyStart = section.search(/<tr[^>]*class=["'][^"']*tablecontent2[^"']*["']|<table[^>]*class=["'][^"']*tablebg[^"']*["']/i);
+    if (bodyStart !== -1) {
+      section = section.slice(bodyStart);
+    }
+
+    const archiveStart = section.search(/<div[^>]*class=["'][^"']*archives[^"']*["']|<div[^>]*id=["']treeYearMonth|<footer\b/i);
+    if (archiveStart !== -1) {
+      section = section.slice(0, archiveStart);
+    }
+
+    // Strip scripts, styles, noscript, nav, footer, comments
+    section = section
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+      .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+      .replace(/<footer[\s\S]*?<\/footer>/gi, ' ');
+
+    // Preserve paragraph/block boundaries
+    section = section
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|tr|li|h[1-6]|table|blockquote)>/gi, '\n\n')
+      .replace(/<(?:p|div|tr|li|h[1-6])[^>]*>/gi, '\n')
+      .replace(/<\/td>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ');
+
+    // Decode common HTML entities
+    section = section
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&ndash;/gi, '–')
+      .replace(/&mdash;/gi, '—')
+      .replace(/&rsquo;/gi, '’')
+      .replace(/&lsquo;/gi, '‘')
+      .replace(/&rdquo;/gi, '”')
+      .replace(/&ldquo;/gi, '“')
+      .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+
+    // Normalize whitespace while keeping paragraph breaks
+    const lines = section
+      .split(/\r?\n/)
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim());
+
+    const paragraphs: string[] = [];
+    let emptyRun = 0;
+    for (const line of lines) {
+      if (!line) {
+        emptyRun++;
+        if (emptyRun === 1 && paragraphs.length > 0) {
+          paragraphs.push('');
+        }
+      } else {
+        emptyRun = 0;
+        paragraphs.push(line);
+      }
+    }
+
+    return paragraphs.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
 }

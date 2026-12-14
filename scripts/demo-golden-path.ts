@@ -147,12 +147,12 @@ async function main() {
     if (text.includes('HIPAA')) {
       throw new Error('HIPAA should not appear in demo org Framework Library');
     }
-    if (!text.includes('Version 1.1.0')) {
-      throw new Error('NIST_AI_RMF Version 1.1.0 label missing');
+    if (!text.includes('AI RMF 1.0 (dataset 1.1.0)')) {
+      throw new Error('NIST_AI_RMF AI RMF 1.0 (dataset 1.1.0) label missing');
     }
     await page.click('button:has-text("Coverage & Gap Analysis")');
     await page.waitForSelector('text=Map controls →');
-    return '7 entitled frameworks (NIST_AI_RMF v1.1.0, HIPAA excluded) + coverage gaps rendered';
+    return '7 entitled frameworks (AI RMF 1.0 (dataset 1.1.0), HIPAA excluded) + coverage gaps rendered';
   });
 
   // 4. UI File Import: Bank CSV (Analyze + Progress Indicator + Persist)
@@ -342,6 +342,15 @@ async function main() {
       .locator('div:has-text("Guidance on Responsible Adoption of Artificial Intelligence")')
       .filter({ has: page.locator('button:has-text("AI Impact")') })
       .last();
+    const fetchBtn = raaiRow.locator('button:has-text("Fetch document text")');
+    if (await fetchBtn.isVisible().catch(() => false)) {
+      await fetchBtn.click();
+      await page.waitForFunction(
+        (btn) => btn && !(btn as HTMLButtonElement).disabled,
+        await raaiRow.locator('button:has-text("AI Impact")').elementHandle(),
+        { timeout: 25000 },
+      );
+    }
     await raaiRow.locator('button:has-text("AI Impact")').click();
     await page.waitForSelector('text=AI-Assisted Regulatory Impact Analysis');
     await page.waitForSelector('button:has-text("Create Remediation Task →")', { timeout: 25000 });
