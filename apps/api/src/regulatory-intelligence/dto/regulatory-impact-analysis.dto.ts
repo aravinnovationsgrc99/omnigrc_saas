@@ -87,7 +87,7 @@ export interface RegulatoryImpactAnalysisReport {
   totalDocumentChars?: number;
   wasDocumentTruncated?: boolean;
   executiveSummary: string;
-  overallComplianceRisk: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  overallComplianceRisk: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'Not assessed';
   findings: RegulatoryFindingItem[];
   affectedControls: AffectedControlImpact[];
   affectedPolicies?: AffectedPolicyImpact[];

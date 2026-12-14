@@ -91,6 +91,9 @@ async function main(): Promise<void> {
     ...process.env,
     DATABASE_URL: databaseUrl,
     DIRECT_URL: directUrl,
+    ENABLE_MALWARE_SCANNER: process.env.ENABLE_MALWARE_SCANNER || fileEnv.ENABLE_MALWARE_SCANNER || 'true',
+    CLAMAV_HOST: process.env.CLAMAV_HOST || fileEnv.CLAMAV_HOST || 'localhost',
+    CLAMAV_PORT: process.env.CLAMAV_PORT || fileEnv.CLAMAV_PORT || '3310',
     ...(isOffline ? { OFFLINE_DEMO: 'true' } : {}),
   };
   const startedAt = Date.now();

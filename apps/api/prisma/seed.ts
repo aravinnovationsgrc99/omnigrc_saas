@@ -135,6 +135,7 @@ async function main() {
           update: {
             title: `${pub.title} [snapshot from ${snapDate}]`,
             publicationNumber: `snapshot from ${snapDate}`,
+            ...(pub.currentDocumentMetadata ? { currentDocumentMetadata: pub.currentDocumentMetadata } : {}),
           },
           create: {
             sourceId: rbiSource.id,
@@ -145,6 +146,7 @@ async function main() {
             publicationNumber: `snapshot from ${snapDate}`,
             publicationDate: pub.publicationDate ? new Date(pub.publicationDate) : new Date(),
             contentHash: pub.contentHash || crypto.createHash('sha256').update(pub.canonicalUrl).digest('hex'),
+            ...(pub.currentDocumentMetadata ? { currentDocumentMetadata: pub.currentDocumentMetadata } : {}),
           },
         });
       }
@@ -1154,6 +1156,7 @@ async function main() {
           update: {
             title: `${pub.title} [snapshot from ${snapDate}]`,
             publicationNumber: `snapshot from ${snapDate}`,
+            ...(pub.currentDocumentMetadata ? { currentDocumentMetadata: pub.currentDocumentMetadata } : {}),
           },
           create: {
             sourceId: rbiSource.id,
@@ -1164,6 +1167,7 @@ async function main() {
             publicationNumber: `snapshot from ${snapDate}`,
             publicationDate: pub.publicationDate ? new Date(pub.publicationDate) : new Date(),
             contentHash: pub.contentHash || crypto.createHash('sha256').update(pub.canonicalUrl).digest('hex'),
+            ...(pub.currentDocumentMetadata ? { currentDocumentMetadata: pub.currentDocumentMetadata } : {}),
           },
         });
       }

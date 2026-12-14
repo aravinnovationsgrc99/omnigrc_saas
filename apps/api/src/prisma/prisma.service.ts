@@ -490,7 +490,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       },
       {
         maxWait: 10000,
-        timeout: 30000,
+        timeout: 120000,
       },
     );
   }

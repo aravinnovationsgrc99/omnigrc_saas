@@ -106,6 +106,7 @@ export class ReportsService {
             ? [
                 { domain: 'Controls', metricName: 'Total Registered Controls', metricValue: overview.controls.total, unit: 'controls' },
                 { domain: 'Framework Coverage', metricName: 'In-Scope Framework Clauses Covered', metricValue: overview.controls.covered, unit: 'clauses' },
+                { domain: 'Framework Coverage', metricName: 'In-Scope Framework Clauses Partial', metricValue: overview.controls.partial, unit: 'clauses' },
                 { domain: 'Framework Coverage', metricName: 'In-Scope Framework Clauses Not Covered', metricValue: overview.controls.notCovered, unit: 'clauses' },
                 { domain: 'Framework Coverage', metricName: 'Overall In-Scope Clause Coverage', metricValue: overview.controls.coveragePercentage, unit: '%' },
               ]

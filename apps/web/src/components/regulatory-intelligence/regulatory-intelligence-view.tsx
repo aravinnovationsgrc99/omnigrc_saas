@@ -223,6 +223,9 @@ interface ImpactAnalysisReport {
   publicationId: string;
   publicationTitle: string;
   instrumentClassification?: string;
+  sentDocumentChars?: number;
+  totalDocumentChars?: number;
+  wasDocumentTruncated?: boolean;
   overallRiskSeverity?: string;
   overallComplianceRisk?: string;
   aiProviderUsed?: string;
@@ -2514,10 +2517,16 @@ function PublicationsTab({
               <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 8, padding: '10px 12px', fontSize: 11.5, color: '#92400E', marginBottom: 16, lineHeight: 1.5, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                 <Info size={15} color="#D97706" style={{ flexShrink: 0, marginTop: 1 }} />
                 <div>
-                  <strong>AI Unavailable — Deterministic Fallback:</strong> External AI is disabled or unconfigured. Next step: review each pending finding below and create remediation tasks manually, or enable <code>AI_ENABLED=true</code> with a configured API key and click <strong>Re-run AI Impact</strong>.
+                  <strong>AI Unavailable:</strong> External AI is disabled or unconfigured. Next step: enable <code>AI_ENABLED=true</code> with a configured API key and click <strong>Re-run AI Impact</strong>.
                 </div>
               </div>
             )}
+
+            {aiReport.wasDocumentTruncated && aiReport.totalDocumentChars && aiReport.sentDocumentChars ? (
+              <div style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: 8, padding: '8px 12px', fontSize: 11.5, color: '#0369A1', marginBottom: 16, lineHeight: 1.4 }}>
+                Note: Analysed first {Math.round((aiReport.sentDocumentChars / aiReport.totalDocumentChars) * 100)}% of document ({aiReport.sentDocumentChars.toLocaleString()} of {aiReport.totalDocumentChars.toLocaleString()} characters).
+              </div>
+            ) : null}
 
             {/* Executive Summary */}
             <div style={{ marginBottom: 18 }}>

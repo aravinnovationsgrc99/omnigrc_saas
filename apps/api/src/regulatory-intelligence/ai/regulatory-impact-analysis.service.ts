@@ -26,7 +26,7 @@ const impactReportCache = new Map<string, RegulatoryImpactAnalysisReport>();
 @Injectable()
 export class RegulatoryImpactAnalysisService {
   private readonly logger = new Logger(RegulatoryImpactAnalysisService.name);
-  private readonly MAX_DOCUMENT_CHARS = 45000;
+  private readonly MAX_DOCUMENT_CHARS = 120000;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -148,7 +148,7 @@ export class RegulatoryImpactAnalysisService {
     let affectedPolicies: AffectedPolicyImpact[] = [];
     let affectedRemediations: AffectedRemediationImpact[] = [];
     let executiveSummary = '';
-    let overallRisk: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' = isGuidanceInstrument ? 'MEDIUM' : 'HIGH';
+    let overallRisk: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'Not assessed' = isGuidanceInstrument ? 'MEDIUM' : 'HIGH';
     let providerUsed = 'GeminiProvider';
     let isFallback = false;
     let actualSentChars = 0;
@@ -315,6 +315,7 @@ ${boundedContent}
         isFallback = true;
         providerUsed = 'AiUnavailableNoAnalysis';
         executiveSummary = `AI unavailable: document text fetched, no analysis performed (${err.message})`;
+        overallRisk = 'Not assessed';
         aiFindings = [];
         affectedControls = [];
         affectedPolicies = [];
@@ -324,7 +325,7 @@ ${boundedContent}
       isFallback = true;
       providerUsed = 'AiUnavailableNoAnalysis';
       executiveSummary = 'AI unavailable: document text fetched, no analysis performed';
-      overallRisk = isGuidanceInstrument ? 'MEDIUM' : 'HIGH';
+      overallRisk = 'Not assessed';
       aiFindings = [];
       affectedControls = [];
       affectedPolicies = [];

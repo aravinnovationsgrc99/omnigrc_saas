@@ -96,6 +96,7 @@ describe('RegulatoryImpactAnalysisService (AI Regulatory Documentation & Impact 
       expect(report.regulatorCode).toBe('RBI');
       expect(report.isFallback).toBe(true);
       expect(report.aiProviderUsed).toBe('AiUnavailableNoAnalysis');
+      expect(report.overallComplianceRisk).toBe('Not assessed');
       expect(report.executiveSummary).toBe('AI unavailable: document text fetched, no analysis performed');
       expect(report.findings).toHaveLength(0);
       expect(report.humanReviewRequired).toBe(true);
