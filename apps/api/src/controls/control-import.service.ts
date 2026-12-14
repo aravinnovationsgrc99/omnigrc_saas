@@ -179,10 +179,12 @@ export class ControlImportService {
       title: r.title,
     }));
 
-    // 3. Analyze each control against candidates using AI provider abstraction
-    const suggestions: ExtractedControlSuggestionDto[] = [];
+    // 3. Analyze each control against candidates with bounded concurrency (4), preserving order and without retries
+    const IMPORT_CONCURRENCY = 4;
+    const suggestions: ExtractedControlSuggestionDto[] = new Array(deduplicated.length);
+    let nextIdx = 0;
 
-    for (let i = 0; i < deduplicated.length; i++) {
+    const analyzeOne = async (i: number): Promise<void> => {
       const ctrl = deduplicated[i];
       const tempId = `imp-ctrl-${i + 1}`;
 
@@ -202,7 +204,7 @@ export class ControlImportService {
           const score = bestSuggestion.confidenceScore;
           const status = score >= 0.75 ? 'MATCHED' : 'AMBIGUOUS';
 
-          suggestions.push({
+          suggestions[i] = {
             tempId,
             controlId: ctrl.controlId,
             owner: ctrl.owner,
@@ -222,10 +224,9 @@ export class ControlImportService {
               score < 0.75
                 ? 'Ambiguous alignment: verify whether this control satisfies the full scope of the standard.'
                 : undefined,
-          });
+          };
         } else {
-          // Unmatched item
-          suggestions.push({
+          suggestions[i] = {
             tempId,
             controlId: ctrl.controlId,
             owner: ctrl.owner,
@@ -238,11 +239,11 @@ export class ControlImportService {
               'No strong corresponding reference identified in the selected framework catalogue.',
             status: 'UNMATCHED',
             gapsOrNotes: 'Requirement may represent an organization-specific policy.',
-          });
+          };
         }
       } catch (err: any) {
         this.logger.warn(`AI mapping failed for control "${ctrl.title}": ${err.message}`);
-        suggestions.push({
+        suggestions[i] = {
           tempId,
           controlId: ctrl.controlId,
           owner: ctrl.owner,
@@ -254,9 +255,20 @@ export class ControlImportService {
           rationale: 'AI analysis could not complete for this item; review manually.',
           status: 'UNMATCHED',
           gapsOrNotes: err.message,
-        });
+        };
       }
-    }
+    };
+
+    const workerCount = Math.min(IMPORT_CONCURRENCY, deduplicated.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (true) {
+          const i = nextIdx++;
+          if (i >= deduplicated.length) break;
+          await analyzeOne(i);
+        }
+      }),
+    );
 
     // 4. Compute coverage report
     const totalExtracted = suggestions.length;
@@ -294,23 +306,55 @@ export class ControlImportService {
       throw new BadRequestException('No controls provided for persistence.');
     }
 
+    const existingControls: { id: string; name: string }[] = this.prisma.control.findMany
+      ? await this.prisma.control.findMany({
+          where: { organizationId: authCtx.organizationId, deletedAt: null },
+          select: { id: true, name: true },
+        })
+      : [];
+
+    const existingNames = new Set(existingControls.map((c) => c.name.trim().toLowerCase()));
     const createdIds: string[] = [];
+    const skippedNames: string[] = [];
     let mappedCount = 0;
 
     for (const item of dto.controls) {
       if (!item.name || !item.description) continue;
 
+      const trimmedName = item.name.trim();
+      const normalizedName = trimmedName.toLowerCase();
+      const extId = item.externalId?.trim();
+      const extIdUpper = extId?.toUpperCase();
+      const matchesExternalId =
+        Boolean(extIdUpper) &&
+        existingControls.some((c) => {
+          const upper = c.name.trim().toUpperCase();
+          return (
+            upper === extIdUpper ||
+            upper.startsWith(`${extIdUpper}:`) ||
+            upper.startsWith(`${extIdUpper} `) ||
+            upper.includes(`[${extIdUpper}]`)
+          );
+        });
+
+      if (existingNames.has(normalizedName) || matchesExternalId) {
+        skippedNames.push(trimmedName);
+        continue;
+      }
+      existingNames.add(normalizedName);
+
       // 1. Create Control
       const control = await this.prisma.control.create({
         data: {
           organizationId: authCtx.organizationId,
-          name: item.name.trim(),
+          name: trimmedName,
           description: item.description.trim(),
           category: item.category ? item.category.trim() : 'Custom Control',
           createdById: authCtx.userId,
         },
       });
 
+      existingControls.push({ id: control.id, name: control.name });
       createdIds.push(control.id);
 
       await this.auditLogsService.log({
@@ -360,10 +404,21 @@ export class ControlImportService {
       }
     }
 
+    const skippedCount = skippedNames.length;
+    const message =
+      skippedCount > 0 && createdIds.length === 0
+        ? `Skipped ${skippedCount} duplicate control(s) already present in your register (no duplicates created).`
+        : skippedCount > 0
+        ? `Imported ${createdIds.length} control(s); skipped ${skippedCount} duplicate control(s) already in your register.`
+        : `Imported ${createdIds.length} control(s) with ${mappedCount} suggested mapping(s).`;
+
     return {
       createdCount: createdIds.length,
       mappedCount,
       controlIds: createdIds,
+      skippedCount,
+      skippedNames,
+      message,
     };
   }
 
@@ -386,6 +441,7 @@ export class ControlImportService {
     for (const worksheet of workbook.worksheets) {
       if (worksheet.state === 'hidden') continue;
 
+      let idColIdx = -1;
       let titleColIdx = -1;
       let descColIdx = -1;
       let catColIdx = -1;
@@ -402,7 +458,10 @@ export class ControlImportService {
         });
 
         cellValues.forEach((val, idx) => {
-          if (
+          if (val.includes('control id') || val.includes('external id') || val === 'id') {
+            idColIdx = idx;
+            headerRowIdx = rowNumber;
+          } else if (
             val.includes('title') ||
             val.includes('control name') ||
             val.includes('control title') ||
@@ -435,10 +494,14 @@ export class ControlImportService {
         const rowValues = row.values as any[];
         if (!rowValues || rowValues.length === 0) return;
 
+        let controlId: string | undefined;
         let title = '';
         let description = '';
         let category = 'Custom Control';
 
+        if (idColIdx !== -1 && rowValues[idColIdx]) {
+          controlId = this.cleanCellValue(rowValues[idColIdx]) || undefined;
+        }
         if (titleColIdx !== -1 && rowValues[titleColIdx]) {
           title = this.cleanCellValue(rowValues[titleColIdx]);
         }
@@ -467,6 +530,7 @@ export class ControlImportService {
 
         if (title || description) {
           controls.push({
+            controlId,
             title: title || description.slice(0, 50),
             description: description || title,
             category,

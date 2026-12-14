@@ -39,6 +39,7 @@ describe('ControlImportService', () => {
         ]),
       },
       control: {
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn().mockImplementation((args) =>
           Promise.resolve({
             id: 'ctrl-imported-1',
@@ -260,6 +261,82 @@ describe('ControlImportService', () => {
           status: MappingStatus.SUGGESTED,
         }),
       }),
+    );
+  });
+
+  it('should skip duplicate controls when persisting the same CSV twice', async () => {
+    prisma.control.findMany.mockResolvedValue([
+      { id: 'existing-1', name: 'Encryption of Customer Data at Rest' },
+    ]);
+
+    const res = await service.persistImportedControls(authCtx, {
+      controls: [
+        {
+          externalId: 'MB-01',
+          name: 'Encryption of Customer Data at Rest',
+          description: 'AES-256 encryption for customer data',
+          frameworkReferenceId: 'ref-a824',
+        },
+        {
+          externalId: 'MB-02',
+          name: 'Encryption of Customer Data in Transit',
+          description: 'TLS 1.2 or higher',
+          frameworkReferenceId: 'ref-a824',
+        },
+        {
+          externalId: 'MB-02',
+          name: 'Encryption of Customer Data in Transit',
+          description: 'Duplicate within same batch',
+          frameworkReferenceId: 'ref-a824',
+        },
+      ],
+    });
+
+    expect(res.createdCount).toBe(1);
+    expect(res.skippedCount).toBe(2);
+    expect(res.message).toContain('skipped 2 duplicate control(s)');
+    expect(prisma.control.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('should run AI suggestions with bounded concurrency (4) and preserve input order', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    aiRouterService.executeMapping.mockImplementation(async (args: any) => {
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight--;
+      return {
+        acceptedSuggestions: [
+          {
+            clauseId: 'ref-a824',
+            clauseCode: 'A.8.24',
+            frameworkCode: 'ISO27001',
+            confidenceScore: 0.9,
+            reasoning: `Matched ${args.controlName}`,
+          },
+        ],
+      };
+    });
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Controls');
+    ws.addRow(['Control ID', 'Control Title', 'Control Description', 'Owner']);
+    for (let i = 1; i <= 10; i++) {
+      ws.addRow([`MB-${i}`, `Control Title ${i}`, `Control Description ${i}`, 'Owner']);
+    }
+    const csvBuf = Buffer.from(await wb.csv.writeBuffer());
+
+    const res = await service.analyzeImportFile(
+      authCtx,
+      { originalname: 'batch.csv', buffer: csvBuf, size: csvBuf.length },
+      'fw-iso27001',
+    );
+
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(res.suggestions.map((s) => s.originalTitle)).toEqual(
+      Array.from({ length: 10 }, (_, idx) => `Control Title ${idx + 1}`),
     );
   });
 });

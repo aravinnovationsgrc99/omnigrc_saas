@@ -223,6 +223,10 @@ export class AnalyzeControlsImportQueryDto {
 
 export class PersistImportedControlItemDto {
   @IsString()
+  @IsOptional()
+  externalId?: string;
+
+  @IsString()
   @IsNotEmpty()
   name: string;
 

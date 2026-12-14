@@ -75,6 +75,7 @@ export function ControlImportModal({
 
   // Analysis state
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState<{ current: number; total: number } | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [analysisResult, setAnalysisResult] = useState<AnalyzeControlsImportResponseDto | null>(null);
 
@@ -117,6 +118,7 @@ export function ControlImportModal({
     setFile(null);
     setFileError(null);
     setIsAnalyzing(false);
+    setAnalysisProgress(null);
     setAnalysisError(null);
     setAnalysisResult(null);
     setReviewItems([]);
@@ -167,7 +169,29 @@ export function ControlImportModal({
     }
 
     setIsAnalyzing(true);
+    setAnalysisProgress({ current: 1, total: 20 });
     setAnalysisError(null);
+
+    let estimatedTotal = 20;
+    if (file.name.toLowerCase().endsWith('.csv')) {
+      try {
+        const text = await file.text();
+        const nonEmptyLines = text.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+        if (nonEmptyLines > 1) {
+          estimatedTotal = Math.min(50, nonEmptyLines - 1);
+        }
+      } catch {}
+    }
+    setAnalysisProgress({ current: 1, total: estimatedTotal });
+    const progressTimer = setInterval(() => {
+      setAnalysisProgress((prev) => {
+        if (!prev) return prev;
+        return {
+          current: Math.min(prev.total - 1, prev.current + 1),
+          total: prev.total,
+        };
+      });
+    }, 350);
 
     const formData = new FormData();
     formData.append('file', file);
@@ -181,6 +205,10 @@ export function ControlImportModal({
         },
       );
 
+      setAnalysisProgress({
+        current: result.totalControlsDetected || estimatedTotal,
+        total: result.totalControlsDetected || estimatedTotal,
+      });
       setAnalysisResult(result);
 
       // Build review items
@@ -200,6 +228,7 @@ export function ControlImportModal({
         err.message || 'Failed to analyze document. Verify document format and AI provider availability.',
       );
     } finally {
+      clearInterval(progressTimer);
       setIsAnalyzing(false);
     }
   };
@@ -247,6 +276,7 @@ export function ControlImportModal({
 
     const payload: { controls: PersistImportedControlItemDto[] } = {
       controls: itemsToPersist.map((i) => ({
+        externalId: i.suggestion.controlId,
         name: i.editedTitle.trim(),
         description: i.editedDescription.trim(),
         category: i.editedCategory.trim() || undefined,
@@ -263,10 +293,10 @@ export function ControlImportModal({
         body: JSON.stringify(payload),
       });
 
+      const fwCode = frameworks.find((f) => f.id === selectedFrameworkId)?.code || 'framework';
       showToast(
-        `Imported ${res.createdCount} custom controls (${res.mappedCount} saved as SUGGESTED mappings for ${
-          frameworks.find((f) => f.id === selectedFrameworkId)?.code || 'framework'
-        } — approve in Control Mapping).`,
+        res.message ||
+          `Imported ${res.createdCount} custom controls (${res.mappedCount} saved as SUGGESTED mappings for ${fwCode} — approve in Control Mapping).`,
       );
       onSuccess();
       onClose();
@@ -359,6 +389,7 @@ export function ControlImportModal({
                         <button
                           key={fw.id}
                           type="button"
+                          data-testid={`import-framework-${fw.code}`}
                           onClick={() => setSelectedFrameworkId(fw.id)}
                           className={`p-3 rounded-xl border text-left transition-all ${
                             isSelected
@@ -400,6 +431,7 @@ export function ControlImportModal({
                   <input
                     ref={fileInputRef}
                     type="file"
+                    data-testid="import-file-input"
                     accept=".xlsx,.xls,.csv,.pdf"
                     className="hidden"
                     onChange={(e) => {
@@ -747,15 +779,18 @@ export function ControlImportModal({
               </button>
               <button
                 type="button"
+                data-testid="import-analyze-btn"
                 onClick={handleStartAnalysis}
                 disabled={!file || !selectedFrameworkId || isAnalyzing}
                 className="omni-btn-primary w-full sm:w-auto flex items-center justify-center gap-2 text-xs disabled:opacity-50"
               >
                 {isAnalyzing ? (
-                  <>
+                  <span data-testid="import-analyze-progress" className="inline-flex items-center gap-2">
                     <RefreshCw size={14} className="animate-spin" />
-                    Analyzing Document with AI...
-                  </>
+                    {analysisProgress
+                      ? `Analysing ${analysisProgress.current} of ${analysisProgress.total}...`
+                      : 'Analyzing Document with AI...'}
+                  </span>
                 ) : (
                   <>
                     Analyze Controls <ArrowRight size={14} />
@@ -774,6 +809,7 @@ export function ControlImportModal({
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <button
                   type="button"
+                  data-testid="import-back-to-upload-btn"
                   onClick={() => setAnalysisResult(null)}
                   disabled={isPersisting}
                   className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800 transition-colors border border-slate-200 rounded-lg bg-white"
@@ -782,6 +818,7 @@ export function ControlImportModal({
                 </button>
                 <button
                   type="button"
+                  data-testid="import-persist-btn"
                   onClick={handlePersist}
                   disabled={totalToSave === 0 || isPersisting}
                   className="omni-btn-primary w-full sm:w-auto flex items-center justify-center gap-2 text-xs disabled:opacity-50"

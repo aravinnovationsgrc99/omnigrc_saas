@@ -159,6 +159,7 @@ export function OverrideClauseModal({
               {filteredReferences.map((ref) => (
                 <div
                   key={ref.id}
+                  data-testid={`override-ref-${ref.identifier}`}
                   onClick={() => handleSelect(ref.id)}
                   style={{
                     padding: '10px 14px', borderRadius: 6, border: '1px solid #E2E6E4',

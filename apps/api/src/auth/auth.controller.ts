@@ -49,14 +49,14 @@ export class AuthController {
 
   @Post('register')
   // Phase 10 Security: Tighter rate limit on registration to prevent bulk account creation.
-  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   async register(@Body() body: any) {
     return this.authService.register(body);
   }
 
   @Post('login')
   // Phase 10 Security: Tighter rate limit on login to prevent credential brute-forcing.
-  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   async login(@Body() body: any) {
     return this.authService.login(body);
@@ -64,7 +64,7 @@ export class AuthController {
 
   @Post('refresh')
   // Phase 10 Security: Tighter rate limit on token refresh.
-  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   async refresh(@Body('refreshToken') refreshToken: string) {
     return this.authService.refreshToken(refreshToken);
@@ -145,7 +145,7 @@ export class AuthController {
 
   @Post('invitations/accept')
   // Phase 10 Security: Tighter rate limit on invitation acceptance to prevent token enumeration.
-  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   async acceptInvitation(@Body() dto: AcceptInvitationDto) {
     return this.authService.acceptInvitation(dto);

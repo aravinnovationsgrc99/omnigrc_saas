@@ -56,14 +56,9 @@ import { DirectoryIntegrationModule } from './directory/directory-integration.mo
     // Auth-specific routes apply tighter limits via @Throttle() decorators.
     ThrottlerModule.forRoot([
       {
-        name: 'global',
+        name: 'default',
         ttl: 60000, // 60 seconds window
-        limit: 100,  // 100 requests per 60s per IP (generous for legitimate use)
-      },
-      {
-        name: 'auth',
-        ttl: 60000,  // 60 seconds window
-        limit: 10,   // 10 requests per 60s per IP for auth endpoints
+        limit: 500,  // 500 requests per 60s per IP for multi-widget SPA navigation
       },
     ]),
     PrismaModule,

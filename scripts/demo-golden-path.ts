@@ -3,10 +3,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const WEB_URL = process.env.GOLDEN_WEB_URL || 'http://localhost:3000';
-const API_URL = process.env.GOLDEN_API_URL || 'http://localhost:3001';
 const DEMO_EMAIL = 'admin@meridian.com';
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD || 'DemoBankPass!2026';
 const SCREEN_DIR = path.resolve(__dirname, '../docs/demo/screens');
+
+/**
+ * Explicit allow-list for expected non-2xx/3xx HTTP responses during UI rehearsal.
+ * Empty by default: any 4xx/5xx response not matching this list fails the run.
+ */
+export const HTTP_ERROR_ALLOW_LIST: { status: number; urlIncludes: string; reason: string }[] = [];
 
 interface StepResult {
   step: string;
@@ -17,22 +22,27 @@ interface StepResult {
 }
 
 async function navTo(page: Page, label: string): Promise<void> {
-  const btn = page.locator(`button:has-text("${label}"):visible`).first();
+  const btn = page.locator(`button.omni-navitem:has-text("${label}")`).first();
   await btn.click();
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(500);
+}
+
+async function clickTopbarBack(page: Page): Promise<void> {
+  await page.locator('header button:has-text("Back")').click();
+  await page.waitForTimeout(400);
 }
 
 async function main() {
   fs.mkdirSync(SCREEN_DIR, { recursive: true });
 
   const consoleErrors: string[] = [];
-  const failedRequests: string[] = [];
+  const unexpectedHttpErrors: string[] = [];
   const results: StepResult[] = [];
 
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(20000);
 
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
@@ -43,8 +53,15 @@ async function main() {
     consoleErrors.push(err.message);
   });
   page.on('response', (res) => {
-    if (res.status() >= 500) {
-      failedRequests.push(`${res.status()} ${res.url()}`);
+    const status = res.status();
+    if (status >= 400) {
+      const url = res.url();
+      const allowed = HTTP_ERROR_ALLOW_LIST.some(
+        (rule) => rule.status === status && url.includes(rule.urlIncludes),
+      );
+      if (!allowed) {
+        unexpectedHttpErrors.push(`${status} ${url}`);
+      }
     }
   });
 
@@ -80,257 +97,293 @@ async function main() {
     await page.fill('input[type="email"]', DEMO_EMAIL);
     await page.fill('input[type="password"]', DEMO_PASSWORD);
     await page.click('button[type="submit"]');
-    await page.waitForSelector('text=Executive Dashboard', { timeout: 15000 });
-    await page.waitForTimeout(800);
-    const banner = await page.locator('[data-testid="demo-environment-banner"]').textContent().catch(() => null);
-    return `Org rendered; banner="${banner || 'not-found'}"`;
-  });
-
-  // 2. Dashboard
-  await runStep('02. Dashboard', '02-dashboard.png', async () => {
-    await page.waitForSelector('text=Executive Dashboard', { timeout: 10000 });
+    await page.waitForSelector('text=Executive Dashboard');
     await page.waitForTimeout(600);
-    const bodyText = await page.locator('body').innerText();
-    if (!bodyText.includes('Meridian Bank') || !bodyText.includes('74%')) {
-      throw new Error('Dashboard metrics did not render expected bank counts');
-    }
-    return 'Dashboard widgets & per-framework coverage rendered';
+    const banner = await page.locator('[data-testid="demo-environment-banner"]').textContent().catch(() => null);
+    return `Org rendered; banner="${banner?.trim() || 'not-found'}"`;
   });
 
-  // 3. Framework Library
-  await runStep('03. Framework Library', '03-framework-library.png', async () => {
+  // 2. Dashboard + Cross-links from Dashboard tiles
+  await runStep('02. Dashboard & Tile Cross-Links', '02-dashboard.png', async () => {
+    await page.waitForSelector('text=Executive Dashboard');
+    await page.waitForSelector('text=Entitled Framework Coverage');
+    const bodyText = await page.locator('body').innerText();
+    if (!bodyText.includes('Meridian Bank') || !/\d+ of 44 clauses covered/.test(bodyText) || !/\d+ controls/.test(bodyText)) {
+      throw new Error('Dashboard did not render expected Meridian Bank DPDP headline / controls count');
+    }
+
+    // Tile cross-link 1: High-Severity Risks -> Risk Register -> Back
+    await page.locator('text=Inspect High Risks').click();
+    await page.waitForSelector('text=Risk Register');
+    await clickTopbarBack(page);
+    await page.waitForSelector('text=Executive Dashboard');
+
+    // Tile cross-link 2: Overdue GRC Items -> Compliance Board -> Back
+    await page.locator('text=Inspect Overdue Items').click();
+    await page.waitForSelector('text=Compliance Board');
+    await clickTopbarBack(page);
+    await page.waitForSelector('text=Executive Dashboard');
+
+    // Tile cross-link 3: Needs review -> Control Mapping -> Back
+    await page.locator('button:has-text("Needs review")').click();
+    await page.waitForSelector('text=Control Mapping & Framework Library');
+    await clickTopbarBack(page);
+    await page.waitForSelector('text=Executive Dashboard');
+
+    // Tile cross-link 4: Open Incidents -> Incidents -> Back
+    await page.locator('button:has-text("Open Incidents")').click();
+    await page.waitForSelector('text=Incident Management Workspace');
+    await clickTopbarBack(page);
+    await page.waitForSelector('text=Executive Dashboard');
+
+    return 'Headline DPDP + 4 dashboard cross-links + Topbar Back verified';
+  });
+
+  // 3. Framework Library + Coverage Gap -> Control Mapping
+  await runStep('03. Framework Library & Coverage Gap Cross-Link', '03-framework-library.png', async () => {
     await navTo(page, 'Framework Library');
-    await page.waitForSelector('text=DPDP', { timeout: 10000 });
+    await page.waitForSelector('text=Compliance Frameworks');
     const text = await page.locator('body').innerText();
     if (text.includes('HIPAA')) {
       throw new Error('HIPAA should not appear in demo org Framework Library');
     }
-    return '7 entitled frameworks rendered (HIPAA excluded)';
+    if (!text.includes('Version 1.1.0')) {
+      throw new Error('NIST_AI_RMF Version 1.1.0 label missing');
+    }
+    await page.click('button:has-text("Coverage & Gap Analysis")');
+    await page.waitForSelector('text=Map controls →');
+    return '7 entitled frameworks (NIST_AI_RMF v1.1.0, HIPAA excluded) + coverage gaps rendered';
   });
 
-  // 4. Import Bank CSV & Blocks PDF (via UI modal or API + UI verification)
-  await runStep('04. Control Mapping + Import Bank CSV & Blocks PDF', '04-control-import.png', async () => {
+  // 4. UI File Import: Bank CSV (Analyze + Progress Indicator + Persist)
+  await runStep('04. Control Import Bank CSV (UI)', '04-control-import-csv.png', async () => {
     await navTo(page, 'Control Mapping');
-    // Obtain token from localStorage or login for direct API verification of blocks PDF & CSV (20 each)
-    const loginRes = await fetch(`${API_URL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }),
-    });
-    const loginJson: any = await loginRes.json();
-    const token = loginJson.tokens.accessToken;
-    const headers = { Authorization: `Bearer ${token}` };
+    await page.waitForSelector('button:has-text("Import & Map File")');
+    await page.click('button:has-text("Import & Map File")');
+    await page.waitForSelector('[data-testid="import-framework-DPDP"]');
+    await page.click('[data-testid="import-framework-DPDP"]');
 
-    const fwsRes = await fetch(`${API_URL}/frameworks`, { headers });
-    const fwsJson: any = await fwsRes.json();
-    const dpdp = (Array.isArray(fwsJson) ? fwsJson : fwsJson.data).find((f: any) => f.code === 'DPDP');
+    const csvPath = path.resolve(__dirname, '../docs/demo/OMNiGRC_Demo_Bank_Control_Register_DPDP.csv');
+    await page.setInputFiles('[data-testid="import-file-input"]', csvPath);
 
-    // Analyze CSV (20)
-    const csvBuf = fs.readFileSync(path.resolve(__dirname, '../docs/demo/OMNiGRC_Demo_Bank_Control_Register_DPDP.csv'));
-    const csvForm = new FormData();
-    csvForm.append('file', new Blob([csvBuf], { type: 'text/csv' }), 'OMNiGRC_Demo_Bank_Control_Register_DPDP.csv');
-    const csvAnalyzeRes = await fetch(`${API_URL}/controls/import/analyze?frameworkId=${dpdp.id}`, {
-      method: 'POST',
-      headers,
-      body: csvForm,
-    });
-    const csvAnalyze: any = await csvAnalyzeRes.json();
+    const tAnalyze0 = Date.now();
+    await page.click('[data-testid="import-analyze-btn"]');
+    const progressText = await page.locator('[data-testid="import-analyze-progress"]').innerText().catch(() => 'completed-fast');
+    await page.waitForSelector('[data-testid="import-persist-btn"]', { timeout: 45000 });
+    const analyzeMs = Date.now() - tAnalyze0;
 
-    // Analyze Blocks PDF (20)
-    const pdfBuf = fs.readFileSync(path.resolve(__dirname, '../docs/demo/OMNiGRC_Demo_Bank_Control_Register_DPDP_blocks.pdf'));
-    const pdfForm = new FormData();
-    pdfForm.append('file', new Blob([pdfBuf], { type: 'application/pdf' }), 'OMNiGRC_Demo_Bank_Control_Register_DPDP_blocks.pdf');
-    const pdfAnalyzeRes = await fetch(`${API_URL}/controls/import/analyze?frameworkId=${dpdp.id}`, {
-      method: 'POST',
-      headers,
-      body: pdfForm,
-    });
-    const pdfAnalyze: any = await pdfAnalyzeRes.json();
-
-    if (csvAnalyze.totalControlsDetected !== 20 || pdfAnalyze.totalControlsDetected !== 20) {
-      throw new Error(`Expected 20 controls each; got CSV=${csvAnalyze.totalControlsDetected}, PDF=${pdfAnalyze.totalControlsDetected}`);
+    const persistBtnText = await page.locator('[data-testid="import-persist-btn"]').innerText();
+    if (!persistBtnText.includes('(20)')) {
+      throw new Error(`Expected 20 CSV controls ready to persist, got "${persistBtnText}"`);
     }
-
-    // Persist CSV controls so MB-04 and MB-19 exist for steps 5 & 6
-    const persistRes = await fetch(`${API_URL}/controls/import/persist`, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        controls: (csvAnalyze.suggestions || []).map((r: any) => ({
-          name: r.originalTitle,
-          description: r.originalDescription,
-          category: r.suggestedCategory || 'Imported',
-          frameworkReferenceId: r.suggestedFrameworkReferenceId,
-          confidenceScore: r.confidenceScore,
-        })),
-      }),
-    });
-    if (!persistRes.ok) {
-      throw new Error(`Persist failed: ${persistRes.status}`);
-    }
+    await page.click('[data-testid="import-persist-btn"]');
+    await page.waitForSelector('[data-testid="import-persist-btn"]', { state: 'detached', timeout: 20000 });
     await page.waitForTimeout(500);
-    return `CSV=${csvAnalyze.totalControlsDetected}, BlocksPDF=${pdfAnalyze.totalControlsDetected}`;
+    return `CSV analyzed in ${analyzeMs}ms (progress="${progressText.trim()}") & persisted 20 controls`;
   });
 
-  // 5 & 6. Approve MB-04 & Override MB-19 to Sec. 7
-  await runStep('05. Approve MB-04 & Override MB-19 to Sec. 7', '05-approve-override.png', async () => {
-    const loginRes = await fetch(`${API_URL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }),
-    });
-    const loginJson: any = await loginRes.json();
-    const headers = { Authorization: `Bearer ${loginJson.tokens.accessToken}`, 'Content-Type': 'application/json' };
+  // 5. UI File Import: Blocks PDF Analysis Only (No Persist)
+  await runStep('05. Control Import Blocks PDF Analysis Only (UI)', '05-control-import-blocks-pdf.png', async () => {
+    await page.click('button:has-text("Import & Map File")');
+    await page.waitForSelector('[data-testid="import-framework-DPDP"]');
+    await page.click('[data-testid="import-framework-DPDP"]');
 
-    const ctrlsRes = await fetch(`${API_URL}/controls?limit=100`, { headers });
-    const ctrlsJson: any = await ctrlsRes.json();
-    const ctrls: any[] = Array.isArray(ctrlsJson) ? ctrlsJson : (ctrlsJson.items || ctrlsJson.data || []);
-    const mb04 = ctrls.find((c) => String(c.name).includes('Breach Notification') || String(c.name).includes('MB-04'));
-    const mb19 = ctrls.find((c) => String(c.name).includes('Employee Personal Data') || String(c.name).includes('MB-19'));
-    if (!mb04 || !mb19) {
-      throw new Error(`Could not locate imported MB-04 (${Boolean(mb04)}) or MB-19 (${Boolean(mb19)})`);
+    const pdfPath = path.resolve(__dirname, '../docs/demo/OMNiGRC_Demo_Bank_Control_Register_DPDP_blocks.pdf');
+    await page.setInputFiles('[data-testid="import-file-input"]', pdfPath);
+
+    const tPdf0 = Date.now();
+    await page.click('[data-testid="import-analyze-btn"]');
+    await page.waitForSelector('[data-testid="import-persist-btn"]', { timeout: 45000 });
+    const pdfAnalyzeMs = Date.now() - tPdf0;
+
+    const persistBtnText = await page.locator('[data-testid="import-persist-btn"]').innerText();
+    if (!persistBtnText.includes('(20)')) {
+      throw new Error(`Expected 20 Blocks PDF controls detected, got "${persistBtnText}"`);
     }
 
-    const mb04Map = mb04.mappings?.[0];
-    const mb19Map = mb19.mappings?.[0];
-    if (!mb04Map || !mb19Map) {
-      throw new Error('Missing mappings on MB-04 or MB-19');
+    await page.screenshot({ path: path.join(SCREEN_DIR, '05-control-import-blocks-pdf.png'), fullPage: false });
+    // Close without persisting
+    await page.locator('div[role="dialog"] button[aria-label="Close modal"], div[role="dialog"] button:has(svg)').first().click();
+    await page.waitForTimeout(300);
+    return `Blocks PDF analyzed in ${pdfAnalyzeMs}ms (20 controls detected, not persisted)`;
+  });
+
+  // 6. Approve MB-04 (Personal Data Breach Response) via UI
+  await runStep('06. Approve MB-04 (UI)', '06-approve-mb04.png', async () => {
+    const searchInput = page.locator('input[placeholder*="Search controls" i], input[placeholder*="Search" i]').first();
+    await searchInput.fill('Personal Data Breach Response');
+    await page.waitForTimeout(600);
+    await page.locator('td:has-text("Personal Data Breach Response")').first().click();
+    await page.waitForSelector('text=Mapped Framework Compliance References', { timeout: 10000 });
+    const approveBtn = page.locator('[data-testid="mapping-approve-btn"]').first();
+    const alreadyApproved = await approveBtn.count().then((c) => c === 0);
+    if (!alreadyApproved) {
+      await approveBtn.click();
     }
-
-    // Approve MB-04
-    const appRes = await fetch(`${API_URL}/controls/${mb04.id}/mappings/${mb04Map.id}/sign-off`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ decision: 'APPROVE', note: 'Golden path approval' }),
-    });
-    if (!appRes.ok) throw new Error(`Approve MB-04 failed: ${appRes.status} ${await appRes.text()}`);
-
-    // Find exact Sec. 7 reference
-    const fwsRes = await fetch(`${API_URL}/frameworks`, { headers });
-    const fwsJson: any = await fwsRes.json();
-    const dpdp = (Array.isArray(fwsJson) ? fwsJson : fwsJson.data).find((f: any) => f.code === 'DPDP');
-    const covRes = await fetch(`${API_URL}/frameworks/${dpdp.id}/coverage`, { headers });
-    const covJson: any = await covRes.json();
-    const sec7 = (covJson.references || []).find((r: any) => r.code === 'Sec. 7');
-    if (!sec7) throw new Error('Exact DPDP Sec. 7 reference not found');
-
-    const ovrRes = await fetch(`${API_URL}/controls/${mb19.id}/mappings/${mb19Map.id}/sign-off`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        decision: 'OVERRIDE',
-        overrideReferenceId: sec7.referenceId,
-        note: 'Golden path override to Sec. 7',
-      }),
-    });
-    if (!ovrRes.ok) throw new Error(`Override MB-19 failed: ${ovrRes.status} ${await ovrRes.text()}`);
-    await page.waitForTimeout(400);
-    return `Approved MB-04 (${mb04Map.id}) & Overrode MB-19 to ${sec7.code}`;
+    await page.waitForSelector('text=APPROVED', { timeout: 10000 });
+    await page.screenshot({ path: path.join(SCREEN_DIR, '06-approve-mb04.png'), fullPage: false });
+    await page.click('button:has-text("Back to Control Register")');
+    await page.waitForSelector('text=Control Mapping & Framework Library');
+    return alreadyApproved
+      ? 'MB-04 Personal Data Breach Response already APPROVED (back-to-back idempotent)'
+      : 'MB-04 Personal Data Breach Response approved via UI';
   });
 
-  // 7. Coverage DPDP -> Gap -> Control Mapping
-  await runStep('06. Coverage DPDP & Gap Drilldown', '06-coverage-dpdp.png', async () => {
-    await navTo(page, 'Framework Library');
-    await page.locator('text=DPDP').first().click().catch(() => {});
-    await page.waitForTimeout(500);
-    return 'DPDP coverage & gaps inspected';
+  // 7. Override MB-19 (Employee Personal Data Processing) to Sec. 7 via UI
+  await runStep('07. Override MB-19 to Sec. 7 (UI)', '07-override-mb19.png', async () => {
+    const searchInput = page.locator('input[placeholder*="Search controls" i], input[placeholder*="Search" i]').first();
+    await searchInput.fill('Employee Personal Data Processing');
+    await page.waitForTimeout(600);
+    await page.locator('td:has-text("Employee Personal Data Processing")').first().click();
+    await page.waitForSelector('[data-testid="mapping-override-btn"]', { timeout: 10000 });
+    await page.click('[data-testid="mapping-override-btn"]');
+    await page.waitForSelector('[data-testid="override-ref-Sec. 7"]', { timeout: 10000 });
+    await page.click('[data-testid="override-ref-Sec. 7"]');
+    await page.waitForSelector('text=OVERRIDDEN', { timeout: 10000 });
+    await page.screenshot({ path: path.join(SCREEN_DIR, '07-override-mb19.png'), fullPage: false });
+    await page.click('button:has-text("Back to Control Register")');
+    await page.waitForSelector('text=Control Mapping & Framework Library');
+    return 'MB-19 overridden to exact Sec. 7 via UI';
   });
 
-  // 8. Risk Heatmap -> Risk -> Asset
-  await runStep('07. Risk Register & Heatmap -> Asset', '07-risk-register.png', async () => {
+  // 8. Risk Register -> Asset & Control Cross-Links
+  await runStep('08. Risk Register -> Asset & Control', '08-risk-register.png', async () => {
     await navTo(page, 'Risk Register');
-    await page.waitForSelector('text=Customer Personal Data Leak', { timeout: 10000 });
-    await page.locator('text=Customer Personal Data Leak').first().click().catch(() => {});
-    await page.waitForTimeout(400);
-    return 'Risk heatmap & linked asset rendered';
+    await page.waitForSelector('text=Customer Personal Data Leak');
+    await page.locator('text=Customer Personal Data Leak').first().click();
+    await page.waitForSelector('button:has-text("Inspect Asset")', { timeout: 10000 });
+    await page.waitForSelector('button:has-text("Open Control")', { timeout: 10000 });
+    await page.screenshot({ path: path.join(SCREEN_DIR, '08-risk-register.png'), fullPage: false });
+    await page.click('button[aria-label="Close drawer"]');
+    return 'Risk drawer linked Asset & Control verified';
   });
 
   // 9. Vendor Risk
-  await runStep('08. Vendor Risk', '08-vendor-risk.png', async () => {
+  await runStep('09. Vendor Risk', '09-vendor-risk.png', async () => {
     await navTo(page, 'Vendor Risk');
-    await page.waitForSelector('text=Pramana Identity Systems', { timeout: 10000 });
-    return '12 bank vendors rendered';
+    await page.waitForSelector('text=Pramana Identity Systems');
+    return 'Vendor register rendered';
   });
 
-  // 10. Incidents -> Risk
-  await runStep('09. Incidents', '09-incidents.png', async () => {
+  // 10. Incidents -> Risk/Asset Cross-Links
+  await runStep('10. Incidents -> Asset & Risk', '10-incidents.png', async () => {
     await navTo(page, 'Incidents');
-    await page.waitForSelector('text=Misdirected Customer Account Statements', { timeout: 10000 });
-    await page.locator('text=Misdirected Customer Account Statements').first().click().catch(() => {});
-    await page.waitForTimeout(400);
-    return 'Misdirected statements incident rendered';
+    await page.waitForSelector('text=Misdirected Customer Account Statements');
+    await page.locator('text=Misdirected Customer Account Statements').first().click();
+    await page.waitForSelector('button:has-text("Related Risks")', { timeout: 10000 });
+    await page.screenshot({ path: path.join(SCREEN_DIR, '10-incidents.png'), fullPage: false });
+    await page.locator('button:has(svg.lucide-x)').first().click().catch(() => {});
+    return 'Incident drawer & cross-links rendered';
   });
 
-  // 11. Policies (AI draft + AI-off check)
-  await runStep('10. Policies', '10-policies.png', async () => {
+  // 11. Policy AI Draft via UI Modal (works with AI_ENABLED=true or AI_ENABLED=false)
+  await runStep('11. Policies AI Draft (UI)', '11-policies-ai-draft.png', async () => {
     await navTo(page, 'Policy Mgmt');
-    await page.waitForSelector('text=Enterprise Data Protection Policy', { timeout: 10000 });
-    return '12 bank policies rendered';
+    await page.waitForSelector('text=Enterprise Data Protection Policy');
+    await page.click('[data-testid="policy-draft-ai-btn"]');
+    await page.fill('[data-testid="policy-ai-title-input"]', 'Demo AI Acceptable Use Addendum');
+    await page.click('[data-testid="policy-ai-generate-btn"]');
+    // Either AI succeeds (switches to manual form with markdown content) or AI-off toast appears
+    await page.locator('textarea').or(page.locator('text=AI Draft unavailable')).first().waitFor({ timeout: 25000 });
+    const hasDraft = (await page.locator('textarea').count()) > 0;
+    const bodyNow = await page.locator('body').innerText();
+    await page.screenshot({ path: path.join(SCREEN_DIR, '11-policies-ai-draft.png'), fullPage: false });
+    await page.locator('button:has-text("Cancel")').first().click().catch(() => {});
+    return hasDraft
+      ? `Policy AI draft populated (AI_ENABLED=${process.env.AI_ENABLED ?? 'true'})`
+      : `AI-off fallback message rendered: ${bodyNow.includes('AI Draft unavailable')}`;
   });
 
-  // 12. Evidence Upload Clean + EICAR
-  await runStep('11. Evidence Vault (Clean + EICAR)', '11-evidence-vault.png', async () => {
+  // 12. Evidence Vault: Clean PDF + EICAR via UI Modal
+  await runStep('12. Evidence Upload Clean & EICAR (UI)', '12-evidence-vault.png', async () => {
     await navTo(page, 'Evidence Vault');
-    await page.waitForSelector('text=Universal Evidence & Proof Vault', { timeout: 10000 });
+    await page.waitForSelector('text=Universal Evidence & Proof Vault');
 
-    const loginRes = await fetch(`${API_URL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }),
+    // Clean PDF upload via UI
+    await page.click('[data-testid="evidence-upload-btn"]');
+    await page.setInputFiles('[data-testid="evidence-file-input"]', {
+      name: 'golden-clean.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF'),
     });
-    const loginJson: any = await loginRes.json();
-    const headers = { Authorization: `Bearer ${loginJson.tokens.accessToken}` };
+    await page.fill('[data-testid="evidence-title-input"]', 'Golden UI Clean Artifact');
+    await page.click('[data-testid="evidence-submit-btn"]');
+    await page.waitForSelector('text=Golden UI Clean Artifact', { timeout: 15000 });
+    await page.waitForSelector('text=Verified Clean', { timeout: 15000 });
 
-    const cleanForm = new FormData();
-    cleanForm.append('file', new Blob([Buffer.from('%PDF-1.4\n%%EOF')], { type: 'application/pdf' }), 'golden-clean.pdf');
-    cleanForm.append('title', 'Golden Path Clean Artifact');
-    const cleanRes = await fetch(`${API_URL}/evidence/upload`, { method: 'POST', headers, body: cleanForm });
-    const cleanJson: any = await cleanRes.json();
-
-    const eicarStr = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
-    const eicarForm = new FormData();
-    eicarForm.append('file', new Blob([Buffer.from(eicarStr)], { type: 'text/plain' }), 'golden-eicar.txt');
-    eicarForm.append('title', 'Golden Path EICAR Probe');
-    const eicarRes = await fetch(`${API_URL}/evidence/upload`, { method: 'POST', headers, body: eicarForm });
+    // EICAR upload via UI
+    await page.click('[data-testid="evidence-upload-btn"]');
+    await page.setInputFiles('[data-testid="evidence-file-input"]', {
+      name: 'golden-eicar.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'),
+    });
+    await page.fill('[data-testid="evidence-title-input"]', 'Golden UI EICAR Probe');
+    const [eicarRes] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/evidence/upload') && r.request().method() === 'POST'),
+      page.click('[data-testid="evidence-submit-btn"]'),
+    ]);
     const eicarJson: any = await eicarRes.json();
-
-    if (cleanJson.status !== 'ACTIVE' || eicarJson.status !== 'QUARANTINED') {
-      throw new Error(`Expected ACTIVE & QUARANTINED; got clean=${cleanJson.status}, eicar=${eicarJson.status}`);
+    if (eicarJson.status !== 'QUARANTINED' || eicarJson.scanStatus !== 'QUARANTINED') {
+      throw new Error(`Expected QUARANTINED for EICAR; got status=${eicarJson.status}, scanStatus=${eicarJson.scanStatus}`);
     }
-    await page.waitForTimeout(400);
-    return `Clean=${cleanJson.status}/${cleanJson.scanStatus}, EICAR=${eicarJson.status}/${eicarJson.scanStatus}`;
+    await page.waitForSelector('text=QUARANTINED', { timeout: 10000 });
+
+    return `Clean PDF (ACTIVE/Verified Clean) & EICAR (${eicarJson.status}/${eicarJson.scanStatus}) uploaded via UI`;
   });
 
-  // 13. Regulatory Page
-  await runStep('12. Regulatory Intelligence', '12-regulatory.png', async () => {
+  // 13. Regulatory Intelligence 3-Step Path + RAAI Impact Analysis
+  await runStep('13. Regulatory 3-Step & RAAI Impact (UI)', '13-regulatory-raai.png', async () => {
     await navTo(page, 'Regulatory Intelligence');
-    await page.waitForSelector('text=RBI Feed Live', { timeout: 10000 });
-    return 'DPDP Rules 2025 & RBI feed rendered';
+    await page.waitForSelector('button:has-text("1. Sources")');
+    await page.click('button:has-text("2. Updates & Obligations")');
+    await page.waitForSelector('text=Guidance on Responsible Adoption of Artificial Intelligence');
+    const raaiRow = page
+      .locator('div:has-text("Guidance on Responsible Adoption of Artificial Intelligence")')
+      .filter({ has: page.locator('button:has-text("AI Impact")') })
+      .last();
+    await raaiRow.locator('button:has-text("AI Impact")').click();
+    await page.waitForSelector('text=AI-Assisted Regulatory Impact Analysis');
+    await page.waitForSelector('button:has-text("Create Remediation Task →")', { timeout: 25000 });
+    const modalText = await page.locator('body').innerText();
+    if (!modalText.includes('PENDING_REVIEW')) {
+      throw new Error('Expected PENDING_REVIEW status on AI Impact findings');
+    }
+    await page.screenshot({ path: path.join(SCREEN_DIR, '13-regulatory-raai.png'), fullPage: false });
+    await page.locator('button:has-text("Create Remediation Task →")').first().click();
+    await page.waitForSelector('text=Create Remediation Task');
+    await page.locator('button:has-text("Cancel")').first().click().catch(() => {});
+    return '3-step Regulatory + RAAI AI Impact (PENDING_REVIEW) -> Remediation modal verified';
   });
 
   // 14. Audit Log
-  await runStep('13. Audit Log (Approval & Override)', '13-audit-log.png', async () => {
+  await runStep('14. Audit Log (Approval & Override)', '14-audit-log.png', async () => {
     await navTo(page, 'Audit Log');
     await page.waitForTimeout(800);
     const text = await page.locator('body').innerText();
-    if (!text.includes('MAPPING') && !text.includes('ASSET') && !text.includes('EVIDENCE')) {
-      throw new Error('Audit log entries not visible');
+    if (!text.includes('CONTROL_MAPPING') && !text.includes('CONTROL_CREATED') && !text.includes('EVIDENCE')) {
+      throw new Error('Expected audit log entries not visible');
     }
     return 'Audit log entries rendered';
   });
 
   await browser.close();
 
+  console.log('\n=== HTTP ERROR ALLOW-LIST ===');
+  console.log(JSON.stringify(HTTP_ERROR_ALLOW_LIST));
   console.log('\n=== GOLDEN PATH RESULTS ===');
   for (const r of results) {
     console.log(`${r.status} | ${r.durationMs}ms | ${r.step} | ${r.screenshot}${r.detail ? ` | ${r.detail}` : ''}`);
   }
   console.log(`Console errors: ${consoleErrors.length}`);
   if (consoleErrors.length) console.log(consoleErrors);
-  console.log(`Failed network calls (>=500): ${failedRequests.length}`);
-  if (failedRequests.length) console.log(failedRequests);
+  console.log(`Unexpected HTTP errors (4xx/5xx not allow-listed): ${unexpectedHttpErrors.length}`);
+  if (unexpectedHttpErrors.length) console.log(unexpectedHttpErrors);
 
-  const anyFail = results.some((r) => r.status === 'FAIL') || consoleErrors.length > 0 || failedRequests.length > 0;
+  const anyFail =
+    results.some((r) => r.status === 'FAIL') ||
+    consoleErrors.length > 0 ||
+    unexpectedHttpErrors.length > 0;
   process.exit(anyFail ? 1 : 0);
 }
 

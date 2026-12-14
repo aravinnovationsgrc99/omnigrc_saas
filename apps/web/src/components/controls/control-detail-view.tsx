@@ -1115,6 +1115,7 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
 
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
+                      data-testid="mapping-override-btn"
                       onClick={() => handleOpenOverride(mapping)}
                       className="omni-btn-ghost"
                       style={{ fontSize: 12, padding: '5px 12px' }}
@@ -1123,6 +1124,7 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
                     </button>
                     {!isEffectivelyApproved(mapping.status) && (
                       <button
+                        data-testid="mapping-approve-btn"
                         onClick={() => handleApproveMapping(mapping.id)}
                         className="omni-btn-primary"
                         style={{ fontSize: 12, padding: '5px 12px', display: 'flex', alignItems: 'center', gap: 4 }}

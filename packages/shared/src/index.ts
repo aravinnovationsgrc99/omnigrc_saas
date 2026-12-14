@@ -1202,6 +1202,7 @@ export interface AnalyzeControlsImportResponseDto {
 }
 
 export interface PersistImportedControlItemDto {
+  externalId?: string;
   name: string;
   description: string;
   category?: string;
@@ -1219,6 +1220,9 @@ export interface PersistImportedControlsResponseDto {
   createdCount: number;
   mappedCount: number;
   controlIds: string[];
+  skippedCount?: number;
+  skippedNames?: string[];
+  message?: string;
 }
 
 export interface ComplianceTaskDto {

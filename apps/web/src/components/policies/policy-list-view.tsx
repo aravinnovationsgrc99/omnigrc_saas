@@ -1079,6 +1079,7 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
         </div>
         <div className="flex items-center gap-2">
           <button
+            data-testid="policy-draft-ai-btn"
             onClick={() => {
               setCreateMode('ai');
               setShowCreateModal(true);
@@ -1561,6 +1562,7 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
                     </label>
                     <input
                       type="text"
+                      data-testid="policy-ai-title-input"
                       required
                       placeholder="e.g. Cloud Security & Infrastructure Access Policy"
                       value={title}
@@ -1706,6 +1708,7 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
                   </button>
                   <button
                     type="button"
+                    data-testid="policy-ai-generate-btn"
                     onClick={handleGenerateAiDraft}
                     disabled={generatingAiDraft || !title.trim()}
                     className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-50 flex items-center gap-1.5"

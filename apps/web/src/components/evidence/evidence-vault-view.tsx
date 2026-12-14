@@ -145,7 +145,12 @@ export function EvidenceVaultView() {
         throw new Error(errJson.message || 'Failed to upload proof evidence.');
       }
 
-      addToast(`Evidence '${title}' uploaded and verified successfully`, 'success');
+      const uploaded = await res.json().catch(() => ({}));
+      if (uploaded?.status === 'QUARANTINED' || uploaded?.scanStatus === 'QUARANTINED') {
+        addToast(`Evidence '${title}' was QUARANTINED by ClamAV malware scanner.`, 'error');
+      } else {
+        addToast(`Evidence '${title}' uploaded and verified successfully`, 'success');
+      }
       setShowUploadModal(false);
       setSelectedFile(null);
       setTitle('');
@@ -281,6 +286,7 @@ export function EvidenceVaultView() {
         </div>
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0 sm:self-center">
           <button
+            data-testid="evidence-upload-btn"
             onClick={() => setShowUploadModal(true)}
             className="omni-btn-primary text-xs h-9 px-4 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 min-w-max"
           >
@@ -500,6 +506,7 @@ export function EvidenceVaultView() {
                 <label className="text-xs font-semibold text-slate-700">Proof File (PDF, DOCX, XLSX, PNG, CSV max 25MB)</label>
                 <input
                   type="file"
+                  data-testid="evidence-file-input"
                   required
                   onChange={handleFileChange}
                   className="w-full text-xs p-2 border border-slate-300 rounded-lg mt-1 bg-slate-50"
@@ -510,6 +517,7 @@ export function EvidenceVaultView() {
                 <label className="text-xs font-semibold text-slate-700">Evidence Title</label>
                 <input
                   type="text"
+                  data-testid="evidence-title-input"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -666,6 +674,7 @@ export function EvidenceVaultView() {
                 </button>
                 <button
                   type="submit"
+                  data-testid="evidence-submit-btn"
                   disabled={uploading || !selectedFile}
                   className="omni-btn-primary text-xs px-4 py-1.5"
                 >
