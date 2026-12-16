@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   OnModuleInit,
   OnModuleDestroy,
   ForbiddenException,
@@ -18,6 +19,10 @@ export const CONSENT_TENANT_MODELS = [
   'ConsentAuditOutbox',
   'ConsentApiKey',
   'ConsentTokenNonce',
+  'ConsentIntegration',
+  'ConsentOutboxEvent',
+  'ConsentDelivery',
+  'ConsentAcknowledgement',
 ];
 
 const CONSENT_DELEGATE_NAMES = new Set(
@@ -44,13 +49,15 @@ function resolveConsentDatabaseUrl(): string | undefined {
   return base.includes('?') ? `${base}&schema=consent` : `${base}?schema=consent`;
 }
 
+const APPEND_ONLY_MODELS = new Set(['ConsentEvent', 'ConsentAcknowledgement']);
+
 export async function consentTenantScopingMiddleware(
   params: any,
   next: (params: any) => Promise<any>,
 ) {
-  if (params.model === 'ConsentEvent' && MUTABLE_BLOCKED_ACTIONS.has(params.action)) {
+  if (params.model && APPEND_ONLY_MODELS.has(params.model) && MUTABLE_BLOCKED_ACTIONS.has(params.action)) {
     throw new BadRequestException(
-      'ConsentEvent ledger is append-only; updates and deletes are prohibited.',
+      `${params.model} ledger is append-only; updates and deletes are prohibited.`,
     );
   }
 
@@ -155,6 +162,7 @@ export class ConsentPrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
+  private readonly logger = new Logger(ConsentPrismaService.name);
   private readonly consentTxStorage = new AsyncLocalStorage<any>();
 
   constructor() {
@@ -245,6 +253,27 @@ export class ConsentPrismaService
 
   async onModuleInit() {
     await this.$connect();
+    try {
+      const rows = await this.$queryRawUnsafe<
+        Array<{ current_user: string; rolsuper: boolean; rolbypassrls: boolean }>
+      >(
+        `SELECT current_user::text AS current_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user`,
+      );
+      const row = rows?.[0];
+      if (row) {
+        if (row.rolsuper || row.rolbypassrls) {
+          this.logger.warn(
+            `[SECURITY WARNING] Consent DB role "${row.current_user}" has privileged attributes (rolsuper=${row.rolsuper}, rolbypassrls=${row.rolbypassrls}). Use omnigrc_consent_app.`,
+          );
+        } else {
+          this.logger.log(
+            `Consent database role "${row.current_user}" verified: rolsuper=${row.rolsuper}, rolbypassrls=${row.rolbypassrls} (row-level security enforced).`,
+          );
+        }
+      }
+    } catch (error: any) {
+      this.logger.warn(`Could not verify consent database role privileges: ${error?.message || 'unknown error'}`);
+    }
   }
 
   async resolveActiveApiKeyByHash(keyHash: string): Promise<{

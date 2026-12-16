@@ -6,12 +6,17 @@ import {
   ConflictException,
   UnauthorizedException,
   UnprocessableEntityException,
+  Optional,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import * as crypto from 'crypto';
 import { ConsentPrismaService } from './consent-prisma.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import {
+  ConsentIntegrationsService,
+  mapActionToEventType,
+} from './consent-integrations.service';
 import { TenantContext } from '../tenant/tenant.context';
 import {
   computeConsentEventHash,
@@ -65,7 +70,53 @@ export class ConsentService {
     private readonly consentPrisma: ConsentPrismaService,
     private readonly mainPrisma: PrismaService,
     private readonly auditLogsService: AuditLogsService,
+    @Optional() private readonly integrationsService?: ConsentIntegrationsService,
   ) {}
+
+  private async runPostEventIntegrationHooks(
+    organizationId: string,
+    events: Array<{
+      deduplicated?: boolean;
+      eventId?: string;
+      action?: string;
+      purposeCode?: string;
+      purposeName?: string;
+      processorVendorIds?: string[];
+      subjectExternalRef?: string;
+    }>,
+  ) {
+    if (!this.integrationsService) return;
+    for (const item of events) {
+      if (item.deduplicated) continue;
+      if (
+        item.action === 'WITHDRAW' &&
+        item.eventId &&
+        item.processorVendorIds &&
+        item.processorVendorIds.length > 0 &&
+        item.purposeCode &&
+        item.subjectExternalRef
+      ) {
+        try {
+          await this.integrationsService.handlePostWithdrawProcessorTasks(organizationId, {
+            consentEventId: item.eventId,
+            purposeCode: item.purposeCode,
+            purposeName: item.purposeName || item.purposeCode,
+            processorVendorIds: item.processorVendorIds,
+            subjectRef: item.subjectExternalRef,
+          });
+        } catch (err: any) {
+          this.logger.warn(`Processor withdrawal task creation warning: ${err?.message}`);
+        }
+      }
+    }
+    try {
+      await this.integrationsService.dispatchPendingDeliveries(organizationId, {
+        forceImmediate: true,
+      });
+    } catch (err: any) {
+      this.logger.warn(`Post-commit webhook dispatch warning: ${err?.message}`);
+    }
+  }
 
   // ==========================================
   // 1. PURPOSES CRUD
@@ -261,10 +312,22 @@ export class ConsentService {
           purposeCount: n.purposeIds.length,
         },
       });
+      if (n.status === 'ACTIVE' && this.integrationsService) {
+        await this.integrationsService.enqueueIntegrationEventsTx(tx, {
+          organizationId,
+          eventType: 'notice.updated',
+          action: 'NOTICE_UPDATED',
+          noticeVersion: n.version,
+          occurredAt: n.publishedAt || new Date(),
+        });
+      }
       return n;
     });
 
     await this.flushAuditOutbox(organizationId);
+    if (created.status === 'ACTIVE') {
+      await this.runPostEventIntegrationHooks(organizationId, []);
+    }
     return created;
   }
 
@@ -308,10 +371,22 @@ export class ConsentService {
           updatedFields: Object.keys(dto),
         },
       });
+      if (n.status === 'ACTIVE' && this.integrationsService) {
+        await this.integrationsService.enqueueIntegrationEventsTx(tx, {
+          organizationId,
+          eventType: 'notice.updated',
+          action: 'NOTICE_UPDATED',
+          noticeVersion: n.version,
+          occurredAt: new Date(),
+        });
+      }
       return n;
     });
 
     await this.flushAuditOutbox(organizationId);
+    if (updated.status === 'ACTIVE') {
+      await this.runPostEventIntegrationHooks(organizationId, []);
+    }
     return updated;
   }
 
@@ -588,7 +663,32 @@ export class ConsentService {
         },
       });
 
-      return { deduplicated: false, event, state, purposeCode: purpose.code };
+      // 10. Enqueue minimal-payload integration event & deliveries from outbox transaction
+      const integrationEventType = mapActionToEventType(event.action);
+      if (integrationEventType && this.integrationsService) {
+        await this.integrationsService.enqueueIntegrationEventsTx(tx, {
+          organizationId,
+          eventType: integrationEventType,
+          consentEventId: event.id,
+          subjectId: subject.id,
+          subjectRef: subject.externalRef,
+          subjectSeq: seq,
+          purposeCode: purpose.code,
+          action: event.action,
+          noticeVersion,
+          occurredAt,
+        });
+      }
+
+      return {
+        deduplicated: false,
+        event,
+        state,
+        purposeCode: purpose.code,
+        purposeName: purpose.name,
+        processorVendorIds: purpose.processorVendorIds || [],
+        subjectExternalRef: subject.externalRef,
+      };
     };
 
     if (options?.externalTx) {
@@ -612,6 +712,17 @@ export class ConsentService {
 
     if (!result.deduplicated && !options?.skipFlush) {
       await this.flushAuditOutbox(organizationId);
+      await this.runPostEventIntegrationHooks(organizationId, [
+        {
+          deduplicated: result.deduplicated,
+          eventId: result.event?.id,
+          action: result.event?.action,
+          purposeCode: result.purposeCode,
+          purposeName: result.purposeName,
+          processorVendorIds: result.processorVendorIds,
+          subjectExternalRef: result.subjectExternalRef,
+        },
+      ]);
     }
 
     return result;
@@ -1360,6 +1471,7 @@ export class ConsentService {
       });
 
       const recorded: any[] = [];
+      const hookItems: any[] = [];
       for (const item of dto.purposes) {
         const code = item.code.trim().toUpperCase();
         const purpose = purposeByCode.get(code)!;
@@ -1381,15 +1493,25 @@ export class ConsentService {
           { externalTx: tx, skipFlush: true },
         );
         recorded.push({ code, deduplicated: r.deduplicated, status: r.state.status, eventId: r.event.id });
+        hookItems.push({
+          deduplicated: r.deduplicated,
+          eventId: r.event?.id,
+          action: r.event?.action,
+          purposeCode: code,
+          purposeName: purpose.name,
+          processorVendorIds: purpose.processorVendorIds || [],
+          subjectExternalRef: payload.subjectRef,
+        });
       }
-      return recorded;
+      return { recorded, hookItems };
     });
 
     await this.flushAuditOutbox(organizationId);
+    await this.runPostEventIntegrationHooks(organizationId, results.hookItems);
     return {
       subjectRef: payload.subjectRef,
       noticeVersion: notice.version,
-      recorded: results,
+      recorded: results.recorded,
     };
   }
 
@@ -1504,6 +1626,7 @@ export class ConsentService {
 
     const purposeByCode = new Map(purposes.map((p) => [p.code, p]));
     const recorded: any[] = [];
+    const hookItems: any[] = [];
     await this.consentPrisma.$transaction(async (tx: any) => {
       for (const item of items) {
         const code = item.code.trim().toUpperCase();
@@ -1526,10 +1649,20 @@ export class ConsentService {
           { externalTx: tx, skipFlush: true },
         );
         recorded.push({ code, status: r.state.status, eventId: r.event.id });
+        hookItems.push({
+          deduplicated: r.deduplicated,
+          eventId: r.event?.id,
+          action: r.event?.action,
+          purposeCode: code,
+          purposeName: purpose.name,
+          processorVendorIds: purpose.processorVendorIds || [],
+          subjectExternalRef: payload.subjectRef,
+        });
       }
     });
 
     await this.flushAuditOutbox(organizationId);
+    await this.runPostEventIntegrationHooks(organizationId, hookItems);
     return { subjectRef: payload.subjectRef, recorded };
   }
 

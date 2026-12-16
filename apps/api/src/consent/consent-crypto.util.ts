@@ -203,3 +203,76 @@ export function verifySubjectToken(
 
   return payload;
 }
+
+export function generateWebhookSigningSecret(): { plaintextSecret: string; prefix: string } {
+  const rand = crypto.randomBytes(24).toString('base64url');
+  const plaintextSecret = `whsec_${rand}`;
+  return { plaintextSecret, prefix: plaintextSecret.slice(0, 14) };
+}
+
+export function encryptWebhookSecret(organizationId: string, plaintextSecret: string): string {
+  const key = deriveTenantHmacKey(organizationId);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plaintextSecret, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${enc.toString('base64url')}`;
+}
+
+export function decryptWebhookSecret(organizationId: string, encrypted: string): string {
+  const parts = encrypted.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed encrypted webhook secret.');
+  }
+  const [ivB64, tagB64, encB64] = parts;
+  const key = deriveTenantHmacKey(organizationId);
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    key,
+    Buffer.from(ivB64, 'base64url'),
+  );
+  decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+  const dec = Buffer.concat([
+    decipher.update(Buffer.from(encB64, 'base64url')),
+    decipher.final(),
+  ]);
+  return dec.toString('utf8');
+}
+
+export function signWebhookPayload(secret: string, timestamp: string, rawBody: string): string {
+  const mac = crypto
+    .createHmac('sha256', secret)
+    .update(`${timestamp}.${rawBody}`, 'utf8')
+    .digest('hex');
+  return `v1=${mac}`;
+}
+
+export function verifyWebhookSignature(params: {
+  secret: string;
+  timestamp: string | undefined;
+  rawBody: string;
+  signatureHeader: string | undefined;
+  maxAgeSeconds?: number;
+  nowSeconds?: number;
+}): { ok: boolean; reason?: string } {
+  if (!params.timestamp || !params.signatureHeader) {
+    return { ok: false, reason: 'Missing X-Consent-Timestamp or X-Consent-Signature header.' };
+  }
+  const ts = Number(params.timestamp);
+  if (!Number.isFinite(ts)) {
+    return { ok: false, reason: 'Invalid X-Consent-Timestamp header.' };
+  }
+  const nowSec = params.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const maxAge = params.maxAgeSeconds ?? 300;
+  if (Math.abs(nowSec - ts) > maxAge) {
+    return { ok: false, reason: `Webhook timestamp outside ${maxAge}s replay window.` };
+  }
+
+  const expected = signWebhookPayload(params.secret, String(params.timestamp), params.rawBody);
+  const sigBuf = Buffer.from(params.signatureHeader, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { ok: false, reason: 'Invalid webhook HMAC signature.' };
+  }
+  return { ok: true };
+}

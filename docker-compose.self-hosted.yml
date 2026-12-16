@@ -42,28 +42,50 @@ services:
       - -c
       - |
         set -e
+        node -e '
+          const { PrismaClient } = require("@prisma/client");
+          const appPwd = process.env.OMNIGRC_APP_PASSWORD;
+          const consentPwd = process.env.OMNIGRC_CONSENT_APP_PASSWORD;
+          if (!appPwd) { console.error("OMNIGRC_APP_PASSWORD is required"); process.exit(1); }
+          if (!consentPwd) { console.error("OMNIGRC_CONSENT_APP_PASSWORD is required"); process.exit(1); }
+          const safeConsent = consentPwd.replace(/\x27/g, "\x27\x27");
+          (async () => {
+            const p = new PrismaClient({ datasources: { db: { url: process.env.DIRECT_URL } } });
+            const existing = await p.$$queryRawUnsafe("SELECT 1 FROM pg_roles WHERE rolname = \x27omnigrc_consent_app\x27");
+            if (existing.length === 0) {
+              await p.$$executeRawUnsafe("CREATE ROLE omnigrc_consent_app NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE LOGIN PASSWORD \x27" + safeConsent + "\x27");
+            } else {
+              await p.$$executeRawUnsafe("ALTER ROLE omnigrc_consent_app NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE LOGIN PASSWORD \x27" + safeConsent + "\x27");
+            }
+            await p.$$disconnect();
+            console.log("omnigrc_consent_app role ensured before migrations.");
+          })().catch(e => { console.error(e); process.exit(1); });
+        '
         npx prisma migrate deploy --schema=/app/apps/api/prisma/schema.prisma
-        if [ -z "$CONSENT_DATABASE_URL" ]; then
-          export CONSENT_DATABASE_URL="$(echo "$DIRECT_URL" | sed 's/schema=public/schema=consent/')"
+        if [ -z "$$CONSENT_DATABASE_URL" ]; then
+          export CONSENT_DATABASE_URL="$$(echo "$$DIRECT_URL" | sed 's/schema=public/schema=consent/')"
         fi
         npx prisma migrate deploy --schema=/app/apps/api/prisma/consent/schema.prisma
         node -e '
           const { PrismaClient } = require("@prisma/client");
           const pwd = process.env.OMNIGRC_APP_PASSWORD;
-          if (!pwd) { console.error("OMNIGRC_APP_PASSWORD is required"); process.exit(1); }
           const safe = pwd.replace(/\x27/g, "\x27\x27");
           (async () => {
             const p = new PrismaClient({ datasources: { db: { url: process.env.DIRECT_URL } } });
             await p.$$executeRawUnsafe("ALTER ROLE omnigrc_app WITH LOGIN PASSWORD \x27" + safe + "\x27");
+            const roles = await p.$$queryRawUnsafe(
+              "SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname IN (\x27omnigrc_app\x27, \x27omnigrc_consent_app\x27) ORDER BY rolname"
+            );
             await p.$$disconnect();
-            console.log("omnigrc_app LOGIN password configured.");
+            console.log("ROLE_CHECK:", JSON.stringify(roles));
           })().catch(e => { console.error(e); process.exit(1); });
         '
     environment:
       DATABASE_URL: ${DIRECT_URL:?DIRECT_URL is required}
       DIRECT_URL: ${DIRECT_URL:?DIRECT_URL is required}
-      CONSENT_DATABASE_URL: ${CONSENT_DIRECT_URL:-${CONSENT_DATABASE_URL:-}}
+      CONSENT_DATABASE_URL: ${CONSENT_DIRECT_URL:-}
       OMNIGRC_APP_PASSWORD: ${OMNIGRC_APP_PASSWORD:?OMNIGRC_APP_PASSWORD is required}
+      OMNIGRC_CONSENT_APP_PASSWORD: ${OMNIGRC_CONSENT_APP_PASSWORD:?OMNIGRC_CONSENT_APP_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy

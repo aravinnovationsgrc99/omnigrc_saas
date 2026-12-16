@@ -50,8 +50,9 @@ COPY --from=prod-builder /app/apps/api/src/document-intelligence/pdf-parser.work
 COPY --from=prod-builder /app/apps/api/prisma ./apps/api/prisma
 COPY --from=prod-builder /app/apps/api/docker-entrypoint.sh ./apps/api/docker-entrypoint.sh
 
-# Copy production node_modules
+# Copy production node_modules and generated secondary Consent Prisma client
 COPY --from=prod-builder /app/node_modules ./node_modules
+COPY --from=builder /app/apps/node_modules/@prisma/consent-client ./node_modules/@prisma/consent-client
 
 RUN chmod +x /app/apps/api/docker-entrypoint.sh && mkdir -p /app/uploads/evidence && chown -R node:node /app/uploads
 

@@ -43,6 +43,31 @@ enum ConsentApiKeyStatus {
   REVOKED
 }
 
+enum IntegrationType {
+  WEBHOOK
+  PULL
+}
+
+enum IntegrationStatus {
+  ACTIVE
+  PAUSED
+  DISABLED
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  ACKNOWLEDGED
+  FAILED
+  DEAD_LETTERED
+}
+
+enum AckStatus {
+  APPLIED
+  NOT_APPLICABLE
+  FAILED
+}
+
 model Purpose {
   id                 String        @id @default(uuid())
   organizationId     String
@@ -206,4 +231,105 @@ model ConsentTokenNonce {
   @@unique([organizationId, nonce])
   @@index([expiresAt])
   @@map("consent_token_nonces")
+}
+
+model ConsentIntegration {
+  id                     String            @id @default(uuid())
+  organizationId         String
+  name                   String
+  type                   IntegrationType
+  endpointUrl            String?
+  signingSecretPrefix    String
+  signingSecretEncrypted String
+  subscribedPurposes     String[]
+  subscribedEvents       String[]
+  slaHours               Int               @default(24)
+  status                 IntegrationStatus @default(ACTIVE)
+  createdById            String?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  deliveries       ConsentDelivery[]
+  acknowledgements ConsentAcknowledgement[]
+
+  @@index([organizationId, status])
+  @@map("consent_integrations")
+}
+
+model ConsentOutboxEvent {
+  id             String   @id @default(uuid())
+  organizationId String
+  cursor         Int      @default(autoincrement())
+  eventType      String
+  consentEventId String?
+  subjectId      String?
+  subjectRef     String?
+  subjectSeq     Int?
+  purposeCode    String?
+  action         String?
+  noticeVersion  Int
+  occurredAt     DateTime
+  payload        Json
+  createdAt      DateTime @default(now())
+
+  deliveries ConsentDelivery[]
+
+  @@unique([cursor])
+  @@index([organizationId, cursor])
+  @@index([organizationId, subjectId, subjectSeq])
+  @@map("consent_outbox_events")
+}
+
+model ConsentDelivery {
+  id                    String         @id @default(uuid())
+  organizationId        String
+  integrationId         String
+  outboxEventId         String
+  subjectId             String?
+  subjectSeq            Int?
+  eventType             String
+  status                DeliveryStatus @default(PENDING)
+  attempts              Int            @default(0)
+  maxAttempts           Int            @default(5)
+  lastStatusCode        Int?
+  lastError             String?
+  nextAttemptAt         DateTime       @default(now())
+  deliveredAt           DateTime?
+  acknowledgedAt        DateTime?
+  ackStatus             AckStatus?
+  slaDueAt              DateTime?
+  slaTaskId             String?
+  slaRiskId             String?
+  processorTasksCreated Boolean        @default(false)
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  integration      ConsentIntegration       @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  outboxEvent      ConsentOutboxEvent       @relation(fields: [outboxEventId], references: [id], onDelete: Cascade)
+  acknowledgements ConsentAcknowledgement[]
+
+  @@unique([integrationId, outboxEventId])
+  @@index([organizationId, status, nextAttemptAt])
+  @@index([organizationId, integrationId, subjectId, subjectSeq])
+  @@index([organizationId, slaDueAt])
+  @@map("consent_deliveries")
+}
+
+model ConsentAcknowledgement {
+  id             String    @id @default(uuid())
+  organizationId String
+  deliveryId     String
+  integrationId  String
+  outboxEventId  String
+  status         AckStatus
+  reason         String?
+  appliedAt      DateTime
+  receivedAt     DateTime  @default(now())
+
+  delivery    ConsentDelivery    @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  integration ConsentIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, outboxEventId])
+  @@index([organizationId, deliveryId, receivedAt])
+  @@map("consent_acknowledgements")
 }

@@ -319,3 +319,102 @@ export class CaptureConsentDto {
   @IsString({ each: true })
   identifierHashes?: string[];
 }
+
+export enum IntegrationTypeDto {
+  WEBHOOK = 'WEBHOOK',
+  PULL = 'PULL',
+}
+
+export enum IntegrationStatusDto {
+  ACTIVE = 'ACTIVE',
+  PAUSED = 'PAUSED',
+  DISABLED = 'DISABLED',
+}
+
+export enum AckStatusDto {
+  APPLIED = 'APPLIED',
+  NOT_APPLICABLE = 'NOT_APPLICABLE',
+  FAILED = 'FAILED',
+}
+
+export class CreateConsentIntegrationDto {
+  @IsString()
+  name: string;
+
+  @IsEnum(IntegrationTypeDto)
+  type: IntegrationTypeDto;
+
+  @IsOptional()
+  @IsString()
+  endpointUrl?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  subscribedPurposes?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  subscribedEvents?: string[];
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  slaHours: number;
+
+  @IsOptional()
+  @IsEnum(IntegrationStatusDto)
+  status?: IntegrationStatusDto;
+}
+
+export class UpdateConsentIntegrationDto {
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsEnum(IntegrationTypeDto)
+  type?: IntegrationTypeDto;
+
+  @IsOptional()
+  @IsString()
+  endpointUrl?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  subscribedPurposes?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  subscribedEvents?: string[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  slaHours?: number;
+
+  @IsOptional()
+  @IsEnum(IntegrationStatusDto)
+  status?: IntegrationStatusDto;
+}
+
+export class AckConsentEventDto {
+  @IsOptional()
+  @IsString()
+  integrationId?: string;
+
+  @IsEnum(AckStatusDto)
+  status: AckStatusDto;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+
+  @IsOptional()
+  @IsDateString()
+  appliedAt?: string;
+}

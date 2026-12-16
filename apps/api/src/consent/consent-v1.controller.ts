@@ -17,6 +17,7 @@ import {
 import { Response } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ConsentService } from './consent.service';
+import { ConsentIntegrationsService } from './consent-integrations.service';
 import { ConsentPrismaService } from './consent-prisma.service';
 import {
   ConsentApiKeyGuard,
@@ -31,6 +32,7 @@ import {
   CheckConsentDto,
   MintSubjectTokenDto,
   CaptureConsentDto,
+  AckConsentEventDto,
 } from './dto/consent.dto';
 
 @Controller('v1/consent')
@@ -40,6 +42,7 @@ import {
 export class ConsentV1Controller {
   constructor(
     private readonly consentService: ConsentService,
+    private readonly integrationsService: ConsentIntegrationsService,
     private readonly consentPrisma: ConsentPrismaService,
     private readonly effectiveResolver: EffectiveServiceStateResolver,
   ) {}
@@ -102,6 +105,35 @@ export class ConsentV1Controller {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     return res.send(csv);
+  }
+
+  @Post('events/:id/ack')
+  @RequireConsentKeyType('SECRET')
+  async acknowledgeEvent(
+    @Req() req: any,
+    @Param('id') eventId: string,
+    @Body() dto: AckConsentEventDto,
+  ) {
+    return this.integrationsService.acknowledgeEvent(
+      req.consentApiKey.organizationId,
+      req.user.userId,
+      eventId,
+      dto,
+    );
+  }
+
+  @Get('changes')
+  @RequireConsentKeyType('SECRET')
+  async pullChanges(
+    @Req() req: any,
+    @Query('since') since?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.integrationsService.pullChanges(
+      req.consentApiKey.organizationId,
+      since ? Number(since) : 0,
+      limit ? Number(limit) : 50,
+    );
   }
 
   // ==========================================

@@ -20,6 +20,9 @@ import {
   Copy,
   RotateCw,
   Ban,
+  Webhook,
+  Send,
+  Activity,
 } from 'lucide-react';
 import { apiRequest, getStoredTokens, API_BASE_URL } from '@/lib/api-client';
 import { useAuth } from '@/context/auth-context';
@@ -30,7 +33,7 @@ import { InlineErrorState } from '@/components/ui/inline-error-state';
 import { StatusBadge, StatusBadgeVariant } from '@/components/ui/status-badge';
 import { SkeletonTable } from '@/components/ui/skeleton';
 
-type ConsentTab = 'purposes' | 'notices' | 'records' | 'settings';
+type ConsentTab = 'purposes' | 'notices' | 'records' | 'integrations' | 'deliveries' | 'settings';
 
 interface PurposeItem {
   id: string;
@@ -119,6 +122,7 @@ export function ConsentView() {
   const { user, capabilities } = useAuth();
   const { showToast } = useToast();
   const canManage = user?.role !== Role.EXTERNAL_AUDITOR;
+  const isAdmin = user?.role === Role.ADMIN || user?.role === Role.MSSP_ADMIN;
 
   const [tab, setTab] = useState<ConsentTab>('purposes');
   const [loading, setLoading] = useState(true);
@@ -180,25 +184,62 @@ export function ConsentView() {
   const [kRateLimit, setKRateLimit] = useState(120);
   const [revealedPlaintextKey, setRevealedPlaintextKey] = useState<string | null>(null);
 
-  const loadAll = useCallback(async (searchQuery?: string) => {
+  // Integrations & Deliveries state (Phase 3)
+  const [integrations, setIntegrations] = useState<any[]>([]);
+  const [deliveries, setDeliveries] = useState<any[]>([]);
+  const [deliveryCounts, setDeliveryCounts] = useState<{
+    pending: number;
+    delivered: number;
+    acknowledged: number;
+    failed: number;
+    deadLettered: number;
+    overdue: number;
+  } | null>(null);
+  const [deliveryFilter, setDeliveryFilter] = useState<string>('all');
+  const [selectedDelivery, setSelectedDelivery] = useState<any | null>(null);
+  const [integrationModalOpen, setIntegrationModalOpen] = useState(false);
+  const [editingIntegration, setEditingIntegration] = useState<any | null>(null);
+  const [iName, setIName] = useState('');
+  const [iType, setIType] = useState<'WEBHOOK' | 'PULL'>('WEBHOOK');
+  const [iEndpoint, setIEndpoint] = useState('');
+  const [iPurposes, setIPurposes] = useState('');
+  const [iEvents, setIEvents] = useState<string[]>([
+    'consent.granted',
+    'consent.withdrawn',
+    'consent.expired',
+    'notice.updated',
+  ]);
+  const [iSlaHours, setISlaHours] = useState(24);
+  const [iStatus, setIStatus] = useState<'ACTIVE' | 'PAUSED' | 'DISABLED'>('ACTIVE');
+  const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null);
+
+  const loadAll = useCallback(async (searchQuery?: string, delivFilter?: string) => {
     setLoading(true);
     setError(null);
     try {
       const qs = searchQuery && searchQuery.trim()
         ? `?search=${encodeURIComponent(searchQuery.trim())}`
         : '';
-      const [pList, nList, sList, kList, oStat] = await Promise.all([
+      const fParam = delivFilter && delivFilter !== 'all' ? `?filter=${encodeURIComponent(delivFilter)}` : '';
+      const [pList, nList, sList, kList, oStat, intList, delRes] = await Promise.all([
         apiRequest<PurposeItem[]>('/consent/purposes'),
         apiRequest<NoticeItem[]>('/consent/notices'),
         apiRequest<SubjectSummary[]>(`/consent/subjects${qs}`),
         apiRequest<any[]>('/consent/api-keys').catch(() => []),
         apiRequest<{ pending: number; sent: number; failed: number }>('/consent/outbox/status').catch(() => null),
+        apiRequest<any[]>('/consent/integrations').catch(() => []),
+        apiRequest<{ counts: any; items: any[] }>(`/consent/deliveries${fParam}`).catch(() => null),
       ]);
       setPurposes(Array.isArray(pList) ? pList : []);
       setNotices(Array.isArray(nList) ? nList : []);
       setSubjects(Array.isArray(sList) ? sList : []);
       setApiKeys(Array.isArray(kList) ? kList : []);
       setOutboxStatus(oStat);
+      setIntegrations(Array.isArray(intList) ? intList : []);
+      if (delRes) {
+        setDeliveryCounts(delRes.counts || null);
+        setDeliveries(Array.isArray(delRes.items) ? delRes.items : []);
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to load Consent Management data.');
     } finally {
@@ -445,6 +486,140 @@ export function ConsentView() {
     }
   };
 
+  const openCreateIntegration = () => {
+    setEditingIntegration(null);
+    setIName('');
+    setIType('WEBHOOK');
+    setIEndpoint('');
+    setIPurposes('');
+    setIEvents(['consent.granted', 'consent.withdrawn', 'consent.expired', 'notice.updated']);
+    setISlaHours(24);
+    setIStatus('ACTIVE');
+    setIntegrationModalOpen(true);
+  };
+
+  const openEditIntegration = (item: any) => {
+    setEditingIntegration(item);
+    setIName(item.name);
+    setIType(item.type);
+    setIEndpoint(item.endpointUrl || '');
+    setIPurposes((item.subscribedPurposes || []).join(', '));
+    setIEvents(item.subscribedEvents || []);
+    setISlaHours(item.slaHours || 24);
+    setIStatus(item.status || 'ACTIVE');
+    setIntegrationModalOpen(true);
+  };
+
+  const handleSaveIntegration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const subscribedPurposes = iPurposes
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const body = {
+        name: iName,
+        type: iType,
+        endpointUrl: iType === 'WEBHOOK' ? iEndpoint.trim() : undefined,
+        subscribedPurposes,
+        subscribedEvents: iEvents,
+        slaHours: Number(iSlaHours) || 24,
+        status: iStatus,
+      };
+      if (editingIntegration) {
+        await apiRequest(`/consent/integrations/${editingIntegration.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+        showToast('Integration updated.', 'success');
+      } else {
+        const res = await apiRequest<{ integration: any; plaintextSecret: string }>(
+          '/consent/integrations',
+          { method: 'POST', body: JSON.stringify(body) },
+        );
+        setRevealedWebhookSecret(res.plaintextSecret);
+        showToast('Integration registered. Copy signing secret now — shown once.', 'success');
+      }
+      setIntegrationModalOpen(false);
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save integration.', 'error');
+    }
+  };
+
+  const handleRotateIntegrationSecret = async (id: string) => {
+    try {
+      const res = await apiRequest<{ integration: any; plaintextSecret: string }>(
+        `/consent/integrations/${id}/rotate-secret`,
+        { method: 'POST' },
+      );
+      setRevealedWebhookSecret(res.plaintextSecret);
+      showToast('Signing secret rotated. Save the new secret now.', 'success');
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to rotate secret.', 'error');
+    }
+  };
+
+  const handleTestSendIntegration = async (id: string) => {
+    try {
+      const res = await apiRequest<{ ok: boolean; statusCode: number | null; latencyMs: number; error?: string }>(
+        `/consent/integrations/${id}/test`,
+        { method: 'POST' },
+      );
+      if (res.ok) {
+        showToast(`Test webhook succeeded (HTTP ${res.statusCode} in ${res.latencyMs}ms).`, 'success');
+      } else {
+        showToast(`Test webhook failed: ${res.error || `HTTP ${res.statusCode}`}`, 'error');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Test-send failed.', 'error');
+    }
+  };
+
+  const handleDeleteIntegration = async (id: string) => {
+    try {
+      await apiRequest(`/consent/integrations/${id}`, { method: 'DELETE' });
+      showToast('Integration removed.', 'success');
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to delete integration.', 'error');
+    }
+  };
+
+  const openDeliveryDetail = async (id: string) => {
+    try {
+      const detail = await apiRequest<any>(`/consent/deliveries/${id}`);
+      setSelectedDelivery(detail);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to load delivery detail.', 'error');
+    }
+  };
+
+  const handleReplayDelivery = async (id: string) => {
+    try {
+      const updated = await apiRequest<any>(`/consent/deliveries/${id}/replay`, { method: 'POST' });
+      setSelectedDelivery(updated);
+      showToast(`Delivery replay triggered (status: ${updated.status}).`, 'success');
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Replay failed.', 'error');
+    }
+  };
+
+  const handleDispatchNow = async () => {
+    try {
+      const res = await apiRequest<any>('/consent/integrations/dispatch', { method: 'POST' });
+      showToast(
+        `Dispatch cycle: ${res.delivered} delivered, ${res.failed} retrying, ${res.deadLettered} dead-lettered.`,
+        'success',
+      );
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Dispatch failed.', 'error');
+    }
+  };
+
   const openCreatePurpose = () => {
     setEditingPurpose(null);
     setPCode('');
@@ -517,16 +692,38 @@ export function ConsentView() {
               <Plus size={14} /> Record Event
             </button>
           )}
+          {isAdmin && tab === 'integrations' && (
+            <button
+              className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1.5"
+              onClick={openCreateIntegration}
+            >
+              <Plus size={14} /> New Integration
+            </button>
+          )}
+          {canManage && tab === 'deliveries' && (
+            <button
+              className="omni-btn-secondary text-xs px-3 py-2 flex items-center gap-1.5"
+              onClick={handleDispatchNow}
+            >
+              <Send size={14} /> Dispatch Pending
+            </button>
+          )}
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-slate-200">
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto">
         {(
           [
             { key: 'purposes', label: `Purposes (${purposes.length})`, icon: ShieldCheck },
             { key: 'notices', label: `Notices (${notices.length})`, icon: FileText },
             { key: 'records', label: `Records (${subjects.length})`, icon: History },
+            { key: 'integrations', label: `Integrations (${integrations.length})`, icon: Webhook },
+            {
+              key: 'deliveries',
+              label: `Deliveries (${(deliveryCounts?.pending ?? 0) + (deliveryCounts?.delivered ?? 0) + (deliveryCounts?.acknowledged ?? 0) + (deliveryCounts?.failed ?? 0)})`,
+              icon: Activity,
+            },
             { key: 'settings', label: 'Settings', icon: Settings },
           ] as const
         ).map((t) => {
@@ -755,7 +952,298 @@ export function ConsentView() {
         </div>
       )}
 
-      {/* TAB 4: SETTINGS */}
+      {/* TAB 4: INTEGRATIONS */}
+      {!loading && !error && tab === 'integrations' && (
+        <div className="space-y-4">
+          <p className="text-xs text-slate-600">
+            Configure downstream systems subscribed to minimal consent events (no PII) with SSRF-protected HTTPS delivery, signing secrets, and acknowledgement SLAs.
+          </p>
+
+          {revealedWebhookSecret && (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-amber-900">
+                  Save This Webhook Signing Secret Now — Shown Once Only
+                </div>
+                <button
+                  type="button"
+                  className="text-amber-800 hover:text-amber-950 text-xs font-semibold"
+                  onClick={() => setRevealedWebhookSecret(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 bg-white px-3 py-2 rounded border border-amber-200 text-xs font-mono text-slate-900 break-all">
+                  {revealedWebhookSecret}
+                </code>
+                <button
+                  type="button"
+                  className="omni-btn-secondary text-xs px-3 py-2 flex items-center gap-1"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(revealedWebhookSecret);
+                    showToast('Copied signing secret to clipboard.', 'success');
+                  }}
+                >
+                  <Copy size={13} /> Copy
+                </button>
+              </div>
+            </div>
+          )}
+
+          {integrations.length === 0 ? (
+            <EmptyState
+              icon={Webhook}
+              title="No downstream integrations registered"
+              description="Next step: register a WEBHOOK endpoint or PULL consumer so downstream systems receive signed consent updates and acknowledge withdrawals within SLA."
+              actionLabel={isAdmin ? 'Register First Integration' : undefined}
+              onAction={isAdmin ? openCreateIntegration : undefined}
+            />
+          ) : (
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">System</th>
+                    <th className="py-3 px-4">Type</th>
+                    <th className="py-3 px-4">Endpoint / Secret Prefix</th>
+                    <th className="py-3 px-4">Subscriptions</th>
+                    <th className="py-3 px-4">SLA</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {integrations.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4 font-semibold text-slate-900">{item.name}</td>
+                      <td className="py-3 px-4 font-mono text-slate-700">{item.type}</td>
+                      <td className="py-3 px-4">
+                        <div className="font-mono text-[11px] text-slate-700 truncate max-w-[260px]">
+                          {item.endpointUrl || 'Pull API (/v1/consent/changes)'}
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-400">
+                          secret: {item.signingSecretPrefix}...
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-slate-600">
+                        <div>Purposes: {item.subscribedPurposes?.length ? item.subscribedPurposes.join(', ') : 'All (*)'}</div>
+                        <div className="text-[11px] text-slate-400">{(item.subscribedEvents || []).join(', ')}</div>
+                      </td>
+                      <td className="py-3 px-4 text-slate-700">{item.slaHours}h</td>
+                      <td className="py-3 px-4">
+                        <StatusBadge
+                          label={item.status}
+                          variant={item.status === 'ACTIVE' ? 'teal' : item.status === 'PAUSED' ? 'amber' : 'slate'}
+                        />
+                      </td>
+                      <td className="py-3 px-4 text-right space-x-1.5">
+                        {canManage && item.type === 'WEBHOOK' && (
+                          <button
+                            className="omni-btn-secondary text-[11px] px-2 py-1"
+                            onClick={() => handleTestSendIntegration(item.id)}
+                          >
+                            Test Send
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <>
+                            <button
+                              className="omni-btn-secondary text-[11px] px-2 py-1"
+                              onClick={() => openEditIntegration(item)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="omni-btn-secondary text-[11px] px-2 py-1"
+                              onClick={() => handleRotateIntegrationSecret(item.id)}
+                            >
+                              Rotate
+                            </button>
+                            <button
+                              className="text-rose-700 hover:text-rose-900 p-1"
+                              title="Delete integration"
+                              onClick={() => handleDeleteIntegration(item.id)}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: DELIVERIES */}
+      {!loading && !error && tab === 'deliveries' && (
+        <div className="space-y-4">
+          <p className="text-xs text-slate-600">
+            Track per-subject ordered webhook deliveries, 2xx receipts, client acknowledgements (<code>APPLIED</code> / <code>NOT_APPLICABLE</code> / <code>FAILED</code>), SLA breaches, and manual replays.
+          </p>
+
+          {/* Counts Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {[
+              { label: 'Pending', value: deliveryCounts?.pending ?? 0, filterKey: 'pending' },
+              { label: 'Delivered (Unacked)', value: deliveryCounts?.delivered ?? 0, filterKey: 'delivered' },
+              { label: 'Acknowledged', value: deliveryCounts?.acknowledged ?? 0, filterKey: 'acknowledged' },
+              { label: 'Failed / Dead-Lettered', value: deliveryCounts?.failed ?? 0, filterKey: 'failed' },
+              { label: 'Overdue SLA', value: deliveryCounts?.overdue ?? 0, filterKey: 'overdue' },
+            ].map((card) => (
+              <button
+                key={card.filterKey}
+                type="button"
+                onClick={() => {
+                  const next = deliveryFilter === card.filterKey ? 'all' : card.filterKey;
+                  setDeliveryFilter(next);
+                  loadAll(subjectSearch, next);
+                }}
+                className={`text-left p-3.5 rounded-xl border transition-colors ${
+                  deliveryFilter === card.filterKey
+                    ? 'bg-teal-50 border-teal-600'
+                    : 'bg-white border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  {card.label}
+                </div>
+                <div className="text-xl font-bold text-slate-900 mt-1">{card.value}</div>
+              </button>
+            ))}
+          </div>
+
+          {/* Filter Chips */}
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { key: 'all', label: 'All' },
+              { key: 'pending', label: 'Pending' },
+              { key: 'delivered', label: 'Delivered' },
+              { key: 'acknowledged', label: 'Acknowledged' },
+              { key: 'failed', label: 'Failed' },
+              { key: 'overdue', label: 'Overdue' },
+            ].map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => {
+                  setDeliveryFilter(f.key);
+                  loadAll(subjectSearch, f.key);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                  deliveryFilter === f.key
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {deliveries.length === 0 ? (
+            <EmptyState
+              icon={Activity}
+              title="No consent deliveries match this filter"
+              description="Next step: record or withdraw a consent event with an active integration subscribed to that purpose, or clear the status filter."
+              actionLabel={deliveryFilter !== 'all' ? 'Show All Deliveries' : undefined}
+              onAction={
+                deliveryFilter !== 'all'
+                  ? () => {
+                      setDeliveryFilter('all');
+                      loadAll(subjectSearch, 'all');
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Event / Seq</th>
+                    <th className="py-3 px-4">Integration</th>
+                    <th className="py-3 px-4">Subject / Purpose</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Attempts / HTTP</th>
+                    <th className="py-3 px-4">SLA</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {deliveries.map((d) => {
+                    const isOverdue =
+                      d.slaDueAt && new Date(d.slaDueAt).getTime() < Date.now() && d.status !== 'ACKNOWLEDGED';
+                    return (
+                      <tr key={d.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4">
+                          <div className="font-mono font-semibold text-slate-900">{d.eventType}</div>
+                          <div className="font-mono text-[10px] text-slate-500">
+                            seq {d.subjectSeq ?? '-'} · {d.outboxEventId.slice(0, 8)}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-medium text-slate-800">{d.integration?.name}</td>
+                        <td className="py-3 px-4">
+                          <div className="font-mono text-slate-800">{d.outboxEvent?.subjectRef || 'NOTICE'}</div>
+                          <div className="text-[11px] text-slate-500">{d.outboxEvent?.purposeCode || '-'}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusBadge
+                            label={d.status}
+                            variant={
+                              d.status === 'ACKNOWLEDGED'
+                                ? 'teal'
+                                : d.status === 'DELIVERED'
+                                  ? 'slate'
+                                  : d.status === 'PENDING'
+                                    ? 'amber'
+                                    : 'rose'
+                            }
+                          />
+                        </td>
+                        <td className="py-3 px-4 font-mono text-slate-700">
+                          {d.attempts}/{d.maxAttempts} · {d.lastStatusCode || '-'}
+                        </td>
+                        <td className="py-3 px-4">
+                          {d.slaDueAt ? (
+                            <span className={isOverdue ? 'text-rose-700 font-semibold' : 'text-slate-600'}>
+                              {isOverdue ? 'OVERDUE' : 'Within SLA'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">N/A</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right space-x-1.5">
+                          <button
+                            className="omni-btn-secondary text-[11px] px-2.5 py-1"
+                            onClick={() => openDeliveryDetail(d.id)}
+                          >
+                            Details
+                          </button>
+                          {canManage && (
+                            <button
+                              className="omni-btn-secondary text-[11px] px-2.5 py-1"
+                              onClick={() => handleReplayDelivery(d.id)}
+                            >
+                              Replay
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: SETTINGS */}
       {!loading && !error && tab === 'settings' && (
         <div className="space-y-5">
           {revealedPlaintextKey && (
@@ -1174,6 +1662,208 @@ export function ConsentView() {
               <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Append Event</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Integration Create/Edit Modal */}
+      {integrationModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={handleSaveIntegration} className="bg-white rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                {editingIntegration ? 'Edit Integration' : 'Register Consent Integration'}
+              </h3>
+              <button type="button" onClick={() => setIntegrationModalOpen(false)}><X size={18} /></button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">System Name</label>
+              <input
+                required
+                value={iName}
+                onChange={(e) => setIName(e.target.value)}
+                placeholder="Aravind Hospital EHR"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Type</label>
+                <select
+                  value={iType}
+                  onChange={(e) => setIType(e.target.value as any)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                >
+                  <option value="WEBHOOK">WEBHOOK</option>
+                  <option value="PULL">PULL</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Ack SLA (Hours)</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={iSlaHours}
+                  onChange={(e) => setISlaHours(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
+                <select
+                  value={iStatus}
+                  onChange={(e) => setIStatus(e.target.value as any)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                >
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="PAUSED">PAUSED</option>
+                  <option value="DISABLED">DISABLED</option>
+                </select>
+              </div>
+            </div>
+            {iType === 'WEBHOOK' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  HTTPS Webhook Endpoint
+                </label>
+                <input
+                  required
+                  value={iEndpoint}
+                  onChange={(e) => setIEndpoint(e.target.value)}
+                  placeholder="https://hospital.example.com/webhook/consent"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Subscribed Purpose Codes (comma-separated, blank = all)
+              </label>
+              <input
+                value={iPurposes}
+                onChange={(e) => setIPurposes(e.target.value)}
+                placeholder="CLINICAL_RESEARCH, MARKETING_OUTREACH"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Subscribed Event Types</label>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                {['consent.granted', 'consent.withdrawn', 'consent.expired', 'notice.updated'].map((evType) => (
+                  <label key={evType} className="flex items-center gap-2 text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={iEvents.includes(evType)}
+                      onChange={(e) => {
+                        setIEvents((prev) =>
+                          e.target.checked ? [...prev, evType] : prev.filter((x) => x !== evType),
+                        );
+                      }}
+                    />
+                    <span className="font-mono">{evType}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setIntegrationModalOpen(false)}>Cancel</button>
+              <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Save Integration</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delivery Detail Drawer */}
+      {selectedDelivery && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
+          <div className="bg-white w-full max-w-xl h-full overflow-y-auto p-6 space-y-5 shadow-2xl">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Delivery Detail · {selectedDelivery.eventType}
+                </h3>
+                <p className="text-xs text-slate-500 font-mono mt-0.5">
+                  Event {selectedDelivery.outboxEventId} · {selectedDelivery.integration?.name}
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedDelivery(null)}><X size={18} /></button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <div><span className="text-slate-500">Status:</span> <strong>{selectedDelivery.status}</strong></div>
+              <div><span className="text-slate-500">Attempts:</span> <strong>{selectedDelivery.attempts}/{selectedDelivery.maxAttempts}</strong></div>
+              <div><span className="text-slate-500">Last HTTP Code:</span> <strong>{selectedDelivery.lastStatusCode ?? 'None'}</strong></div>
+              <div><span className="text-slate-500">Ack Status:</span> <strong>{selectedDelivery.ackStatus || 'Unacknowledged'}</strong></div>
+              {selectedDelivery.slaDueAt && (
+                <div className="col-span-2">
+                  <span className="text-slate-500">SLA Due:</span>{' '}
+                  <strong>{new Date(selectedDelivery.slaDueAt).toLocaleString()}</strong>
+                </div>
+              )}
+              {selectedDelivery.slaTaskId && (
+                <div className="col-span-2 font-mono text-[11px] text-amber-800">
+                  SLA Compliance Task ID: {selectedDelivery.slaTaskId}
+                </div>
+              )}
+              {selectedDelivery.slaRiskId && (
+                <div className="col-span-2 font-mono text-[11px] text-rose-800">
+                  2x SLA Risk ID: {selectedDelivery.slaRiskId}
+                </div>
+              )}
+              {selectedDelivery.lastError && (
+                <div className="col-span-2 text-rose-700 font-mono text-[11px] break-all">
+                  Last Error: {selectedDelivery.lastError}
+                </div>
+              )}
+            </div>
+
+            {canManage && (
+              <div>
+                <button
+                  type="button"
+                  className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1.5"
+                  onClick={() => handleReplayDelivery(selectedDelivery.id)}
+                >
+                  <RefreshCw size={13} /> Replay Delivery
+                </button>
+              </div>
+            )}
+
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                Minimal Event Payload (Zero PII)
+              </h4>
+              <pre className="bg-slate-900 text-slate-100 p-3 rounded-lg text-[11px] overflow-x-auto">
+                {JSON.stringify(selectedDelivery.outboxEvent?.payload || {}, null, 2)}
+              </pre>
+            </div>
+
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                Append-Only Acknowledgement Receipts ({selectedDelivery.acknowledgements?.length || 0})
+              </h4>
+              {!selectedDelivery.acknowledgements || selectedDelivery.acknowledgements.length === 0 ? (
+                <p className="text-xs text-slate-500">No client acknowledgement receipts recorded yet.</p>
+              ) : (
+                <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 text-xs">
+                  {selectedDelivery.acknowledgements.map((ack: any) => (
+                    <div key={ack.id} className="p-3 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <StatusBadge
+                          label={ack.status}
+                          variant={ack.status === 'APPLIED' ? 'teal' : ack.status === 'NOT_APPLICABLE' ? 'slate' : 'rose'}
+                        />
+                        <span className="text-[11px] text-slate-500">
+                          applied: {new Date(ack.appliedAt).toLocaleString()}
+                        </span>
+                      </div>
+                      {ack.reason && <div className="text-slate-700">{ack.reason}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

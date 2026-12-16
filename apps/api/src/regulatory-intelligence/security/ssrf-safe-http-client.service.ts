@@ -23,6 +23,12 @@ export interface SafeFetchResponse {
   finalUrl: string;
 }
 
+export interface SafeWebhookPostOptions {
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  maxSizeBytes?: number;
+}
+
 export class SsrfSecurityException extends ForbiddenException {
   constructor(message: string) {
     super(`SSRF Security Violation: ${message}`);
@@ -332,11 +338,107 @@ export class SsrfSafeHttpClientService {
   }
 
   /**
-   * Performs a single HTTP/HTTPS GET request with timeout and byte size bounding.
+   * Parses and SSRF-validates a webhook endpoint URL. Allows configured local demo host:port entries
+   * ONLY outside production when explicitly present in CONSENT_DEMO_WEBHOOK_ALLOWLIST.
+   */
+  public async validateWebhookEndpoint(
+    urlStr: string,
+    opts?: { allowLocalDemo?: boolean },
+  ): Promise<{ parsed: URL; pinnedIp: string }> {
+    let parsed: URL;
+    try {
+      parsed = new URL(urlStr);
+    } catch {
+      throw new BadRequestException(`Malformed webhook URL provided: "${urlStr}".`);
+    }
+
+    if (parsed.username || parsed.password) {
+      throw new SsrfSecurityException('URLs containing embedded user credentials are strictly prohibited.');
+    }
+
+    const demoAllowlist =
+      opts?.allowLocalDemo && process.env.NODE_ENV !== 'production'
+        ? (process.env.CONSENT_DEMO_WEBHOOK_ALLOWLIST || '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        : [];
+    const isDemoHostAllowed =
+      demoAllowlist.length > 0 && demoAllowlist.includes(parsed.host.toLowerCase());
+
+    if (isDemoHostAllowed) {
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new SsrfSecurityException(`Unsupported webhook protocol "${parsed.protocol}".`);
+      }
+      const hostname = parsed.hostname;
+      if (net.isIP(hostname)) {
+        return { parsed, pinnedIp: hostname };
+      }
+      const addrs = await dns.promises.lookup(hostname, { all: true });
+      if (!addrs || addrs.length === 0) {
+        throw new BadRequestException(`Unable to resolve host "${hostname}".`);
+      }
+      return { parsed, pinnedIp: addrs[0].address };
+    }
+
+    if (parsed.protocol !== 'https:') {
+      throw new SsrfSecurityException(`Insecure scheme "${parsed.protocol}" forbidden. HTTPS is required.`);
+    }
+
+    const pinnedIp = await this.resolveAndValidateIp(parsed.hostname);
+    return { parsed, pinnedIp };
+  }
+
+  /**
+   * Executes an SSRF-safe HTTP POST with JSON payload, socket-level IP pinning, and zero-redirect enforcement.
+   */
+  public async postJson(
+    urlStr: string,
+    bodyString: string,
+    options: SafeWebhookPostOptions = {},
+  ): Promise<SafeFetchResponse> {
+    const timeoutMs = options.timeoutMs ?? 10000;
+    const maxSizeBytes = options.maxSizeBytes ?? 1024 * 1024;
+    const { parsed, pinnedIp } = await this.validateWebhookEndpoint(urlStr, { allowLocalDemo: true });
+
+    const bodyBuf = Buffer.from(bodyString, 'utf8');
+    const response = await this.performSingleRequest(parsed, {
+      method: 'POST',
+      bodyBuffer: bodyBuf,
+      timeoutMs,
+      maxSizeBytes,
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': String(bodyBuf.length),
+        ...(options.headers || {}),
+      },
+      pinnedIp,
+    });
+
+    if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
+      const locationHeader = response.headers['location'];
+      if (locationHeader) {
+        const nextUrl = new URL(locationHeader, urlStr).toString();
+        // Validate redirect target strictly (without local demo bypass) so SSRF targets always trigger SsrfSecurityException
+        await this.validateWebhookEndpoint(nextUrl, { allowLocalDemo: false });
+      }
+      throw new SsrfSecurityException('Webhook endpoints must not respond with HTTP redirects.');
+    }
+
+    return {
+      ...response,
+      finalUrl: urlStr,
+    };
+  }
+
+  /**
+   * Performs a single HTTP/HTTPS request with timeout and byte size bounding.
    */
   private performSingleRequest(
     url: URL,
     config: {
+      method?: 'GET' | 'POST';
+      bodyBuffer?: Buffer;
       timeoutMs: number;
       maxSizeBytes: number;
       headers?: Record<string, string>;
@@ -347,11 +449,12 @@ export class SsrfSafeHttpClientService {
     return new Promise((resolve, reject) => {
       const isHttps = url.protocol === 'https:';
       const transport: any = isHttps ? https : http;
+      const method = config.method || 'GET';
 
       const requestHeaders: Record<string, string> = {
-        'User-Agent': 'OMNiGRC-RegulatoryIntelligence-Bot/1.0 (+https://omnigrc.co/bot)',
+        'User-Agent': 'OMNiGRC-ConsentWebhook/1.0 (+https://omnigrc.co/bot)',
         Host: url.host,
-        Accept: config.acceptedContentTypes?.join(', ') || '*/*',
+        Accept: config.acceptedContentTypes?.join(', ') || 'application/json, */*',
         ...(config.headers || {}),
       };
 
@@ -381,7 +484,7 @@ export class SsrfSafeHttpClientService {
         hostname: url.hostname,
         port: url.port ? parseInt(url.port, 10) : (isHttps ? 443 : 80),
         path: `${url.pathname}${url.search}`,
-        method: 'GET',
+        method,
         headers: requestHeaders,
         timeout: config.timeoutMs,
         lookup: customLookup,
@@ -452,6 +555,9 @@ export class SsrfSafeHttpClientService {
         reject(new BadRequestException(`Request failed to ${url.hostname}: ${reqErr.message}`));
       });
 
+      if (config.bodyBuffer && method === 'POST') {
+        req.write(config.bodyBuffer);
+      }
       req.end();
     });
   }

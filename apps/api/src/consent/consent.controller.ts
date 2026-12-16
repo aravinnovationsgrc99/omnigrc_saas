@@ -20,6 +20,7 @@ import { RequireCapability } from '../common/decorators/require-capability.decor
 import { RequiresActiveLicense } from '../common/decorators/requires-active-license.decorator';
 import { Role } from '@omnigrc/shared';
 import { ConsentService } from './consent.service';
+import { ConsentIntegrationsService } from './consent-integrations.service';
 import {
   CreatePurposeDto,
   UpdatePurposeDto,
@@ -27,6 +28,8 @@ import {
   UpdateNoticeDto,
   RecordConsentEventDto,
   CreateConsentApiKeyDto,
+  CreateConsentIntegrationDto,
+  UpdateConsentIntegrationDto,
 } from './dto/consent.dto';
 
 @Controller('consent')
@@ -34,7 +37,10 @@ import {
 @RequiresActiveLicense()
 @RequireCapability('CONSENT_MANAGEMENT')
 export class ConsentController {
-  constructor(private readonly consentService: ConsentService) {}
+  constructor(
+    private readonly consentService: ConsentService,
+    private readonly integrationsService: ConsentIntegrationsService,
+  ) {}
 
   // ==========================================
   // 1. PURPOSES
@@ -293,5 +299,141 @@ export class ConsentController {
       throw new BadRequestException('Organization context required.');
     }
     return this.consentService.revokeApiKey(organizationId, actorId, id);
+  }
+
+  // ==========================================
+  // 5. INTEGRATION REGISTRY & DELIVERIES (PHASE 3)
+  // ==========================================
+
+  @Get('integrations')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listIntegrations(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.listIntegrations(organizationId);
+  }
+
+  @Post('integrations')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  async createIntegration(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: CreateConsentIntegrationDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.createIntegration(organizationId, actorId, dto);
+  }
+
+  @Patch('integrations/:id')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  async updateIntegration(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateConsentIntegrationDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.updateIntegration(organizationId, actorId, id, dto);
+  }
+
+  @Post('integrations/:id/rotate-secret')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  async rotateIntegrationSecret(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.rotateIntegrationSecret(organizationId, actorId, id);
+  }
+
+  @Delete('integrations/:id')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  async deleteIntegration(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.deleteIntegration(organizationId, actorId, id);
+  }
+
+  @Post('integrations/:id/test')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async testSendIntegration(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.testSendIntegration(organizationId, actorId, id);
+  }
+
+  @Post('integrations/dispatch')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async dispatchPendingDeliveries(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.dispatchPendingDeliveries(organizationId, {
+      forceImmediate: true,
+    });
+  }
+
+  @Post('integrations/evaluate-sla')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async evaluateSlaBreaches(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.evaluateSlaBreaches(organizationId);
+  }
+
+  @Get('deliveries')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listDeliveries(
+    @CurrentUser('organizationId') organizationId: string,
+    @Query('filter') filter?: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.listDeliveries(organizationId, filter);
+  }
+
+  @Get('deliveries/:id')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async getDeliveryDetail(
+    @CurrentUser('organizationId') organizationId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.getDeliveryDetail(organizationId, id);
+  }
+
+  @Post('deliveries/:id/replay')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async replayDelivery(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.replayDelivery(organizationId, actorId, id);
   }
 }

@@ -182,8 +182,21 @@ describe('NIST Enablement E2E (Real Local Postgres)', () => {
     console.log(`[COVERAGE TIMING] ${code} (${covRes.body.summary.totalReferences} references): ${elapsedMs} ms`);
     expect(covRes.body.summary.totalReferences).toBeGreaterThanOrEqual(minClauses);
 
-    // 5. One mapping
-    const targetRef = clauses.find((r: any) => r.type !== 'DOMAINS') || clauses[0];
+    // 5. One mapping (select an unmapped non-domain clause to avoid heap-order collision with demo seed mappings)
+    const existingRefIds = new Set(
+      (
+        await TenantContext.runSystemContext(async () =>
+          prisma.controlFrameworkMapping.findMany({
+            where: { controlId: demoControlId },
+            select: { frameworkReferenceId: true },
+          }),
+        )
+      ).map((m) => m.frameworkReferenceId),
+    );
+    const targetRef =
+      clauses.find((r: any) => r.type !== 'DOMAINS' && !existingRefIds.has(r.id)) ||
+      clauses.find((r: any) => !existingRefIds.has(r.id)) ||
+      clauses[0];
     const mapping = await TenantContext.runSystemContext(async () =>
       prisma.controlFrameworkMapping.create({
         data: {
