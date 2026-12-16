@@ -419,4 +419,11 @@ describe('Phase E — End-to-End GRC Workflow & Organization Administration', ()
       expect(result.framework.code).toBe(FrameworkCode.ISO27001);
     });
   });
+
+  afterAll(async () => {
+    if (prisma && versionId) {
+      await prisma.organizationFrameworkEntitlement.deleteMany({ where: { versionId } });
+      await prisma.frameworkVersion.deleteMany({ where: { id: versionId } });
+    }
+  });
 });

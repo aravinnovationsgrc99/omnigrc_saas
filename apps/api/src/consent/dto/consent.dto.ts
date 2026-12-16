@@ -229,4 +229,93 @@ export class RecordConsentEventDto {
   @IsOptional()
   @IsObject()
   proofMetadata?: Record<string, any>;
+
+  @IsOptional()
+  @IsString()
+  proofText?: string;
+}
+
+export class CreateConsentApiKeyDto {
+  @IsString()
+  name: string;
+
+  @IsEnum(['PUBLISHABLE', 'SECRET'])
+  type: 'PUBLISHABLE' | 'SECRET';
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  allowedOrigins?: string[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rateLimitPerMin?: number;
+}
+
+export class CheckConsentDto {
+  @IsOptional()
+  @IsString()
+  subjectRef?: string;
+
+  @IsOptional()
+  @IsString()
+  purposeCode?: string;
+
+  @IsOptional()
+  @IsArray()
+  checks?: Array<{ subjectRef: string; purposeCode: string }>;
+}
+
+export class MintSubjectTokenDto {
+  @IsString()
+  subjectRef: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(30)
+  ttlSeconds?: number;
+
+  @IsOptional()
+  @IsEnum(['CAPTURE', 'PREFERENCES'])
+  scope?: 'CAPTURE' | 'PREFERENCES';
+}
+
+export class CapturePurposeItemDto {
+  @IsString()
+  code: string;
+
+  @IsEnum(ConsentActionDto)
+  action: ConsentActionDto;
+}
+
+export class CaptureConsentDto {
+  @IsString()
+  subjectToken: string;
+
+  @IsArray()
+  purposes: CapturePurposeItemDto[];
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  noticeVersion: number;
+
+  @IsString()
+  channel: string;
+
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
+
+  @IsOptional()
+  @IsString()
+  subjectLanguage?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  identifierHashes?: string[];
 }

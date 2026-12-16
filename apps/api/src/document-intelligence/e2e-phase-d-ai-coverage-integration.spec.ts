@@ -482,4 +482,13 @@ describe('Phase D — AI Document Intelligence → Framework/Control/Coverage In
       });
     });
   });
+
+  afterAll(async () => {
+    if (prisma && versionId) {
+      await prisma.controlFrameworkMapping.deleteMany({ where: { frameworkReferenceId: referenceId } });
+      await prisma.organizationFrameworkEntitlement.deleteMany({ where: { versionId } });
+      await prisma.frameworkReference.deleteMany({ where: { frameworkVersionId: versionId } });
+      await prisma.frameworkVersion.deleteMany({ where: { id: versionId } });
+    }
+  });
 });

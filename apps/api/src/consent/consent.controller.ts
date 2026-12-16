@@ -26,6 +26,7 @@ import {
   CreateNoticeDto,
   UpdateNoticeDto,
   RecordConsentEventDto,
+  CreateConsentApiKeyDto,
 } from './dto/consent.dto';
 
 @Controller('consent')
@@ -142,7 +143,7 @@ export class ConsentController {
   }
 
   // ==========================================
-  // 3. SUBJECTS & EVENTS
+  // 3. SUBJECTS, EVENTS, CHECKPOINT & OUTBOX
   // ==========================================
 
   @Get('subjects')
@@ -213,5 +214,84 @@ export class ConsentController {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     return res.send(csv);
+  }
+
+  @Post('checkpoint')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async triggerCheckpoint(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.createChainCheckpoint(organizationId);
+  }
+
+  @Get('outbox/status')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async outboxStatus(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.getOutboxStatus(organizationId);
+  }
+
+  @Post('outbox/retry')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async retryOutbox(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.retryAuditOutbox(organizationId, true);
+  }
+
+  // ==========================================
+  // 4. API KEYS MANAGEMENT
+  // ==========================================
+
+  @Get('api-keys')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listApiKeys(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.listApiKeys(organizationId);
+  }
+
+  @Post('api-keys')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async createApiKey(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: CreateConsentApiKeyDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.createApiKey(organizationId, actorId, dto);
+  }
+
+  @Post('api-keys/:id/rotate')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async rotateApiKey(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.rotateApiKey(organizationId, actorId, id);
+  }
+
+  @Post('api-keys/:id/revoke')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async revokeApiKey(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.revokeApiKey(organizationId, actorId, id);
   }
 }

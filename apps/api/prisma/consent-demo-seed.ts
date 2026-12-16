@@ -1,6 +1,9 @@
 import { PrismaClient as ConsentPrismaClient, ConsentAction, NoticeStatus, PurposeStatus } from '@prisma/consent-client';
-import * as crypto from 'crypto';
-import { computeConsentEventHash } from '../src/consent/consent.service';
+import {
+  computeConsentEventHash,
+  hmacTaggedIdentifier,
+  hmacTenantValue,
+} from '../src/consent/consent-crypto.util';
 
 export async function seedConsentDemoSample(organizationId: string) {
   const consentUrl =
@@ -15,6 +18,8 @@ export async function seedConsentDemoSample(organizationId: string) {
 
   try {
     // Idempotent reset for demo org consent records
+    await consentPrisma.consentTokenNonce.deleteMany({ where: { organizationId } });
+    await consentPrisma.consentAuditOutbox.deleteMany({ where: { organizationId } });
     await consentPrisma.consentState.deleteMany({ where: { organizationId } });
     await consentPrisma.consentEvent.deleteMany({ where: { organizationId } });
     await consentPrisma.subject.deleteMany({ where: { organizationId } });
@@ -119,36 +124,35 @@ export async function seedConsentDemoSample(organizationId: string) {
       },
     });
 
-    const noticeHash = crypto.createHash('sha256').update(activeNotice.text, 'utf8').digest('hex');
+    const noticeHmac = hmacTenantValue(organizationId, activeNotice.text);
     const channels = ['WEB', 'MOBILE', 'PORTAL', 'BRANCH'];
 
     let eventTotal = 0;
     for (let i = 1; i <= 25; i++) {
       const padded = String(i).padStart(4, '0');
       const externalRef = `DEMO-SUBJ-${padded}`;
-      const idHash = crypto
-        .createHash('sha256')
-        .update(`synthetic-subject-${padded}@example.invalid`)
-        .digest('hex');
+      const idHash = hmacTaggedIdentifier(
+        organizationId,
+        `email:synthetic-subject-${padded}@example.invalid`,
+      );
 
       const subject = await consentPrisma.subject.create({
         data: {
           organizationId,
           externalRef,
-          identifierHashes: [`email:${idHash}`],
+          identifierHashes: [idHash],
           language: i % 5 === 0 ? 'hi' : 'en',
         },
       });
 
       let prevHash = 'GENESIS';
+      let seq = 0;
       let baseTime = Date.now() - (26 - i) * 3600000;
 
-      // Record events across 3 to 5 purposes per fictional subject
       for (let pIdx = 0; pIdx < createdPurposes.length; pIdx++) {
         const purpose = createdPurposes[pIdx];
         const channel = channels[(i + pIdx) % channels.length];
 
-        // Sequence of actions to demonstrate GRANT, DENY, and WITHDRAW transitions
         const sequence: ConsentAction[] =
           pIdx === 4 && i % 3 === 0
             ? [ConsentAction.GRANT, ConsentAction.WITHDRAW]
@@ -159,24 +163,26 @@ export async function seedConsentDemoSample(organizationId: string) {
                 : [ConsentAction.GRANT];
 
         for (const action of sequence) {
+          seq++;
           baseTime += 60000;
           const occurredAt = new Date(baseTime);
           const recordedAt = new Date(baseTime + 500);
-          const payloadHash = crypto
-            .createHash('sha256')
-            .update(JSON.stringify({ externalRef, code: purpose.code, action, channel }))
-            .digest('hex');
+          const payloadHmac = hmacTenantValue(
+            organizationId,
+            JSON.stringify({ externalRef, code: purpose.code, action, channel }),
+          );
 
           const hash = computeConsentEventHash({
             organizationId,
             subjectId: subject.id,
             purposeId: purpose.id,
+            seq,
             noticeVersion: activeNotice.version,
             action,
             channel,
             occurredAtIso: occurredAt.toISOString(),
-            proofTextHash: noticeHash,
-            proofPayloadHash: payloadHash,
+            proofTextHash: noticeHmac,
+            proofPayloadHash: payloadHmac,
             prevHash,
           });
 
@@ -185,6 +191,7 @@ export async function seedConsentDemoSample(organizationId: string) {
               organizationId,
               subjectId: subject.id,
               purposeId: purpose.id,
+              seq,
               noticeId: activeNotice.id,
               noticeVersion: activeNotice.version,
               action,
@@ -192,8 +199,8 @@ export async function seedConsentDemoSample(organizationId: string) {
               occurredAt,
               recordedAt,
               idempotencyKey: `seed-${externalRef}-${purpose.code}-${action}-${baseTime}`,
-              proofTextHash: noticeHash,
-              proofPayloadHash: payloadHash,
+              proofTextHash: noticeHmac,
+              proofPayloadHash: payloadHmac,
               proofMetadata: { synthetic: true, channel },
               prevHash,
               hash,

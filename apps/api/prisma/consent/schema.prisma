@@ -27,6 +27,22 @@ enum ConsentAction {
   EXPIRE
 }
 
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum ConsentApiKeyType {
+  PUBLISHABLE
+  SECRET
+}
+
+enum ConsentApiKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
 model Purpose {
   id                 String        @id @default(uuid())
   organizationId     String
@@ -93,6 +109,7 @@ model ConsentEvent {
   organizationId   String
   subjectId        String
   purposeId        String
+  seq              Int
   noticeId         String?
   noticeVersion    Int
   action           ConsentAction
@@ -109,7 +126,9 @@ model ConsentEvent {
   subject Subject @relation(fields: [subjectId], references: [id], onDelete: Restrict)
   purpose Purpose @relation(fields: [purposeId], references: [id], onDelete: Restrict)
 
+  @@unique([subjectId, seq])
   @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, subjectId, seq])
   @@index([organizationId, subjectId, recordedAt])
   @@index([organizationId, purposeId])
   @@map("consent_events")
@@ -134,4 +153,57 @@ model ConsentState {
   @@index([organizationId, subjectId])
   @@index([organizationId, purposeId])
   @@map("consent_states")
+}
+
+model ConsentAuditOutbox {
+  id             String       @id @default(uuid())
+  organizationId String
+  actorId        String
+  action         String
+  entityType     String
+  entityId       String
+  metadata       Json
+  status         OutboxStatus @default(PENDING)
+  attempts       Int          @default(0)
+  lastError      String?
+  nextAttemptAt  DateTime     @default(now())
+  processedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, status, nextAttemptAt])
+  @@map("consent_audit_outbox")
+}
+
+model ConsentApiKey {
+  id              String              @id @default(uuid())
+  organizationId  String
+  name            String
+  type            ConsentApiKeyType
+  prefix          String
+  keyHash         String              @unique
+  allowedOrigins  String[]
+  rateLimitPerMin Int                 @default(120)
+  status          ConsentApiKeyStatus @default(ACTIVE)
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  createdById     String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([organizationId, type, status])
+  @@map("consent_api_keys")
+}
+
+model ConsentTokenNonce {
+  id             String   @id @default(uuid())
+  organizationId String
+  nonce          String
+  subjectRef     String
+  expiresAt      DateTime
+  usedAt         DateTime @default(now())
+
+  @@unique([organizationId, nonce])
+  @@index([expiresAt])
+  @@map("consent_token_nonces")
 }

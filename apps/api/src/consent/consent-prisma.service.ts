@@ -15,6 +15,9 @@ export const CONSENT_TENANT_MODELS = [
   'Subject',
   'ConsentEvent',
   'ConsentState',
+  'ConsentAuditOutbox',
+  'ConsentApiKey',
+  'ConsentTokenNonce',
 ];
 
 const CONSENT_DELEGATE_NAMES = new Set(
@@ -242,6 +245,35 @@ export class ConsentPrismaService
 
   async onModuleInit() {
     await this.$connect();
+  }
+
+  async resolveActiveApiKeyByHash(keyHash: string): Promise<{
+    id: string;
+    organizationId: string;
+    type: 'PUBLISHABLE' | 'SECRET';
+    allowedOrigins: string[];
+    rateLimitPerMin: number;
+    status: string;
+  } | null> {
+    const rows = await this.$queryRawUnsafe<
+      Array<{
+        id: string;
+        organizationId: string;
+        type: 'PUBLISHABLE' | 'SECRET';
+        allowedOrigins: string[];
+        rateLimitPerMin: number;
+        status: string;
+      }>
+    >(`SELECT * FROM resolve_active_consent_api_key($1)`, keyHash);
+    return rows?.[0] || null;
+  }
+
+  async isOriginAllowlistedForPublishableKey(origin: string): Promise<boolean> {
+    const rows = await this.$queryRawUnsafe<Array<{ allowed: boolean }>>(
+      `SELECT is_consent_origin_allowlisted($1) AS allowed`,
+      origin.trim().replace(/\/+$/, ''),
+    );
+    return Boolean(rows?.[0]?.allowed);
   }
 
   async onModuleDestroy() {

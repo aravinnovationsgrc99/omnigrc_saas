@@ -43,6 +43,10 @@ services:
       - |
         set -e
         npx prisma migrate deploy --schema=/app/apps/api/prisma/schema.prisma
+        if [ -z "$CONSENT_DATABASE_URL" ]; then
+          export CONSENT_DATABASE_URL="$(echo "$DIRECT_URL" | sed 's/schema=public/schema=consent/')"
+        fi
+        npx prisma migrate deploy --schema=/app/apps/api/prisma/consent/schema.prisma
         node -e '
           const { PrismaClient } = require("@prisma/client");
           const pwd = process.env.OMNIGRC_APP_PASSWORD;
@@ -58,6 +62,7 @@ services:
     environment:
       DATABASE_URL: ${DIRECT_URL:?DIRECT_URL is required}
       DIRECT_URL: ${DIRECT_URL:?DIRECT_URL is required}
+      CONSENT_DATABASE_URL: ${CONSENT_DIRECT_URL:-${CONSENT_DATABASE_URL:-}}
       OMNIGRC_APP_PASSWORD: ${OMNIGRC_APP_PASSWORD:?OMNIGRC_APP_PASSWORD is required}
     depends_on:
       postgres:
@@ -73,6 +78,9 @@ services:
     environment:
       PORT: 4000
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      CONSENT_DATABASE_URL: ${CONSENT_DATABASE_URL:?CONSENT_DATABASE_URL is required}
+      CONSENT_HMAC_KEY: ${CONSENT_HMAC_KEY:?CONSENT_HMAC_KEY is required}
+      CONSENT_SUBJECT_TOKEN_SECRET: ${CONSENT_SUBJECT_TOKEN_SECRET:-}
       REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required}

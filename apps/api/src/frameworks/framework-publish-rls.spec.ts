@@ -146,10 +146,18 @@ describe('Real-DB Framework Publish, Carry-Forward, Collision, Rollback, RLS & T
         });
       }
       await prisma.organizationFrameworkEntitlement.deleteMany({
-        where: { organizationId: { in: [ORG_A_ID, ORG_B_ID] } },
+        where: {
+          OR: [
+            { organizationId: { in: [ORG_A_ID, ORG_B_ID] } },
+            ...(createdVersionIds.length > 0 ? [{ versionId: { in: createdVersionIds } }] : []),
+          ],
+        },
       });
       if (createdVersionIds.length > 0) {
         await prisma.frameworkVersionPublishImpact.deleteMany({
+          where: { frameworkVersionId: { in: createdVersionIds } },
+        });
+        await prisma.frameworkReference.deleteMany({
           where: { frameworkVersionId: { in: createdVersionIds } },
         });
         await prisma.frameworkVersion.deleteMany({

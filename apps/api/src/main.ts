@@ -43,24 +43,24 @@ async function bootstrap() {
 
   const allowedOrigins = Array.from(new Set(defaultOrigins));
 
-  app.enableCors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (mobile apps, curl, server-to-server)
-      if (!origin) return callback(null, true);
+  app.enableCors((req: any, callback: any) => {
+    const reqUrl: string = req.url || '';
+    if (reqUrl.startsWith('/v1/consent')) {
+      // Delegated to ConsentApiKeyGuard & ConsentV1Controller OPTIONS handler
+      return callback(null, { origin: false, preflightContinue: req.method === 'OPTIONS' });
+    }
 
-      const normalizedOrigin = origin.trim().replace(/\/+$/, '');
-
-      // Enforce strict match against approved origins; do not trust arbitrary subdomains or preview deployments
-      const isAllowed = allowedOrigins.includes(normalizedOrigin);
-
-      if (isAllowed) {
-        callback(null, true);
-      } else {
-        logger.warn(`[CORS] Blocked request from unauthorized origin: ${origin}`);
-        callback(null, false);
-      }
-    },
-    credentials: true,
+    const originHeader: string | undefined = req.headers?.origin;
+    if (!originHeader) {
+      return callback(null, { origin: true, credentials: true });
+    }
+    const normalizedOrigin = originHeader.trim().replace(/\/+$/, '');
+    const isAllowed = allowedOrigins.includes(normalizedOrigin);
+    if (!isAllowed) {
+      logger.warn(`[CORS] Blocked request from unauthorized origin: ${originHeader}`);
+      return callback(null, { origin: false });
+    }
+    return callback(null, { origin: true, credentials: true });
   });
 
   app.useGlobalPipes(

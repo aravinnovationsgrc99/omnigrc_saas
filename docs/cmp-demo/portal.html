@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Aravind Care Patient Portal (Synthetic CMP Demo)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 32px; }
+    .card { max-width: 780px; margin: 0 auto 20px; background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 20px 24px; }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    .muted { color: #64748b; font-size: 13px; }
+    .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+    input, button { padding: 8px 12px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 13px; }
+    button { background: #0f6e6a; color: #fff; border-color: #0f6e6a; cursor: pointer; font-weight: 600; }
+    button.secondary { background: #fff; color: #0f172a; }
+    button.danger { background: #b91c1c; border-color: #b91c1c; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; font-size: 12px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Aravind Care Patient Portal (Synthetic Demo)</h1>
+    <div class="muted">Uses publishable key via <code>consent.js</code> in the browser and secret key on <code>client-backend.js</code> to mint short-lived tokens &amp; run Check API gates.</div>
+    <div class="row">
+      <label>Patient Subject Ref: <input id="subjectRef" value="PORTAL-PATIENT-001" /></label>
+      <button id="initBtn">Load Portal &amp; Consent SDK</button>
+      <button id="prefsBtn" class="secondary">Open Preference Centre</button>
+      <button id="checkBtn" class="secondary">Check Consent Status (Secret Key)</button>
+      <button id="withdrawBtn" class="danger">Withdraw Marketing (Publishable Key)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <strong>Server Enforcement Check Output (<code>POST /v1/consent/check</code>):</strong>
+    <pre id="output">Click "Load Portal &amp; Consent SDK" to begin.</pre>
+  </div>
+
+  <script src="/sdk/consent.js"></script>
+  <script>
+    let cfg = null;
+    const out = document.getElementById('output');
+    const refInput = document.getElementById('subjectRef');
+
+    async function ensureConfig() {
+      if (!cfg) {
+        cfg = await (await fetch('/api/demo/config')).json();
+      }
+      return cfg;
+    }
+
+    async function mintToken(scope) {
+      const r = await fetch('/api/demo/subject-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subjectRef: refInput.value.trim(), scope }),
+      });
+      return r.json();
+    }
+
+    async function runCheck() {
+      const r = await fetch('/api/demo/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checks: [
+            { subjectRef: refInput.value.trim(), purposeCode: 'CARE_COMMUNICATIONS' },
+            { subjectRef: refInput.value.trim(), purposeCode: 'BILLING_PAYMENTS' },
+            { subjectRef: refInput.value.trim(), purposeCode: 'CLINICAL_RESEARCH' },
+            { subjectRef: refInput.value.trim(), purposeCode: 'MARKETING_OUTREACH' },
+          ],
+        }),
+      });
+      const json = await r.json();
+      out.textContent = JSON.stringify(json, null, 2);
+    }
+
+    document.getElementById('initBtn').addEventListener('click', async () => {
+      const c = await ensureConfig();
+      const tok = await mintToken('CAPTURE');
+      await window.OMNiConsent.init({
+        apiBaseUrl: c.apiBaseUrl,
+        publishableKey: c.publishableKey,
+        subjectToken: tok.token,
+        preferenceCentreUrl: c.preferenceCentreUrl,
+        alwaysShowBanner: true,
+        onUpdate: () => runCheck(),
+      });
+      await runCheck();
+    });
+
+    document.getElementById('prefsBtn').addEventListener('click', async () => {
+      const c = await ensureConfig();
+      const tok = await mintToken('PREFERENCES');
+      window.open(c.preferenceCentreUrl + '?token=' + encodeURIComponent(tok.token), '_blank', 'noopener,noreferrer');
+    });
+
+    document.getElementById('checkBtn').addEventListener('click', runCheck);
+
+    document.getElementById('withdrawBtn').addEventListener('click', async () => {
+      const c = await ensureConfig();
+      const tok = await mintToken('CAPTURE');
+      await fetch(c.apiBaseUrl + '/v1/consent/capture', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': c.publishableKey },
+        body: JSON.stringify({
+          subjectToken: tok.token,
+          purposes: [{ code: 'MARKETING_OUTREACH', action: 'WITHDRAW' }],
+          noticeVersion: 1,
+          channel: 'PORTAL_DEMO',
+        }),
+      });
+      await runCheck();
+    });
+  </script>
+</body>
+</html>

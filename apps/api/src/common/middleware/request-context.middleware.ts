@@ -36,8 +36,10 @@ export class RequestContextMiddleware implements NestMiddleware {
     const startTime = Date.now();
     res.on('finish', () => {
       const duration = Date.now() - startTime;
+      const basePath = (req.originalUrl || req.url || '').split('?')[0];
+      const safePath = basePath.replace(/(\/consent\/subjects\/)[^/]+/g, '$1[redacted]');
       this.logger.log(
-        `[${requestId}] ${req.method} ${req.originalUrl} ${res.statusCode} - ${duration}ms`,
+        `[${requestId}] ${req.method} ${safePath} ${res.statusCode} - ${duration}ms`,
       );
     });
 

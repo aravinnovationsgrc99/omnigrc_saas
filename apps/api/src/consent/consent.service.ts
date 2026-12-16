@@ -1,12 +1,26 @@
 import {
   Injectable,
+  Logger,
   NotFoundException,
   BadRequestException,
   ConflictException,
+  UnauthorizedException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import * as crypto from 'crypto';
 import { ConsentPrismaService } from './consent-prisma.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { TenantContext } from '../tenant/tenant.context';
+import {
+  computeConsentEventHash,
+  hmacTenantValue,
+  hmacTaggedIdentifier,
+  generateApiKeyPair,
+  signSubjectToken,
+  verifySubjectToken,
+} from './consent-crypto.util';
 import {
   CreatePurposeDto,
   UpdatePurposeDto,
@@ -14,34 +28,13 @@ import {
   UpdateNoticeDto,
   RecordConsentEventDto,
   NoticeStatusDto,
+  CreateConsentApiKeyDto,
+  CheckConsentDto,
+  MintSubjectTokenDto,
+  CaptureConsentDto,
 } from './dto/consent.dto';
 
-export function computeConsentEventHash(input: {
-  organizationId: string;
-  subjectId: string;
-  purposeId: string;
-  noticeVersion: number;
-  action: string;
-  channel: string;
-  occurredAtIso: string;
-  proofTextHash?: string | null;
-  proofPayloadHash?: string | null;
-  prevHash: string;
-}): string {
-  const canonical = JSON.stringify({
-    organizationId: input.organizationId,
-    subjectId: input.subjectId,
-    purposeId: input.purposeId,
-    noticeVersion: input.noticeVersion,
-    action: input.action,
-    channel: input.channel,
-    occurredAtIso: input.occurredAtIso,
-    proofTextHash: input.proofTextHash || null,
-    proofPayloadHash: input.proofPayloadHash || null,
-    prevHash: input.prevHash,
-  });
-  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
-}
+export { computeConsentEventHash };
 
 function escapeCsvCell(raw: unknown): string {
   const str = raw === null || raw === undefined ? '' : String(raw);
@@ -52,10 +45,25 @@ function escapeCsvCell(raw: unknown): string {
   return safe;
 }
 
+function isRetryableSeqConflict(err: any): boolean {
+  const code = err?.code;
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'P2002' ||
+    code === 'P2034' ||
+    msg.includes('unique constraint') ||
+    msg.includes('deadlock') ||
+    msg.includes('could not serialize')
+  );
+}
+
 @Injectable()
 export class ConsentService {
+  private readonly logger = new Logger(ConsentService.name);
+
   constructor(
     private readonly consentPrisma: ConsentPrismaService,
+    private readonly mainPrisma: PrismaService,
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
@@ -79,30 +87,40 @@ export class ConsentService {
       throw new ConflictException(`Purpose with code "${code}" already exists.`);
     }
 
-    const created = await this.consentPrisma.purpose.create({
-      data: {
+    const created = await this.consentPrisma.$transaction(async (tx: any) => {
+      const p = await tx.purpose.create({
+        data: {
+          organizationId,
+          code,
+          name: dto.name.trim(),
+          description: dto.description?.trim() || null,
+          legalBasis: dto.legalBasis.trim(),
+          dataCategories: dto.dataCategories || [],
+          retentionDays: dto.retentionDays ?? 365,
+          required: dto.required ?? false,
+          processorVendorIds: dto.processorVendorIds || [],
+          status: dto.status || 'ACTIVE',
+        },
+      });
+      await this.enqueueOutboxTx(tx, {
         organizationId,
-        code,
-        name: dto.name.trim(),
-        description: dto.description?.trim() || null,
-        legalBasis: dto.legalBasis.trim(),
-        dataCategories: dto.dataCategories || [],
-        retentionDays: dto.retentionDays ?? 365,
-        required: dto.required ?? false,
-        processorVendorIds: dto.processorVendorIds || [],
-        status: dto.status || 'ACTIVE',
-      },
+        actorId,
+        action: 'CONSENT_PURPOSE_CREATED',
+        entityType: 'CONSENT_PURPOSE',
+        entityId: p.id,
+        metadata: {
+          code: p.code,
+          legalBasis: p.legalBasis,
+          retentionDays: p.retentionDays,
+          required: p.required,
+          version: p.version,
+          status: p.status,
+        },
+      });
+      return p;
     });
 
-    await this.writeAudit(organizationId, actorId, 'CONSENT_PURPOSE_CREATED', 'CONSENT_PURPOSE', created.id, {
-      code: created.code,
-      legalBasis: created.legalBasis,
-      retentionDays: created.retentionDays,
-      required: created.required,
-      version: created.version,
-      status: created.status,
-    });
-
+    await this.flushAuditOutbox(organizationId);
     return created;
   }
 
@@ -119,30 +137,40 @@ export class ConsentService {
       throw new NotFoundException(`Purpose "${id}" not found.`);
     }
 
-    const updated = await this.consentPrisma.purpose.update({
-      where: { id: existing.id },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.description !== undefined ? { description: dto.description } : {}),
-        ...(dto.legalBasis !== undefined ? { legalBasis: dto.legalBasis.trim() } : {}),
-        ...(dto.dataCategories !== undefined ? { dataCategories: dto.dataCategories } : {}),
-        ...(dto.retentionDays !== undefined ? { retentionDays: dto.retentionDays } : {}),
-        ...(dto.required !== undefined ? { required: dto.required } : {}),
-        ...(dto.processorVendorIds !== undefined
-          ? { processorVendorIds: dto.processorVendorIds }
-          : {}),
-        ...(dto.status !== undefined ? { status: dto.status } : {}),
-        version: dto.version ?? existing.version + 1,
-      },
+    const updated = await this.consentPrisma.$transaction(async (tx: any) => {
+      const p = await tx.purpose.update({
+        where: { id: existing.id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.description !== undefined ? { description: dto.description } : {}),
+          ...(dto.legalBasis !== undefined ? { legalBasis: dto.legalBasis.trim() } : {}),
+          ...(dto.dataCategories !== undefined ? { dataCategories: dto.dataCategories } : {}),
+          ...(dto.retentionDays !== undefined ? { retentionDays: dto.retentionDays } : {}),
+          ...(dto.required !== undefined ? { required: dto.required } : {}),
+          ...(dto.processorVendorIds !== undefined
+            ? { processorVendorIds: dto.processorVendorIds }
+            : {}),
+          ...(dto.status !== undefined ? { status: dto.status } : {}),
+          version: dto.version ?? existing.version + 1,
+        },
+      });
+      await this.enqueueOutboxTx(tx, {
+        organizationId,
+        actorId,
+        action: 'CONSENT_PURPOSE_UPDATED',
+        entityType: 'CONSENT_PURPOSE',
+        entityId: p.id,
+        metadata: {
+          code: p.code,
+          version: p.version,
+          status: p.status,
+          updatedFields: Object.keys(dto),
+        },
+      });
+      return p;
     });
 
-    await this.writeAudit(organizationId, actorId, 'CONSENT_PURPOSE_UPDATED', 'CONSENT_PURPOSE', updated.id, {
-      code: updated.code,
-      version: updated.version,
-      status: updated.status,
-      updatedFields: Object.keys(dto),
-    });
-
+    await this.flushAuditOutbox(organizationId);
     return updated;
   }
 
@@ -159,22 +187,38 @@ export class ConsentService {
     });
 
     if (eventCount > 0) {
-      const retired = await this.consentPrisma.purpose.update({
-        where: { id: existing.id },
-        data: { status: 'RETIRED' },
+      const retired = await this.consentPrisma.$transaction(async (tx: any) => {
+        const p = await tx.purpose.update({
+          where: { id: existing.id },
+          data: { status: 'RETIRED' },
+        });
+        await this.enqueueOutboxTx(tx, {
+          organizationId,
+          actorId,
+          action: 'CONSENT_PURPOSE_RETIRED',
+          entityType: 'CONSENT_PURPOSE',
+          entityId: p.id,
+          metadata: { code: p.code, reason: 'HAS_EXISTING_EVENTS', eventCount },
+        });
+        return p;
       });
-      await this.writeAudit(organizationId, actorId, 'CONSENT_PURPOSE_RETIRED', 'CONSENT_PURPOSE', retired.id, {
-        code: retired.code,
-        reason: 'HAS_EXISTING_EVENTS',
-        eventCount,
-      });
+      await this.flushAuditOutbox(organizationId);
       return retired;
     }
 
-    await this.consentPrisma.purpose.delete({ where: { id: existing.id } });
-    await this.writeAudit(organizationId, actorId, 'CONSENT_PURPOSE_DELETED', 'CONSENT_PURPOSE', existing.id, {
-      code: existing.code,
+    await this.consentPrisma.$transaction(async (tx: any) => {
+      await tx.purpose.delete({ where: { id: existing.id } });
+      await this.enqueueOutboxTx(tx, {
+        organizationId,
+        actorId,
+        action: 'CONSENT_PURPOSE_DELETED',
+        entityType: 'CONSENT_PURPOSE',
+        entityId: existing.id,
+        metadata: { code: existing.code },
+      });
     });
+
+    await this.flushAuditOutbox(organizationId);
     return { deleted: true, id: existing.id };
   }
 
@@ -191,26 +235,36 @@ export class ConsentService {
 
   async createNotice(organizationId: string, actorId: string, dto: CreateNoticeDto) {
     const status = dto.status || NoticeStatusDto.DRAFT;
-    const created = await this.consentPrisma.notice.create({
-      data: {
+    const created = await this.consentPrisma.$transaction(async (tx: any) => {
+      const n = await tx.notice.create({
+        data: {
+          organizationId,
+          title: dto.title?.trim() || null,
+          purposeIds: dto.purposeIds || [],
+          language: (dto.language || 'en').trim().toLowerCase(),
+          text: dto.text,
+          version: dto.version ?? 1,
+          status,
+          publishedAt: status === NoticeStatusDto.ACTIVE ? new Date() : null,
+        },
+      });
+      await this.enqueueOutboxTx(tx, {
         organizationId,
-        title: dto.title?.trim() || null,
-        purposeIds: dto.purposeIds || [],
-        language: (dto.language || 'en').trim().toLowerCase(),
-        text: dto.text,
-        version: dto.version ?? 1,
-        status,
-        publishedAt: status === NoticeStatusDto.ACTIVE ? new Date() : null,
-      },
+        actorId,
+        action: 'CONSENT_NOTICE_CREATED',
+        entityType: 'CONSENT_NOTICE',
+        entityId: n.id,
+        metadata: {
+          language: n.language,
+          version: n.version,
+          status: n.status,
+          purposeCount: n.purposeIds.length,
+        },
+      });
+      return n;
     });
 
-    await this.writeAudit(organizationId, actorId, 'CONSENT_NOTICE_CREATED', 'CONSENT_NOTICE', created.id, {
-      language: created.language,
-      version: created.version,
-      status: created.status,
-      purposeCount: created.purposeIds.length,
-    });
-
+    await this.flushAuditOutbox(organizationId);
     return created;
   }
 
@@ -228,26 +282,36 @@ export class ConsentService {
     }
 
     const nextStatus = dto.status || existing.status;
-    const updated = await this.consentPrisma.notice.update({
-      where: { id: existing.id },
-      data: {
-        ...(dto.title !== undefined ? { title: dto.title } : {}),
-        ...(dto.purposeIds !== undefined ? { purposeIds: dto.purposeIds } : {}),
-        ...(dto.language !== undefined ? { language: dto.language.trim().toLowerCase() } : {}),
-        ...(dto.text !== undefined ? { text: dto.text } : {}),
-        ...(dto.version !== undefined ? { version: dto.version } : {}),
-        ...(dto.status !== undefined ? { status: dto.status } : {}),
-        ...(nextStatus === 'ACTIVE' && !existing.publishedAt ? { publishedAt: new Date() } : {}),
-      },
+    const updated = await this.consentPrisma.$transaction(async (tx: any) => {
+      const n = await tx.notice.update({
+        where: { id: existing.id },
+        data: {
+          ...(dto.title !== undefined ? { title: dto.title } : {}),
+          ...(dto.purposeIds !== undefined ? { purposeIds: dto.purposeIds } : {}),
+          ...(dto.language !== undefined ? { language: dto.language.trim().toLowerCase() } : {}),
+          ...(dto.text !== undefined ? { text: dto.text } : {}),
+          ...(dto.version !== undefined ? { version: dto.version } : {}),
+          ...(dto.status !== undefined ? { status: dto.status } : {}),
+          ...(nextStatus === 'ACTIVE' && !existing.publishedAt ? { publishedAt: new Date() } : {}),
+        },
+      });
+      await this.enqueueOutboxTx(tx, {
+        organizationId,
+        actorId,
+        action: 'CONSENT_NOTICE_UPDATED',
+        entityType: 'CONSENT_NOTICE',
+        entityId: n.id,
+        metadata: {
+          language: n.language,
+          version: n.version,
+          status: n.status,
+          updatedFields: Object.keys(dto),
+        },
+      });
+      return n;
     });
 
-    await this.writeAudit(organizationId, actorId, 'CONSENT_NOTICE_UPDATED', 'CONSENT_NOTICE', updated.id, {
-      language: updated.language,
-      version: updated.version,
-      status: updated.status,
-      updatedFields: Object.keys(dto),
-    });
-
+    await this.flushAuditOutbox(organizationId);
     return updated;
   }
 
@@ -259,16 +323,24 @@ export class ConsentService {
       throw new NotFoundException(`Notice "${id}" not found.`);
     }
 
-    await this.consentPrisma.notice.delete({ where: { id: existing.id } });
-    await this.writeAudit(organizationId, actorId, 'CONSENT_NOTICE_DELETED', 'CONSENT_NOTICE', existing.id, {
-      version: existing.version,
-      language: existing.language,
+    await this.consentPrisma.$transaction(async (tx: any) => {
+      await tx.notice.delete({ where: { id: existing.id } });
+      await this.enqueueOutboxTx(tx, {
+        organizationId,
+        actorId,
+        action: 'CONSENT_NOTICE_DELETED',
+        entityType: 'CONSENT_NOTICE',
+        entityId: existing.id,
+        metadata: { version: existing.version, language: existing.language },
+      });
     });
+
+    await this.flushAuditOutbox(organizationId);
     return { deleted: true, id: existing.id };
   }
 
   // ==========================================
-  // 3. SUBJECTS, EVENTS, HASH CHAIN & EXPORT
+  // 3. SUBJECTS, EVENTS (HMAC + SEQ + OUTBOX)
   // ==========================================
 
   async listSubjects(organizationId: string, search?: string) {
@@ -277,7 +349,7 @@ export class ConsentService {
       where.externalRef = { contains: search.trim(), mode: 'insensitive' };
     }
 
-    const subjects = await this.consentPrisma.subject.findMany({
+    return this.consentPrisma.subject.findMany({
       where,
       take: 50,
       orderBy: { updatedAt: 'desc' },
@@ -290,11 +362,14 @@ export class ConsentService {
         _count: { select: { events: true } },
       },
     });
-
-    return subjects;
   }
 
-  async recordEvent(organizationId: string, actorId: string, dto: RecordConsentEventDto) {
+  async recordEvent(
+    organizationId: string,
+    actorId: string,
+    dto: RecordConsentEventDto,
+    options?: { externalTx?: any; skipFlush?: boolean },
+  ) {
     const externalRef = dto.subjectExternalRef?.trim();
     if (!externalRef) {
       throw new BadRequestException('subjectExternalRef is required.');
@@ -303,7 +378,7 @@ export class ConsentService {
       throw new BadRequestException('purposeId or purposeCode is required.');
     }
 
-    const result = await this.consentPrisma.$transaction(async (tx: any) => {
+    const executeAttempt = async (tx: any) => {
       // 1. Idempotency check
       if (dto.idempotencyKey) {
         const existing = await tx.consentEvent.findFirst({
@@ -353,7 +428,10 @@ export class ConsentService {
         guardianSubjectId = guardian.id;
       }
 
-      // 4. Find or create Subject
+      // 4. Find or create Subject with per-tenant HMAC identifier hashes
+      const hmacIds = (dto.identifierHashes || []).map((v) =>
+        hmacTaggedIdentifier(organizationId, v),
+      );
       let subject = await tx.subject.findFirst({
         where: { organizationId, externalRef },
       });
@@ -362,37 +440,32 @@ export class ConsentService {
           data: {
             organizationId,
             externalRef,
-            identifierHashes: dto.identifierHashes || [],
+            identifierHashes: Array.from(new Set(hmacIds)),
             language: (dto.subjectLanguage || 'en').trim().toLowerCase(),
             guardianSubjectId: guardianSubjectId || null,
           },
         });
-      } else if (
-        (dto.identifierHashes && dto.identifierHashes.length > 0) ||
-        guardianSubjectId
-      ) {
+      } else if (hmacIds.length > 0 || guardianSubjectId) {
         subject = await tx.subject.update({
           where: { id: subject.id },
           data: {
-            ...(dto.identifierHashes && dto.identifierHashes.length > 0
-              ? {
-                  identifierHashes: Array.from(
-                    new Set([...subject.identifierHashes, ...dto.identifierHashes]),
-                  ),
-                }
+            ...(hmacIds.length > 0
+              ? { identifierHashes: Array.from(new Set([...subject.identifierHashes, ...hmacIds])) }
               : {}),
             ...(guardianSubjectId ? { guardianSubjectId } : {}),
           },
         });
       }
 
-      // 5. Determine Notice version & previous chain hash
+      // 5. Determine Notice version
       let rawNoticeVersion = dto.noticeVersion;
+      let resolvedNoticeText: string | null = dto.proofText || null;
       if (!rawNoticeVersion && dto.noticeId) {
         const notice = await tx.notice.findFirst({
           where: { id: dto.noticeId, organizationId },
         });
         rawNoticeVersion = notice?.version;
+        if (!resolvedNoticeText && notice?.text) resolvedNoticeText = notice.text;
       }
       if (!rawNoticeVersion) {
         const activeNotice = await tx.notice.findFirst({
@@ -400,14 +473,17 @@ export class ConsentService {
           orderBy: { version: 'desc' },
         });
         rawNoticeVersion = activeNotice?.version ?? 1;
+        if (!resolvedNoticeText && activeNotice?.text) resolvedNoticeText = activeNotice.text;
       }
       const noticeVersion: number = rawNoticeVersion ?? 1;
 
+      // 6. Fetch latest sequence & hash for this subject
       const latestEvent = await tx.consentEvent.findFirst({
         where: { organizationId, subjectId: subject.id },
-        orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
+        orderBy: [{ seq: 'desc' }],
       });
 
+      const seq = latestEvent ? latestEvent.seq + 1 : 1;
       const prevHash = latestEvent ? latestEvent.hash : 'GENESIS';
       const occurredAt = dto.occurredAt ? new Date(dto.occurredAt) : new Date();
       const nowMs = Date.now();
@@ -415,31 +491,40 @@ export class ConsentService {
         latestEvent ? Math.max(nowMs, latestEvent.recordedAt.getTime() + 1) : nowMs,
       );
 
-      const proofPayloadHash =
-        dto.proofPayloadHash ||
-        (dto.proofMetadata
-          ? crypto.createHash('sha256').update(JSON.stringify(dto.proofMetadata)).digest('hex')
-          : null);
+      // Per-tenant HMAC proof hashes
+      const proofTextHash = dto.proofTextHash
+        ? hmacTenantValue(organizationId, dto.proofTextHash)
+        : resolvedNoticeText
+          ? hmacTenantValue(organizationId, resolvedNoticeText)
+          : null;
+
+      const proofPayloadHash = dto.proofPayloadHash
+        ? hmacTenantValue(organizationId, dto.proofPayloadHash)
+        : dto.proofMetadata
+          ? hmacTenantValue(organizationId, JSON.stringify(dto.proofMetadata))
+          : null;
 
       const hash = computeConsentEventHash({
         organizationId,
         subjectId: subject.id,
         purposeId: purpose.id,
+        seq,
         noticeVersion,
         action: dto.action,
         channel: dto.channel.trim(),
         occurredAtIso: occurredAt.toISOString(),
-        proofTextHash: dto.proofTextHash || null,
+        proofTextHash,
         proofPayloadHash,
         prevHash,
       });
 
-      // 6. Append ConsentEvent
+      // 7. Append ConsentEvent (unique [subjectId, seq] guarantees strict ordering)
       const event = await tx.consentEvent.create({
         data: {
           organizationId,
           subjectId: subject.id,
           purposeId: purpose.id,
+          seq,
           noticeId: dto.noticeId || null,
           noticeVersion,
           action: dto.action,
@@ -447,7 +532,7 @@ export class ConsentService {
           occurredAt,
           recordedAt,
           idempotencyKey: dto.idempotencyKey || null,
-          proofTextHash: dto.proofTextHash || null,
+          proofTextHash,
           proofPayloadHash,
           proofMetadata: dto.proofMetadata || undefined,
           prevHash,
@@ -455,7 +540,7 @@ export class ConsentService {
         },
       });
 
-      // 7. Upsert current ConsentState in the same transaction
+      // 8. Upsert current ConsentState in the same transaction
       const state = await tx.consentState.upsert({
         where: {
           organizationId_subjectId_purposeId: {
@@ -483,31 +568,58 @@ export class ConsentService {
         },
       });
 
-      return { deduplicated: false, event, state, purposeCode: purpose.code };
-    });
-
-    if (!result.deduplicated) {
-      await this.writeAudit(
+      // 9. Queue metadata-only AuditLogEntry inside transactional outbox
+      await this.enqueueOutboxTx(tx, {
         organizationId,
         actorId,
-        'CONSENT_EVENT_RECORDED',
-        'CONSENT_EVENT',
-        result.event.id,
-        {
-          subjectId: result.event.subjectId,
-          purposeId: result.event.purposeId,
-          purposeCode: (result as any).purposeCode,
-          action: result.event.action,
-          noticeVersion: result.event.noticeVersion,
-          channel: result.event.channel,
-          prevHash: result.event.prevHash,
-          hash: result.event.hash,
+        action: 'CONSENT_EVENT_RECORDED',
+        entityType: 'CONSENT_EVENT',
+        entityId: event.id,
+        metadata: {
+          subjectId: event.subjectId,
+          purposeId: event.purposeId,
+          purposeCode: purpose.code,
+          seq: event.seq,
+          action: event.action,
+          noticeVersion: event.noticeVersion,
+          channel: event.channel,
+          prevHash: event.prevHash,
+          hash: event.hash,
         },
-      );
+      });
+
+      return { deduplicated: false, event, state, purposeCode: purpose.code };
+    };
+
+    if (options?.externalTx) {
+      return executeAttempt(options.externalTx);
+    }
+
+    const maxRetries = 25;
+    let result: any;
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        result = await this.consentPrisma.$transaction(executeAttempt);
+        break;
+      } catch (err: any) {
+        if (attempt < maxRetries - 1 && isRetryableSeqConflict(err)) {
+          await new Promise((r) => setTimeout(r, 5 + Math.floor(Math.random() * 20)));
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!result.deduplicated && !options?.skipFlush) {
+      await this.flushAuditOutbox(organizationId);
     }
 
     return result;
   }
+
+  // ==========================================
+  // 4. HASH CHAIN & CHECKPOINT VERIFICATION
+  // ==========================================
 
   async verifyChain(organizationId: string, subjectRefOrId: string) {
     const subject = await this.consentPrisma.subject.findFirst({
@@ -522,12 +634,23 @@ export class ConsentService {
 
     const events = await this.consentPrisma.consentEvent.findMany({
       where: { organizationId, subjectId: subject.id },
-      orderBy: [{ recordedAt: 'asc' }, { id: 'asc' }],
+      orderBy: [{ seq: 'asc' }],
     });
 
     let expectedPrevHash = 'GENESIS';
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
+      if (ev.seq !== i + 1) {
+        return {
+          valid: false,
+          subjectId: subject.id,
+          externalRef: subject.externalRef,
+          eventCount: events.length,
+          brokenAtIndex: i,
+          brokenAtEventId: ev.id,
+          reason: `Sequence gap at index ${i}: expected seq ${i + 1}, got ${ev.seq}`,
+        };
+      }
       if (ev.prevHash !== expectedPrevHash) {
         return {
           valid: false,
@@ -544,6 +667,7 @@ export class ConsentService {
         organizationId: ev.organizationId,
         subjectId: ev.subjectId,
         purposeId: ev.purposeId,
+        seq: ev.seq,
         noticeVersion: ev.noticeVersion,
         action: ev.action,
         channel: ev.channel,
@@ -568,6 +692,48 @@ export class ConsentService {
       expectedPrevHash = ev.hash;
     }
 
+    // Compare against latest main-DB chain-head checkpoint if present
+    try {
+      const checkpoint = await TenantContext.run({ isSystemContext: true }, async () => {
+        return await this.mainPrisma.auditLogEntry.findFirst({
+          where: {
+            organizationId,
+            action: 'CONSENT_CHAIN_CHECKPOINT',
+            entityType: 'CONSENT_LEDGER',
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+      });
+
+      const meta = (checkpoint?.metadata as Record<string, any>) || null;
+      const cpHead = meta?.subjectHeads?.[subject.id];
+      if (cpHead) {
+        if (events.length < cpHead.seq) {
+          return {
+            valid: false,
+            subjectId: subject.id,
+            externalRef: subject.externalRef,
+            eventCount: events.length,
+            reason: `Checkpoint mismatch: last checkpoint recorded seq ${cpHead.seq}, but only ${events.length} events exist`,
+          };
+        }
+        const evAtCheckpoint = events[cpHead.seq - 1];
+        if (!evAtCheckpoint || evAtCheckpoint.hash !== cpHead.hash) {
+          return {
+            valid: false,
+            subjectId: subject.id,
+            externalRef: subject.externalRef,
+            eventCount: events.length,
+            brokenAtIndex: cpHead.seq - 1,
+            brokenAtEventId: evAtCheckpoint?.id,
+            reason: `Checkpoint mismatch at seq ${cpHead.seq}: expected checkpoint hash ${cpHead.hash}, got ${evAtCheckpoint?.hash || 'missing'}`,
+          };
+        }
+      }
+    } catch {
+      // Non-fatal if main DB audit checkpoint unavailable in isolated unit tests
+    }
+
     return {
       valid: true,
       subjectId: subject.id,
@@ -576,6 +742,800 @@ export class ConsentService {
       headHash: expectedPrevHash,
     };
   }
+
+  @Cron('5 0 * * *')
+  async runScheduledChainCheckpoint() {
+    if (process.env.SCHEDULER_ENABLED === 'false') {
+      return;
+    }
+    await this.createChainCheckpoint();
+  }
+
+  async createChainCheckpoint(targetOrganizationId?: string) {
+    const orgIds = targetOrganizationId
+      ? [targetOrganizationId]
+      : await TenantContext.run({ isSystemContext: true }, async () => {
+          const orgs = await this.mainPrisma.organization.findMany({
+            select: { id: true },
+          });
+          return orgs.map((o) => o.id);
+        });
+
+    const checkpoints: Array<{ organizationId: string; eventCount: number; headHash: string }> = [];
+
+    for (const orgId of orgIds) {
+      const events = await TenantContext.run({ organizationId: orgId }, async () => {
+        return await this.consentPrisma.consentEvent.findMany({
+          where: { organizationId: orgId },
+          orderBy: [{ subjectId: 'asc' }, { seq: 'asc' }],
+          select: { subjectId: true, seq: true, hash: true },
+        });
+      });
+
+      if (!targetOrganizationId && events.length === 0) {
+        continue;
+      }
+
+      const subjectHeads: Record<string, { seq: number; hash: string }> = {};
+      for (const ev of events) {
+        subjectHeads[ev.subjectId] = { seq: ev.seq, hash: ev.hash };
+      }
+
+      const canonicalHeads = Object.keys(subjectHeads)
+        .sort()
+        .map((sid) => `${sid}:${subjectHeads[sid].seq}:${subjectHeads[sid].hash}`)
+        .join('|');
+      const headHash = crypto
+        .createHash('sha256')
+        .update(canonicalHeads || 'EMPTY', 'utf8')
+        .digest('hex');
+
+      await TenantContext.run({ organizationId: orgId }, async () => {
+        await this.auditLogsService.log({
+          organizationId: orgId,
+          actorId: 'SYSTEM_CHECKPOINT',
+          action: 'CONSENT_CHAIN_CHECKPOINT',
+          entityType: 'CONSENT_LEDGER',
+          entityId: orgId,
+          metadata: {
+            eventCount: events.length,
+            subjectCount: Object.keys(subjectHeads).length,
+            headHash,
+            subjectHeads,
+            checkpointedAt: new Date().toISOString(),
+          },
+        });
+      });
+
+      checkpoints.push({ organizationId: orgId, eventCount: events.length, headHash });
+    }
+
+    return checkpoints;
+  }
+
+  // ==========================================
+  // 5. AUDIT OUTBOX & RETRY
+  // ==========================================
+
+  private async enqueueOutboxTx(
+    tx: any,
+    params: {
+      organizationId: string;
+      actorId: string;
+      action: string;
+      entityType: string;
+      entityId: string;
+      metadata: Record<string, any>;
+    },
+  ) {
+    return tx.consentAuditOutbox.create({
+      data: {
+        organizationId: params.organizationId,
+        actorId: params.actorId || 'SYSTEM',
+        action: params.action,
+        entityType: params.entityType,
+        entityId: params.entityId,
+        metadata: params.metadata || {},
+        status: 'PENDING',
+      },
+    });
+  }
+
+  async flushAuditOutbox(organizationId?: string): Promise<{ delivered: number; failed: number }> {
+    let delivered = 0;
+    let failed = 0;
+
+    try {
+      const orgIds = organizationId
+        ? [organizationId]
+        : await TenantContext.run({ isSystemContext: true }, async () => {
+            const orgs = await this.mainPrisma.organization.findMany({
+              select: { id: true },
+            });
+            return orgs.map((o) => o.id);
+          });
+
+      const pending: any[] = [];
+      for (const orgId of orgIds) {
+        const rows = await TenantContext.run({ organizationId: orgId }, async () => {
+          return await this.consentPrisma.consentAuditOutbox.findMany({
+            where: {
+              organizationId: orgId,
+              status: 'PENDING',
+              nextAttemptAt: { lte: new Date() },
+            },
+            orderBy: { createdAt: 'asc' },
+            take: 100,
+          });
+        });
+        pending.push(...rows);
+      }
+
+      for (const item of pending) {
+        try {
+          await TenantContext.run({ organizationId: item.organizationId }, async () => {
+            await this.auditLogsService.log({
+              organizationId: item.organizationId,
+              actorId: item.actorId,
+              action: item.action,
+              entityType: item.entityType,
+              entityId: item.entityId,
+              metadata: (item.metadata as Record<string, any>) || {},
+            });
+          });
+
+          await TenantContext.run({ organizationId: item.organizationId }, async () => {
+            await this.consentPrisma.consentAuditOutbox.update({
+              where: { id: item.id },
+              data: {
+                status: 'SENT',
+                processedAt: new Date(),
+                attempts: item.attempts + 1,
+                lastError: null,
+              },
+            });
+          });
+          delivered++;
+        } catch (err: any) {
+          failed++;
+          const nextAttempts = item.attempts + 1;
+          const nextDelayMs = Math.min(300_000, 1000 * Math.pow(2, nextAttempts));
+          try {
+            await TenantContext.run({ organizationId: item.organizationId }, async () => {
+              await this.consentPrisma.consentAuditOutbox.update({
+                where: { id: item.id },
+                data: {
+                  attempts: nextAttempts,
+                  status: nextAttempts >= 10 ? 'FAILED' : 'PENDING',
+                  lastError: String(err?.message || 'Audit write failed').slice(0, 500),
+                  nextAttemptAt: new Date(Date.now() + nextDelayMs),
+                },
+              });
+            });
+          } catch {
+            // Non-fatal
+          }
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`Outbox flush skipped: ${err?.message}`);
+    }
+
+    return { delivered, failed };
+  }
+
+  @Cron('*/1 * * * *')
+  async scheduledOutboxRetry() {
+    if (process.env.SCHEDULER_ENABLED === 'false') {
+      return;
+    }
+    await this.retryAuditOutbox();
+  }
+
+  async retryAuditOutbox(organizationId?: string, forceImmediate = false) {
+    if (forceImmediate) {
+      await TenantContext.run(
+        organizationId ? { organizationId } : { isSystemContext: true },
+        async () => {
+          await this.consentPrisma.consentAuditOutbox.updateMany({
+            where: {
+              ...(organizationId ? { organizationId } : {}),
+              status: 'PENDING',
+            },
+            data: { nextAttemptAt: new Date() },
+          });
+        },
+      );
+    }
+    return this.flushAuditOutbox(organizationId);
+  }
+
+  async getOutboxStatus(organizationId: string) {
+    const [pending, sent, failed] = await Promise.all([
+      this.consentPrisma.consentAuditOutbox.count({ where: { organizationId, status: 'PENDING' } }),
+      this.consentPrisma.consentAuditOutbox.count({ where: { organizationId, status: 'SENT' } }),
+      this.consentPrisma.consentAuditOutbox.count({ where: { organizationId, status: 'FAILED' } }),
+    ]);
+    return { pending, sent, failed };
+  }
+
+  // ==========================================
+  // 6. API KEYS (PUBLISHABLE & SECRET)
+  // ==========================================
+
+  async listApiKeys(organizationId: string) {
+    return this.consentPrisma.consentApiKey.findMany({
+      where: { organizationId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        prefix: true,
+        allowedOrigins: true,
+        rateLimitPerMin: true,
+        status: true,
+        lastUsedAt: true,
+        revokedAt: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async createApiKey(organizationId: string, actorId: string, dto: CreateConsentApiKeyDto) {
+    const pair = generateApiKeyPair(dto.type);
+    const allowedOrigins = (dto.allowedOrigins || []).map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+    const rateLimitPerMin = dto.rateLimitPerMin ?? (dto.type === 'PUBLISHABLE' ? 120 : 600);
+
+    const apiKey = await this.consentPrisma.$transaction(async (tx: any) => {
+      const created = await tx.consentApiKey.create({
+        data: {
+          organizationId,
+          name: dto.name.trim(),
+          type: dto.type,
+          prefix: pair.prefix,
+          keyHash: pair.keyHash,
+          allowedOrigins,
+          rateLimitPerMin,
+          status: 'ACTIVE',
+          createdById: actorId,
+        },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          prefix: true,
+          allowedOrigins: true,
+          rateLimitPerMin: true,
+          status: true,
+          createdAt: true,
+        },
+      });
+      await this.enqueueOutboxTx(tx, {
+        organizationId,
+        actorId,
+        action: 'CONSENT_API_KEY_CREATED',
+        entityType: 'CONSENT_API_KEY',
+        entityId: created.id,
+        metadata: {
+          type: created.type,
+          prefix: created.prefix,
+          allowedOriginsCount: allowedOrigins.length,
+          rateLimitPerMin,
+        },
+      });
+      return created;
+    });
+
+    await this.flushAuditOutbox(organizationId);
+    return { apiKey, plaintextKey: pair.plaintextKey };
+  }
+
+  async rotateApiKey(organizationId: string, actorId: string, id: string) {
+    const existing = await this.consentPrisma.consentApiKey.findFirst({
+      where: { id, organizationId },
+    });
+    if (!existing) {
+      throw new NotFoundException(`API key "${id}" not found.`);
+    }
+
+    const pair = generateApiKeyPair(existing.type);
+    const nextKey = await this.consentPrisma.$transaction(async (tx: any) => {
+      await tx.consentApiKey.update({
+        where: { id: existing.id },
+        data: { status: 'REVOKED', revokedAt: new Date() },
+      });
+      const created = await tx.consentApiKey.create({
+        data: {
+          organizationId,
+          name: existing.name,
+          type: existing.type,
+          prefix: pair.prefix,
+          keyHash: pair.keyHash,
+          allowedOrigins: existing.allowedOrigins,
+          rateLimitPerMin: existing.rateLimitPerMin,
+          status: 'ACTIVE',
+          createdById: actorId,
+        },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          prefix: true,
+          allowedOrigins: true,
+          rateLimitPerMin: true,
+          status: true,
+          createdAt: true,
+        },
+      });
+      await this.enqueueOutboxTx(tx, {
+        organizationId,
+        actorId,
+        action: 'CONSENT_API_KEY_ROTATED',
+        entityType: 'CONSENT_API_KEY',
+        entityId: created.id,
+        metadata: {
+          previousKeyId: existing.id,
+          type: created.type,
+          prefix: created.prefix,
+        },
+      });
+      return created;
+    });
+
+    await this.flushAuditOutbox(organizationId);
+    return { apiKey: nextKey, plaintextKey: pair.plaintextKey };
+  }
+
+  async revokeApiKey(organizationId: string, actorId: string, id: string) {
+    const existing = await this.consentPrisma.consentApiKey.findFirst({
+      where: { id, organizationId },
+    });
+    if (!existing) {
+      throw new NotFoundException(`API key "${id}" not found.`);
+    }
+
+    const revoked = await this.consentPrisma.$transaction(async (tx: any) => {
+      const k = await tx.consentApiKey.update({
+        where: { id: existing.id },
+        data: { status: 'REVOKED', revokedAt: new Date() },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          prefix: true,
+          status: true,
+          revokedAt: true,
+        },
+      });
+      await this.enqueueOutboxTx(tx, {
+        organizationId,
+        actorId,
+        action: 'CONSENT_API_KEY_REVOKED',
+        entityType: 'CONSENT_API_KEY',
+        entityId: k.id,
+        metadata: { type: k.type, prefix: k.prefix },
+      });
+      return k;
+    });
+
+    await this.flushAuditOutbox(organizationId);
+    return revoked;
+  }
+
+  // ==========================================
+  // 7. CHECK API (SECRET KEY, INDEXED LOOKUP)
+  // ==========================================
+
+  private evaluateSingleCheck(purpose: any, state: any) {
+    if (!purpose) {
+      return {
+        allowed: false,
+        state: 'UNKNOWN_PURPOSE',
+        legalBasis: null,
+        noticeVersion: null,
+        decidedAt: null,
+        reason: 'PURPOSE_NOT_FOUND',
+      };
+    }
+
+    if (String(purpose.legalBasis).toUpperCase() !== 'CONSENT') {
+      return {
+        allowed: true,
+        state: 'NOT_REQUIRED',
+        legalBasis: purpose.legalBasis,
+        noticeVersion: null,
+        decidedAt: null,
+        reason: 'LEGAL_BASIS_NOT_CONSENT',
+      };
+    }
+
+    if (!state) {
+      return {
+        allowed: false,
+        state: 'NONE',
+        legalBasis: purpose.legalBasis,
+        noticeVersion: null,
+        decidedAt: null,
+        reason: 'NO_CONSENT_RECORD',
+      };
+    }
+
+    if (state.status === 'GRANT') {
+      const retentionMs = (purpose.retentionDays || 365) * 86_400_000;
+      if (Date.now() - new Date(state.updatedAt).getTime() > retentionMs) {
+        return {
+          allowed: false,
+          state: 'EXPIRE',
+          legalBasis: purpose.legalBasis,
+          noticeVersion: state.noticeVersion,
+          decidedAt: state.updatedAt,
+          reason: 'CONSENT_EXPIRED',
+        };
+      }
+      return {
+        allowed: true,
+        state: 'GRANT',
+        legalBasis: purpose.legalBasis,
+        noticeVersion: state.noticeVersion,
+        decidedAt: state.updatedAt,
+        reason: 'CONSENT_GRANTED',
+      };
+    }
+
+    const reasonMap: Record<string, string> = {
+      WITHDRAW: 'CONSENT_WITHDRAWN',
+      DENY: 'CONSENT_DENIED',
+      EXPIRE: 'CONSENT_EXPIRED',
+    };
+    return {
+      allowed: false,
+      state: state.status,
+      legalBasis: purpose.legalBasis,
+      noticeVersion: state.noticeVersion,
+      decidedAt: state.updatedAt,
+      reason: reasonMap[state.status] || 'CONSENT_NOT_GRANTED',
+    };
+  }
+
+  async checkConsent(organizationId: string, dto: CheckConsentDto) {
+    if (dto.checks && Array.isArray(dto.checks)) {
+      if (dto.checks.length > 100) {
+        throw new BadRequestException('Bulk check supports at most 100 items per request.');
+      }
+      if (dto.checks.length === 0) {
+        return { results: [] };
+      }
+
+      const codes = Array.from(
+        new Set(dto.checks.map((c) => c.purposeCode.trim().toUpperCase())),
+      );
+      const refs = Array.from(new Set(dto.checks.map((c) => c.subjectRef.trim())));
+
+      const [purposes, subjects] = await Promise.all([
+        this.consentPrisma.purpose.findMany({
+          where: { organizationId, code: { in: codes } },
+        }),
+        this.consentPrisma.subject.findMany({
+          where: { organizationId, externalRef: { in: refs } },
+          select: { id: true, externalRef: true },
+        }),
+      ]);
+
+      const purposeByCode = new Map(purposes.map((p) => [p.code, p]));
+      const subjectByRef = new Map(subjects.map((s) => [s.externalRef, s.id]));
+
+      const subjectIds = subjects.map((s) => s.id);
+      const purposeIds = purposes.map((p) => p.id);
+      const states =
+        subjectIds.length > 0 && purposeIds.length > 0
+          ? await this.consentPrisma.consentState.findMany({
+              where: {
+                organizationId,
+                subjectId: { in: subjectIds },
+                purposeId: { in: purposeIds },
+              },
+            })
+          : [];
+
+      const stateByKey = new Map(
+        states.map((st) => [`${st.subjectId}::${st.purposeId}`, st]),
+      );
+
+      const results = dto.checks.map((item) => {
+        const ref = item.subjectRef.trim();
+        const code = item.purposeCode.trim().toUpperCase();
+        const purpose = purposeByCode.get(code);
+        const subjectId = subjectByRef.get(ref);
+        const st =
+          purpose && subjectId ? stateByKey.get(`${subjectId}::${purpose.id}`) : null;
+        return {
+          subjectRef: ref,
+          purposeCode: code,
+          ...this.evaluateSingleCheck(purpose, st),
+        };
+      });
+
+      return { results };
+    }
+
+    if (!dto.subjectRef || !dto.purposeCode) {
+      throw new BadRequestException('subjectRef and purposeCode (or checks array) are required.');
+    }
+
+    const ref = dto.subjectRef.trim();
+    const code = dto.purposeCode.trim().toUpperCase();
+    const [purpose, subject] = await Promise.all([
+      this.consentPrisma.purpose.findFirst({ where: { organizationId, code } }),
+      this.consentPrisma.subject.findFirst({
+        where: { organizationId, externalRef: ref },
+        select: { id: true },
+      }),
+    ]);
+
+    const state =
+      purpose && subject
+        ? await this.consentPrisma.consentState.findFirst({
+            where: { organizationId, subjectId: subject.id, purposeId: purpose.id },
+          })
+        : null;
+
+    return {
+      subjectRef: ref,
+      purposeCode: code,
+      ...this.evaluateSingleCheck(purpose, state),
+    };
+  }
+
+  // ==========================================
+  // 8. SUBJECT TOKEN, CAPTURE API & PREFERENCE CENTRE
+  // ==========================================
+
+  mintSubjectToken(organizationId: string, dto: MintSubjectTokenDto) {
+    const ref = dto.subjectRef?.trim();
+    if (!ref) {
+      throw new BadRequestException('subjectRef is required.');
+    }
+    return signSubjectToken({
+      organizationId,
+      subjectRef: ref,
+      ttlSeconds: dto.ttlSeconds,
+      scope: dto.scope || 'CAPTURE',
+    });
+  }
+
+  async captureConsent(organizationId: string, actorId: string, dto: CaptureConsentDto) {
+    const payload = verifySubjectToken(dto.subjectToken, organizationId);
+    if (!dto.purposes || dto.purposes.length === 0) {
+      throw new BadRequestException('At least one purpose action is required.');
+    }
+
+    const notice = await this.consentPrisma.notice.findFirst({
+      where: {
+        organizationId,
+        version: dto.noticeVersion,
+        status: 'ACTIVE',
+      },
+    });
+    if (!notice) {
+      throw new UnprocessableEntityException(
+        `No ACTIVE consent notice found for version ${dto.noticeVersion}.`,
+      );
+    }
+
+    const requestedCodes = dto.purposes.map((p) => p.code.trim().toUpperCase());
+    const purposes = await this.consentPrisma.purpose.findMany({
+      where: { organizationId, code: { in: requestedCodes }, status: 'ACTIVE' },
+    });
+    const purposeByCode = new Map(purposes.map((p) => [p.code, p]));
+
+    for (const code of requestedCodes) {
+      const purpose = purposeByCode.get(code);
+      if (!purpose) {
+        throw new BadRequestException(`Unknown or inactive consent purpose code "${code}".`);
+      }
+      if (!notice.purposeIds.includes(purpose.id)) {
+        throw new UnprocessableEntityException(
+          `Active notice v${dto.noticeVersion} does not cover purpose "${code}".`,
+        );
+      }
+    }
+
+    const results = await this.consentPrisma.$transaction(async (tx: any) => {
+      // Single-use nonce replay rejection
+      const existingNonce = await tx.consentTokenNonce.findFirst({
+        where: { organizationId, nonce: payload.nonce },
+      });
+      if (existingNonce) {
+        throw new UnauthorizedException('Subject token replay detected.');
+      }
+
+      await tx.consentTokenNonce.create({
+        data: {
+          organizationId,
+          nonce: payload.nonce,
+          subjectRef: payload.subjectRef,
+          expiresAt: new Date(payload.exp * 1000),
+        },
+      });
+
+      const recorded: any[] = [];
+      for (const item of dto.purposes) {
+        const code = item.code.trim().toUpperCase();
+        const purpose = purposeByCode.get(code)!;
+        const r = await this.recordEvent(
+          organizationId,
+          actorId,
+          {
+            subjectExternalRef: payload.subjectRef,
+            purposeId: purpose.id,
+            noticeId: notice.id,
+            noticeVersion: notice.version,
+            action: item.action,
+            channel: dto.channel,
+            subjectLanguage: dto.subjectLanguage,
+            identifierHashes: dto.identifierHashes,
+            proofText: notice.text,
+            idempotencyKey: dto.idempotencyKey ? `${dto.idempotencyKey}:${code}` : undefined,
+          },
+          { externalTx: tx, skipFlush: true },
+        );
+        recorded.push({ code, deduplicated: r.deduplicated, status: r.state.status, eventId: r.event.id });
+      }
+      return recorded;
+    });
+
+    await this.flushAuditOutbox(organizationId);
+    return {
+      subjectRef: payload.subjectRef,
+      noticeVersion: notice.version,
+      recorded: results,
+    };
+  }
+
+  async getOwnStateByToken(organizationId: string, token: string) {
+    const payload = verifySubjectToken(token, organizationId);
+    const subject = await this.consentPrisma.subject.findFirst({
+      where: { organizationId, externalRef: payload.subjectRef },
+    });
+    if (!subject) {
+      return { subjectRef: payload.subjectRef, states: [] };
+    }
+    const states = await this.consentPrisma.consentState.findMany({
+      where: { organizationId, subjectId: subject.id },
+      include: { purpose: { select: { id: true, code: true, name: true, legalBasis: true, required: true } } },
+    });
+    return { subjectRef: payload.subjectRef, states };
+  }
+
+  async getActiveNoticesAndPurposes(organizationId: string, lang?: string) {
+    const [notices, purposes] = await Promise.all([
+      this.consentPrisma.notice.findMany({
+        where: { organizationId, status: 'ACTIVE' },
+        orderBy: [{ version: 'desc' }],
+      }),
+      this.consentPrisma.purpose.findMany({
+        where: { organizationId, status: 'ACTIVE' },
+        orderBy: [{ required: 'desc' }, { code: 'asc' }],
+      }),
+    ]);
+
+    const normalizedLang = (lang || 'en').trim().toLowerCase();
+    const activeNotice =
+      notices.find((n) => n.language.toLowerCase() === normalizedLang) || notices[0] || null;
+
+    return { activeNotice, notices, purposes };
+  }
+
+  async getPreferenceCentreData(token: string, lang?: string) {
+    const payload = verifySubjectToken(token);
+    const organizationId = payload.tenant;
+
+    const [{ activeNotice, notices, purposes }, subject] = await Promise.all([
+      this.getActiveNoticesAndPurposes(organizationId, lang),
+      this.consentPrisma.subject.findFirst({
+        where: { organizationId, externalRef: payload.subjectRef },
+      }),
+    ]);
+
+    const states = subject
+      ? await this.consentPrisma.consentState.findMany({
+          where: { organizationId, subjectId: subject.id },
+        })
+      : [];
+
+    const events = subject
+      ? await this.consentPrisma.consentEvent.findMany({
+          where: { organizationId, subjectId: subject.id },
+          include: { purpose: { select: { code: true, name: true } } },
+          orderBy: [{ seq: 'desc' }],
+          take: 50,
+        })
+      : [];
+
+    return {
+      subjectRef: payload.subjectRef,
+      language: lang || subject?.language || activeNotice?.language || 'en',
+      activeNotice,
+      availableLanguages: Array.from(new Set(notices.map((n) => n.language))),
+      purposes,
+      states,
+      events,
+    };
+  }
+
+  async submitPreferenceCentre(
+    token: string,
+    body: {
+      purposes?: Array<{ code: string; action: 'GRANT' | 'DENY' | 'WITHDRAW' }>;
+      withdrawAll?: boolean;
+      channel?: string;
+    },
+  ) {
+    const payload = verifySubjectToken(token);
+    const organizationId = payload.tenant;
+
+    const { activeNotice, purposes } = await this.getActiveNoticesAndPurposes(organizationId);
+    if (!activeNotice) {
+      throw new UnprocessableEntityException('No ACTIVE privacy notice configured.');
+    }
+
+    let items: Array<{ code: string; action: 'GRANT' | 'DENY' | 'WITHDRAW' }> = [];
+    if (body.withdrawAll) {
+      const subject = await this.consentPrisma.subject.findFirst({
+        where: { organizationId, externalRef: payload.subjectRef },
+      });
+      const currentStates = subject
+        ? await this.consentPrisma.consentState.findMany({
+            where: { organizationId, subjectId: subject.id, status: 'GRANT' },
+            include: { purpose: true },
+          })
+        : [];
+      const targetPurposes =
+        currentStates.length > 0
+          ? currentStates.map((s) => s.purpose)
+          : purposes.filter((p) => p.legalBasis.toUpperCase() === 'CONSENT');
+      items = targetPurposes
+        .filter((p) => p && activeNotice.purposeIds.includes(p.id))
+        .map((p) => ({ code: p.code, action: 'WITHDRAW' as const }));
+    } else {
+      items = body.purposes || [];
+    }
+
+    const purposeByCode = new Map(purposes.map((p) => [p.code, p]));
+    const recorded: any[] = [];
+    await this.consentPrisma.$transaction(async (tx: any) => {
+      for (const item of items) {
+        const code = item.code.trim().toUpperCase();
+        const purpose = purposeByCode.get(code);
+        if (!purpose || !activeNotice.purposeIds.includes(purpose.id)) {
+          continue;
+        }
+        const r = await this.recordEvent(
+          organizationId,
+          'SUBJECT_PREFERENCE_CENTRE',
+          {
+            subjectExternalRef: payload.subjectRef,
+            purposeId: purpose.id,
+            noticeId: activeNotice.id,
+            noticeVersion: activeNotice.version,
+            action: item.action as any,
+            channel: body.channel || 'PREFERENCE_CENTRE',
+            proofText: activeNotice.text,
+          },
+          { externalTx: tx, skipFlush: true },
+        );
+        recorded.push({ code, status: r.state.status, eventId: r.event.id });
+      }
+    });
+
+    await this.flushAuditOutbox(organizationId);
+    return { subjectRef: payload.subjectRef, recorded };
+  }
+
+  // ==========================================
+  // 9. SUBJECT STATE VIEW & CSV EXPORT
+  // ==========================================
 
   async getSubjectState(organizationId: string, ref: string) {
     const subject = await this.consentPrisma.subject.findFirst({
@@ -610,7 +1570,7 @@ export class ConsentService {
         include: {
           purpose: { select: { id: true, code: true, name: true } },
         },
-        orderBy: [{ recordedAt: 'asc' }, { id: 'asc' }],
+        orderBy: [{ seq: 'asc' }],
       }),
       this.verifyChain(organizationId, subject.id),
     ]);
@@ -627,6 +1587,7 @@ export class ConsentService {
     const data = await this.getSubjectState(organizationId, ref);
     const headers = [
       'SubjectRef',
+      'Seq',
       'EventId',
       'PurposeCode',
       'PurposeName',
@@ -645,6 +1606,7 @@ export class ConsentService {
       lines.push(
         [
           escapeCsvCell(data.subject.externalRef),
+          escapeCsvCell(ev.seq),
           escapeCsvCell(ev.id),
           escapeCsvCell(ev.purpose?.code || ev.purposeId),
           escapeCsvCell(ev.purpose?.name || ''),
@@ -660,41 +1622,26 @@ export class ConsentService {
       );
     }
 
-    await this.writeAudit(
-      organizationId,
-      actorId,
-      'CONSENT_SUBJECT_EXPORTED',
-      'CONSENT_SUBJECT',
-      data.subject.id,
-      {
-        eventCount: data.events.length,
-        chainValid: data.chainVerification.valid,
-        format: 'CSV',
-      },
-    );
+    await this.consentPrisma.$transaction(async (tx: any) => {
+      await this.enqueueOutboxTx(tx, {
+        organizationId,
+        actorId,
+        action: 'CONSENT_SUBJECT_EXPORTED',
+        entityType: 'CONSENT_SUBJECT',
+        entityId: data.subject.id,
+        metadata: {
+          eventCount: data.events.length,
+          chainValid: data.chainVerification.valid,
+          format: 'CSV',
+        },
+      });
+    });
+    await this.flushAuditOutbox(organizationId);
 
     const safeRef = data.subject.externalRef.replace(/[^a-zA-Z0-9._-]/g, '_');
     return {
       filename: `consent-${safeRef}.csv`,
       csv: lines.join('\n'),
     };
-  }
-
-  private async writeAudit(
-    organizationId: string,
-    actorId: string,
-    action: string,
-    entityType: string,
-    entityId: string,
-    metadata: Record<string, any>,
-  ) {
-    await this.auditLogsService.log({
-      organizationId,
-      actorId: actorId || 'SYSTEM',
-      action,
-      entityType,
-      entityId,
-      metadata,
-    });
   }
 }

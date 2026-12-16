@@ -88,9 +88,15 @@ async function main(): Promise<void> {
   if (directUrl) assertLocalUrl('DIRECT_URL', directUrl, allowRemote);
 
   const consentDatabaseUrl =
-    process.env.CONSENT_DATABASE_URL ||
-    fileEnv.CONSENT_DATABASE_URL ||
-    databaseUrl.replace('schema=public', 'schema=consent');
+    'CONSENT_DATABASE_URL' in process.env
+      ? process.env.CONSENT_DATABASE_URL
+      : fileEnv.CONSENT_DATABASE_URL;
+
+  if (!consentDatabaseUrl) {
+    console.error('CONSENT_DATABASE_URL is required for demo:reset (set it in environment or apps/api/.env).');
+    process.exit(1);
+  }
+  assertLocalUrl('CONSENT_DATABASE_URL', consentDatabaseUrl, allowRemote);
 
   const env = {
     ...process.env,

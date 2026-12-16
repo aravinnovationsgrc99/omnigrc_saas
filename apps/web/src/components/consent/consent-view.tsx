@@ -16,6 +16,10 @@ import {
   Trash2,
   Edit3,
   History,
+  KeyRound,
+  Copy,
+  RotateCw,
+  Ban,
 } from 'lucide-react';
 import { apiRequest, getStoredTokens, API_BASE_URL } from '@/lib/api-client';
 import { useAuth } from '@/context/auth-context';
@@ -153,6 +157,29 @@ export function ConsentView() {
   const [selectedSubject, setSelectedSubject] = useState<SubjectDetail | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
 
+  // API Keys & Outbox state (Settings tab)
+  const [apiKeys, setApiKeys] = useState<
+    Array<{
+      id: string;
+      name: string;
+      type: 'PUBLISHABLE' | 'SECRET';
+      prefix: string;
+      allowedOrigins: string[];
+      rateLimitPerMin: number;
+      status: 'ACTIVE' | 'REVOKED';
+      lastUsedAt?: string | null;
+      revokedAt?: string | null;
+      createdAt: string;
+    }>
+  >([]);
+  const [outboxStatus, setOutboxStatus] = useState<{ pending: number; sent: number; failed: number } | null>(null);
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [kName, setKName] = useState('');
+  const [kType, setKType] = useState<'PUBLISHABLE' | 'SECRET'>('PUBLISHABLE');
+  const [kOrigins, setKOrigins] = useState('http://localhost:4100, http://127.0.0.1:4100');
+  const [kRateLimit, setKRateLimit] = useState(120);
+  const [revealedPlaintextKey, setRevealedPlaintextKey] = useState<string | null>(null);
+
   const loadAll = useCallback(async (searchQuery?: string) => {
     setLoading(true);
     setError(null);
@@ -160,14 +187,18 @@ export function ConsentView() {
       const qs = searchQuery && searchQuery.trim()
         ? `?search=${encodeURIComponent(searchQuery.trim())}`
         : '';
-      const [pList, nList, sList] = await Promise.all([
+      const [pList, nList, sList, kList, oStat] = await Promise.all([
         apiRequest<PurposeItem[]>('/consent/purposes'),
         apiRequest<NoticeItem[]>('/consent/notices'),
         apiRequest<SubjectSummary[]>(`/consent/subjects${qs}`),
+        apiRequest<any[]>('/consent/api-keys').catch(() => []),
+        apiRequest<{ pending: number; sent: number; failed: number }>('/consent/outbox/status').catch(() => null),
       ]);
       setPurposes(Array.isArray(pList) ? pList : []);
       setNotices(Array.isArray(nList) ? nList : []);
       setSubjects(Array.isArray(sList) ? sList : []);
+      setApiKeys(Array.isArray(kList) ? kList : []);
+      setOutboxStatus(oStat);
     } catch (err: any) {
       setError(err?.message || 'Unable to load Consent Management data.');
     } finally {
@@ -355,6 +386,63 @@ export function ConsentView() {
     e.preventDefault();
     await handleQuickEvent(eSubjectRef, ePurposeId || purposes[0]?.id, eAction, eChannel);
     setEventModalOpen(false);
+  };
+
+  const handleCreateApiKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const allowedOrigins = kOrigins
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await apiRequest<{ apiKey: any; plaintextKey: string }>('/consent/api-keys', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: kName,
+          type: kType,
+          allowedOrigins: kType === 'PUBLISHABLE' ? allowedOrigins : [],
+          rateLimitPerMin: Number(kRateLimit) || 120,
+        }),
+      });
+      setRevealedPlaintextKey(res.plaintextKey);
+      setKeyModalOpen(false);
+      showToast('API key created. Copy the secret now — it will not be shown again.', 'success');
+      await loadAll(subjectSearch);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to create API key.', 'error');
+    }
+  };
+
+  const handleRotateApiKey = async (id: string) => {
+    try {
+      const res = await apiRequest<{ apiKey: any; plaintextKey: string }>(`/consent/api-keys/${id}/rotate`, {
+        method: 'POST',
+      });
+      setRevealedPlaintextKey(res.plaintextKey);
+      showToast('API key rotated. Copy the new key now — old key is revoked.', 'success');
+      await loadAll(subjectSearch);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to rotate API key.', 'error');
+    }
+  };
+
+  const handleRevokeApiKey = async (id: string) => {
+    try {
+      await apiRequest(`/consent/api-keys/${id}/revoke`, { method: 'POST' });
+      showToast('API key revoked.', 'success');
+      await loadAll(subjectSearch);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to revoke API key.', 'error');
+    }
+  };
+
+  const handleTriggerCheckpoint = async () => {
+    try {
+      await apiRequest('/consent/checkpoint', { method: 'POST' });
+      showToast('Chain-head checkpoint written to Audit Log.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Checkpoint failed.', 'error');
+    }
   };
 
   const openCreatePurpose = () => {
@@ -669,22 +757,144 @@ export function ConsentView() {
 
       {/* TAB 4: SETTINGS */}
       {!loading && !error && tab === 'settings' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Module Licensing &amp; Isolation</div>
-            <div className="text-sm font-semibold text-slate-900">
-              Capability <code>CONSENT_MANAGEMENT</code>: {capabilities?.CONSENT_MANAGEMENT?.isAvailable ? 'ACTIVE' : 'DISABLED'}
+        <div className="space-y-5">
+          {revealedPlaintextKey && (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-amber-900">
+                  Save This API Key Now — Shown Once Only
+                </div>
+                <button
+                  type="button"
+                  className="text-amber-800 hover:text-amber-950 text-xs font-semibold"
+                  onClick={() => setRevealedPlaintextKey(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 bg-white px-3 py-2 rounded border border-amber-200 text-xs font-mono text-slate-900 break-all">
+                  {revealedPlaintextKey}
+                </code>
+                <button
+                  type="button"
+                  className="omni-btn-secondary text-xs px-3 py-2 flex items-center gap-1"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(revealedPlaintextKey);
+                    showToast('Copied API key to clipboard.', 'success');
+                  }}
+                >
+                  <Copy size={13} /> Copy
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Stored in an isolated Prisma client (<code>@prisma/consent-client</code> / <code>CONSENT_DATABASE_URL</code>) with Postgres Row-Level Security enforced per tenant via <code>app.current_tenant</code>.
-            </p>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Module Licensing &amp; Isolation</div>
+              <div className="text-sm font-semibold text-slate-900">
+                Capability <code>CONSENT_MANAGEMENT</code>: {capabilities?.CONSENT_MANAGEMENT?.isAvailable ? 'ACTIVE' : 'DISABLED'}
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Stored in an isolated Prisma client (<code>@prisma/consent-client</code> / <code>CONSENT_DATABASE_URL</code>) with per-tenant HMAC-SHA256 hashing and Postgres Row-Level Security.
+              </p>
+            </div>
+            <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Ledger Checkpoint &amp; Audit Outbox</div>
+              <div className="text-sm font-semibold text-slate-900">
+                Outbox: {outboxStatus ? `${outboxStatus.sent} sent · ${outboxStatus.pending} pending · ${outboxStatus.failed} failed` : 'Active'}
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Daily chain-head checkpoints and transactional audit outbox retries protect main-DB audit integrity without blocking consent capture.
+              </p>
+              {canManage && (
+                <button type="button" className="omni-btn-secondary text-xs px-3 py-1.5" onClick={handleTriggerCheckpoint}>
+                  Run Chain-Head Checkpoint Now
+                </button>
+              )}
+            </div>
           </div>
-          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Tamper-Evident Ledger</div>
-            <div className="text-sm font-semibold text-slate-900">Append-Only SHA-256 Event Chain</div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Every <code>GRANT</code>, <code>DENY</code>, <code>WITHDRAW</code>, and <code>EXPIRE</code> event links to the previous event hash for that subject and is idempotent by key. Audit logs record metadata only.
-            </p>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <KeyRound size={15} className="text-teal-700" />
+                  Consent API Keys (Publishable &amp; Secret)
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Keys are stored as SHA-256 hashes, scoped to this tenant, rate-limited per key, and support instant rotation or revocation.
+                </p>
+              </div>
+              {canManage && (
+                <button
+                  type="button"
+                  className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1"
+                  onClick={() => {
+                    setKName('');
+                    setKType('PUBLISHABLE');
+                    setKOrigins('http://localhost:4100, http://127.0.0.1:4100');
+                    setKRateLimit(120);
+                    setKeyModalOpen(true);
+                  }}
+                >
+                  <Plus size={14} /> New API Key
+                </button>
+              )}
+            </div>
+            {apiKeys.length === 0 ? (
+              <EmptyState
+                icon={KeyRound}
+                title="No consent API keys issued"
+                description="Next step: create a Publishable key for browser capture and a Secret key for server-side Check API calls."
+                actionLabel={canManage ? 'Create API Key' : undefined}
+                onAction={canManage ? () => setKeyModalOpen(true) : undefined}
+              />
+            ) : (
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Name &amp; Prefix</th>
+                    <th className="py-3 px-4">Type</th>
+                    <th className="py-3 px-4">Allowed Origins</th>
+                    <th className="py-3 px-4">Rate Limit</th>
+                    <th className="py-3 px-4">Status</th>
+                    {canManage && <th className="py-3 px-4 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {apiKeys.map((k) => (
+                    <tr key={k.id}>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">{k.name}</div>
+                        <div className="font-mono text-[11px] text-slate-500">{k.prefix}...</div>
+                      </td>
+                      <td className="py-3 px-4 font-mono">{k.type}</td>
+                      <td className="py-3 px-4 text-slate-600">{(k.allowedOrigins || []).join(', ') || '—'}</td>
+                      <td className="py-3 px-4">{k.rateLimitPerMin}/min</td>
+                      <td className="py-3 px-4">
+                        <StatusBadge label={k.status} variant={k.status === 'ACTIVE' ? 'teal' : 'rose'} />
+                      </td>
+                      {canManage && (
+                        <td className="py-3 px-4 text-right space-x-2">
+                          {k.status === 'ACTIVE' && (
+                            <>
+                              <button className="text-slate-600 hover:text-teal-700" title="Rotate key" onClick={() => handleRotateApiKey(k.id)}>
+                                <RotateCw size={14} />
+                              </button>
+                              <button className="text-slate-500 hover:text-red-600" title="Revoke key" onClick={() => handleRevokeApiKey(k.id)}>
+                                <Ban size={14} />
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}
@@ -796,6 +1006,45 @@ export function ConsentView() {
               </>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Create API Key Modal */}
+      {keyModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={handleCreateApiKey} className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Create Consent API Key</h3>
+              <button type="button" onClick={() => setKeyModalOpen(false)}><X size={18} /></button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Key Name</label>
+              <input required value={kName} onChange={(e) => setKName(e.target.value)} placeholder="Patient Portal Browser Key" className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Key Type</label>
+                <select value={kType} onChange={(e) => setKType(e.target.value as any)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg">
+                  <option value="PUBLISHABLE">PUBLISHABLE (Browser)</option>
+                  <option value="SECRET">SECRET (Server)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Rate Limit (/min)</label>
+                <input type="number" min={1} value={kRateLimit} onChange={(e) => setKRateLimit(Number(e.target.value))} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+              </div>
+            </div>
+            {kType === 'PUBLISHABLE' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Allowed Origins (comma-separated)</label>
+                <input value={kOrigins} onChange={(e) => setKOrigins(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setKeyModalOpen(false)}>Cancel</button>
+              <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Generate Key</button>
+            </div>
+          </form>
         </div>
       )}
 
