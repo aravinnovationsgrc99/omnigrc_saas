@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "build": "prisma generate && nest build",
+    "build": "node scripts/generate-consent-prisma.js && nest build",
     "dev": "nest start --watch",
     "start": "node dist/src/main.js",
     "test": "jest",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "prisma:generate": "prisma generate",
+    "prisma:generate": "node scripts/generate-consent-prisma.js",
     "prisma:migrate": "prisma migrate dev",
     "seed": "ts-node prisma/seed.ts"
   },

@@ -39,6 +39,7 @@ import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { seedConsentDemoSample } from './consent-demo-seed';
 import { EvidenceStorageService } from '../src/evidence/evidence-storage.service';
 import { EvidenceScannerService } from '../src/evidence/evidence-scanner.service';
 import { ClamAvScannerEngine } from '../src/evidence/clamav-scanner.engine';
@@ -150,7 +151,7 @@ async function main() {
           },
         });
       }
-      console.log(`Loaded ${(snapshot.publications || []).length} RBI publications (snapshot from ${snapDate}).`);
+  console.log(`Loaded ${(snapshot.publications || []).length} RBI publications (snapshot from ${snapDate}).`);
     }
   }
 
@@ -320,6 +321,7 @@ async function main() {
     'AI_CONTROL_MAPPING',
     'REPORTING_MODULE',
     'REGULATORY_INTELLIGENCE',
+    'CONSENT_MANAGEMENT',
   ];
   const demoLicenseArtifact = generateDevSignedLicenseArtifact({
     licenseId: 'demo-license-meridian-bank-001',
@@ -1171,9 +1173,11 @@ async function main() {
           },
         });
       }
-      console.log(`Loaded ${(snapshot.publications || []).length} RBI publications (snapshot from ${snapDate}).`);
+  console.log(`Loaded ${(snapshot.publications || []).length} RBI publications (snapshot from ${snapDate}).`);
     }
   }
+
+  await seedConsentDemoSample(org.id);
 
   console.log(
     `Bank demo seed completed: ${DEMO_ASSETS.length} assets, ${DEMO_VENDORS.length} vendors, ` +

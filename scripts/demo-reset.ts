@@ -35,24 +35,24 @@ async function dropDemoOrg(dbUrl: string): Promise<void> {
   const orgId = '00000000-0000-0000-0000-000000000001';
   const prisma = new PrismaClient({ datasources: { db: { url: dbUrl } } });
   try {
-    const tables = await prisma.$queryRaw<Array<{ relname: string }>>`
-      SELECT c.relname
+    const tables = await prisma.$queryRaw<Array<{ schema: string; relname: string }>>`
+      SELECT n.nspname AS schema, c.relname
       FROM pg_attribute a
       JOIN pg_class c ON a.attrelid = c.oid
       JOIN pg_namespace n ON c.relnamespace = n.oid
-      WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attname = 'organizationId'
+      WHERE n.nspname IN ('public', 'consent') AND c.relkind = 'r' AND a.attname = 'organizationId'
     `;
-    let remaining = tables.map((t) => t.relname);
+    let remaining = tables.map((t) => `"${t.schema}"."${t.relname}"`);
     for (let pass = 0; pass < 10 && remaining.length > 0; pass++) {
       const next: string[] = [];
-      for (const table of remaining) {
+      for (const qualifiedTable of remaining) {
         try {
           await prisma.$executeRawUnsafe(
-            `DELETE FROM "${table}" WHERE "organizationId" = $1`,
+            `DELETE FROM ${qualifiedTable} WHERE "organizationId" = $1`,
             orgId,
           );
         } catch {
-          next.push(table);
+          next.push(qualifiedTable);
         }
       }
       remaining = next;
@@ -87,10 +87,16 @@ async function main(): Promise<void> {
   assertLocalUrl('DATABASE_URL', databaseUrl, allowRemote);
   if (directUrl) assertLocalUrl('DIRECT_URL', directUrl, allowRemote);
 
+  const consentDatabaseUrl =
+    process.env.CONSENT_DATABASE_URL ||
+    fileEnv.CONSENT_DATABASE_URL ||
+    databaseUrl.replace('schema=public', 'schema=consent');
+
   const env = {
     ...process.env,
     DATABASE_URL: databaseUrl,
     DIRECT_URL: directUrl,
+    CONSENT_DATABASE_URL: consentDatabaseUrl,
     ENABLE_MALWARE_SCANNER: process.env.ENABLE_MALWARE_SCANNER || fileEnv.ENABLE_MALWARE_SCANNER || 'true',
     CLAMAV_HOST: process.env.CLAMAV_HOST || fileEnv.CLAMAV_HOST || 'localhost',
     CLAMAV_PORT: process.env.CLAMAV_PORT || fileEnv.CLAMAV_PORT || '3310',
@@ -100,6 +106,7 @@ async function main(): Promise<void> {
 
   console.log('\n=== 1/6 Applying Prisma migrations ===');
   execSync('npx prisma migrate deploy', { cwd: apiDir, env, stdio: 'inherit' });
+  execSync('npx prisma migrate deploy --schema=prisma/consent/schema.prisma', { cwd: apiDir, env, stdio: 'inherit' });
 
   console.log('\n=== 2/6 Dropping demo organization data ===');
   await dropDemoOrg(directUrl || databaseUrl);

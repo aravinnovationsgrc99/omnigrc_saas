@@ -29,6 +29,7 @@ import { GrcIntelligenceView } from '@/components/intelligence/grc-intelligence-
 import { MsspPartnerPortalView } from '@/components/mssp/mssp-partner-portal-view';
 import { ApprovalCenterView } from '@/components/approval/approval-center-view';
 import { RegulatoryIntelligenceView } from '@/components/regulatory-intelligence/regulatory-intelligence-view';
+import { ConsentView } from '@/components/consent/consent-view';
 
 import { ComingSoon } from '@/components/dashboard/coming-soon';
 import { OnboardingWizard } from '@/components/onboarding/onboarding-wizard';
@@ -276,6 +277,7 @@ export default function MainPage() {
                   />
                 )}
                 {view === 'evidence' && <EvidenceVaultView />}
+                {view === 'consent' && <ConsentView />}
                 {view === 'board' && (
                   <ComplianceBoardView
                     initialFilter={viewParams?.initialFilter || viewParams?.filter}

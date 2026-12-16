@@ -1,0 +1,137 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("CONSENT_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/@prisma/consent-client"
+}
+
+enum PurposeStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+}
+
+enum NoticeStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+}
+
+enum ConsentAction {
+  GRANT
+  DENY
+  WITHDRAW
+  EXPIRE
+}
+
+model Purpose {
+  id                 String        @id @default(uuid())
+  organizationId     String
+  code               String
+  name               String
+  description        String?
+  legalBasis         String
+  dataCategories     String[]
+  retentionDays      Int           @default(365)
+  required           Boolean       @default(false)
+  processorVendorIds String[]
+  version            Int           @default(1)
+  status             PurposeStatus @default(ACTIVE)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  events ConsentEvent[]
+  states ConsentState[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("purposes")
+}
+
+model Notice {
+  id          String       @id @default(uuid())
+  organizationId String
+  title       String?
+  purposeIds  String[]
+  language    String       @default("en")
+  text        String
+  version     Int          @default(1)
+  status      NoticeStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([organizationId, status])
+  @@map("notices")
+}
+
+model Subject {
+  id                String   @id @default(uuid())
+  organizationId    String
+  externalRef       String
+  identifierHashes  String[]
+  language          String   @default("en")
+  guardianSubjectId String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  guardian   Subject?       @relation("SubjectGuardian", fields: [guardianSubjectId], references: [id])
+  dependents Subject[]      @relation("SubjectGuardian")
+  events     ConsentEvent[]
+  states     ConsentState[]
+
+  @@unique([organizationId, externalRef])
+  @@index([organizationId])
+  @@map("subjects")
+}
+
+model ConsentEvent {
+  id               String        @id @default(uuid())
+  organizationId   String
+  subjectId        String
+  purposeId        String
+  noticeId         String?
+  noticeVersion    Int
+  action           ConsentAction
+  channel          String
+  occurredAt       DateTime      @default(now())
+  recordedAt       DateTime      @default(now())
+  idempotencyKey   String?
+  proofTextHash    String?
+  proofPayloadHash String?
+  proofMetadata    Json?
+  prevHash         String
+  hash             String
+
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  purpose Purpose @relation(fields: [purposeId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, subjectId, recordedAt])
+  @@index([organizationId, purposeId])
+  @@map("consent_events")
+}
+
+model ConsentState {
+  id            String        @id @default(uuid())
+  organizationId String
+  subjectId     String
+  purposeId     String
+  status        ConsentAction
+  noticeVersion Int
+  lastEventId   String
+  lastEventHash String
+  channel       String
+  updatedAt     DateTime      @updatedAt
+
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  purpose Purpose @relation(fields: [purposeId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, subjectId, purposeId])
+  @@index([organizationId, subjectId])
+  @@index([organizationId, purposeId])
+  @@map("consent_states")
+}

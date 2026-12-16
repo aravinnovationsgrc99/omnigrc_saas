@@ -42,6 +42,7 @@ export const CANONICAL_CAPABILITIES = [
   { code: 'REPORTING_MODULE', name: 'Reporting & Exports', category: 'GOVERNANCE', hasBg: false },
   { code: 'INTEGRATIONS_HUB', name: 'Integrations Hub', category: 'INTEGRATIONS', hasBg: false },
   { code: 'REGULATORY_INTELLIGENCE', name: 'Regulatory Intelligence & Horizon Scanning', category: 'GOVERNANCE', hasBg: true },
+  { code: 'CONSENT_MANAGEMENT', name: 'Consent Management Platform', category: 'PRIVACY', hasBg: false },
 ];
 
 const TRIVIAL_REASONS = [

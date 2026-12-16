@@ -1,0 +1,217 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Param,
+  Query,
+  Body,
+  UseGuards,
+  BadRequestException,
+  Res,
+} from '@nestjs/common';
+import { Response } from 'express';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { RequireCapability } from '../common/decorators/require-capability.decorator';
+import { RequiresActiveLicense } from '../common/decorators/requires-active-license.decorator';
+import { Role } from '@omnigrc/shared';
+import { ConsentService } from './consent.service';
+import {
+  CreatePurposeDto,
+  UpdatePurposeDto,
+  CreateNoticeDto,
+  UpdateNoticeDto,
+  RecordConsentEventDto,
+} from './dto/consent.dto';
+
+@Controller('consent')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@RequiresActiveLicense()
+@RequireCapability('CONSENT_MANAGEMENT')
+export class ConsentController {
+  constructor(private readonly consentService: ConsentService) {}
+
+  // ==========================================
+  // 1. PURPOSES
+  // ==========================================
+
+  @Get('purposes')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listPurposes(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.listPurposes(organizationId);
+  }
+
+  @Post('purposes')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async createPurpose(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: CreatePurposeDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.createPurpose(organizationId, actorId, dto);
+  }
+
+  @Patch('purposes/:id')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async updatePurpose(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdatePurposeDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.updatePurpose(organizationId, actorId, id, dto);
+  }
+
+  @Delete('purposes/:id')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async deletePurpose(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.deletePurpose(organizationId, actorId, id);
+  }
+
+  // ==========================================
+  // 2. NOTICES
+  // ==========================================
+
+  @Get('notices')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listNotices(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.listNotices(organizationId);
+  }
+
+  @Post('notices')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async createNotice(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: CreateNoticeDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.createNotice(organizationId, actorId, dto);
+  }
+
+  @Patch('notices/:id')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async updateNotice(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateNoticeDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.updateNotice(organizationId, actorId, id, dto);
+  }
+
+  @Delete('notices/:id')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async deleteNotice(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.deleteNotice(organizationId, actorId, id);
+  }
+
+  // ==========================================
+  // 3. SUBJECTS & EVENTS
+  // ==========================================
+
+  @Get('subjects')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listSubjects(
+    @CurrentUser('organizationId') organizationId: string,
+    @Query('search') search?: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.listSubjects(organizationId, search);
+  }
+
+  @Post('events')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async recordEvent(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: RecordConsentEventDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.recordEvent(organizationId, actorId, dto);
+  }
+
+  @Get('subjects/:ref/state')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async getSubjectState(
+    @CurrentUser('organizationId') organizationId: string,
+    @Param('ref') ref: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.getSubjectState(organizationId, ref);
+  }
+
+  @Get('subjects/:ref/verify')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async verifySubjectChain(
+    @CurrentUser('organizationId') organizationId: string,
+    @Param('ref') ref: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.verifyChain(organizationId, ref);
+  }
+
+  @Get('subjects/:ref/export')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async exportSubjectConsent(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('ref') ref: string,
+    @Res() res: Response,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    const { filename, csv } = await this.consentService.exportSubjectCsv(
+      organizationId,
+      actorId,
+      ref,
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(csv);
+  }
+}

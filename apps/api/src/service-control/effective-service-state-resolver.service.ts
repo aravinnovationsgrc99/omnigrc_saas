@@ -24,6 +24,7 @@ export const KNOWN_CAPABILITY_CODES = new Set([
   'REPORTING_MODULE',
   'INTEGRATIONS_HUB',
   'REGULATORY_INTELLIGENCE',
+  'CONSENT_MANAGEMENT',
 ]);
 
 export interface EffectiveServiceStateResult {

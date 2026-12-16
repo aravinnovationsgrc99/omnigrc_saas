@@ -34,6 +34,7 @@ export const VIEW_TITLES: Record<string, string> = {
   audits: 'Audit Management',
   vendors: 'Vendor Risk',
   evidence: 'Evidence Vault',
+  consent: 'Consent Management',
   board: 'Compliance Board',
   intelligence: 'GRC Intelligence',
   'regulatory-intelligence': 'Regulatory Intelligence',

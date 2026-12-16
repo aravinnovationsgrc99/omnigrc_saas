@@ -48,6 +48,7 @@ import { ServiceControlModule } from './service-control/service-control.module';
 import { ServiceCapabilityGuard } from './common/guards/service-capability.guard';
 import { RegulatoryIntelligenceModule } from './regulatory-intelligence/regulatory-intelligence.module';
 import { DirectoryIntegrationModule } from './directory/directory-integration.module';
+import { ConsentModule } from './consent/consent.module';
 
 @Module({
   imports: [
@@ -99,6 +100,7 @@ import { DirectoryIntegrationModule } from './directory/directory-integration.mo
     ServiceControlModule,
     RegulatoryIntelligenceModule,
     DirectoryIntegrationModule,
+    ConsentModule,
   ],
   providers: [
     {

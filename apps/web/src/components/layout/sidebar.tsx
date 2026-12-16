@@ -7,7 +7,7 @@ import {
   LayoutDashboard, ShieldAlert, Boxes, GitMerge, KanbanSquare,
   Settings, Globe2, FileText, Lock, FileCheck, Building2, Bug, ClipboardList, FileSpreadsheet,
   CheckSquare, FileArchive, ShieldCheck, Library, Layers, Sparkles, Building, CheckCircle2,
-  X, Scale, ChevronLeft, ChevronRight, type LucideIcon
+  X, Scale, ChevronLeft, ChevronRight, UserCheck, type LucideIcon
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -26,6 +26,7 @@ export interface NavItem {
   icon: LucideIcon;
   enabled?: boolean;
   capabilityCode?: string;
+  hideUnlessLicensed?: boolean;
   phase?: string;
   roles?: Role[];
 }
@@ -63,6 +64,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { key: 'audits', label: 'Audit Management', icon: ClipboardList, capabilityCode: 'BUSINESS_AUDITS', enabled: true },
       { key: 'vendors', label: 'Vendor Risk', icon: Building2, capabilityCode: 'VENDOR_RISK', enabled: true },
       { key: 'evidence', label: 'Evidence Vault', icon: FileArchive, capabilityCode: 'EVIDENCE_VAULT', enabled: true },
+      { key: 'consent', label: 'Consent', icon: UserCheck, capabilityCode: 'CONSENT_MANAGEMENT', hideUnlessLicensed: true, enabled: true },
       { key: 'board', label: 'Compliance Board', icon: KanbanSquare, capabilityCode: 'GRC_CORE_TASKS', enabled: true },
     ],
   },
@@ -270,6 +272,9 @@ export function Sidebar({
                 const isMsspRole = userRole === Role.MSSP_ADMIN || userRole === Role.MSSP_ANALYST;
                 const isMsspOrg = organization?.type === OrgType.MSSP_PROVIDER;
                 if (!isMsspRole && !isMsspOrg) return false;
+              }
+              if (item.hideUnlessLicensed && (!item.capabilityCode || !capabilities || !hasCapability(item.capabilityCode))) {
+                return false;
               }
               if (isDemoMode && item.capabilityCode && capabilities && !hasCapability(item.capabilityCode)) {
                 return false;
