@@ -16,10 +16,11 @@ CLAMAV_PORT=3310
 DEPLOYMENT_ID=deploy-dev-100
 CONSENT_DATABASE_URL="postgresql://<role>:<password>@localhost:5432/omnigrc?schema=consent"
 CONSENT_HMAC_KEY=<32+ char secret for per-tenant subject/proof HMACs>
+CONSENT_SECRET_ENC_KEY=<32+ char secret for webhook signing secret encryption; must differ from CONSENT_HMAC_KEY>
 CONSENT_SUBJECT_TOKEN_SECRET=<32+ char secret for short-lived capture subjectTokens>
 ```
 
-> **Note:** Set `AI_ENABLED=false` to rehearse or operate in deterministic fallback mode (zero outbound calls to Gemini or Anthropic).
+> **Note:** `ENFORCE_LICENSE_IN_DEV=true` and `ENABLE_MALWARE_SCANNER=true` are required for full capability enforcement and ClamAV evidence scanning in demo/dev runs. Set `AI_ENABLED=false` to rehearse or operate in deterministic fallback mode (zero outbound calls to Gemini or Anthropic).
 
 ## 2. Production Web Build
 

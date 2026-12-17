@@ -33,7 +33,13 @@ import { InlineErrorState } from '@/components/ui/inline-error-state';
 import { StatusBadge, StatusBadgeVariant } from '@/components/ui/status-badge';
 import { SkeletonTable } from '@/components/ui/skeleton';
 
-type ConsentTab = 'purposes' | 'notices' | 'records' | 'integrations' | 'deliveries' | 'settings';
+type ConsentTab = 'purposes' | 'notices' | 'records' | 'integrations' | 'deliveries' | 'dsr' | 'settings';
+
+interface ConsentViewProps {
+  initialTab?: ConsentTab;
+  initialSubjectRef?: string;
+  onNavigateToView?: (view: string, params?: Record<string, any>) => void;
+}
 
 interface PurposeItem {
   id: string;
@@ -66,7 +72,9 @@ interface SubjectSummary {
   externalRef: string;
   language: string;
   identifierHashes: string[];
+  isMinor?: boolean;
   guardianSubjectId?: string | null;
+  erasedAt?: string | null;
   states: Array<{
     id: string;
     purposeId: string;
@@ -87,6 +95,8 @@ interface SubjectDetail {
     purposeId: string;
     noticeVersion: number;
     action: 'GRANT' | 'DENY' | 'WITHDRAW' | 'EXPIRE';
+    actorType?: 'SUBJECT' | 'GUARDIAN' | 'SYSTEM';
+    guardianVerificationMethod?: string | null;
     channel: string;
     occurredAt: string;
     recordedAt: string;
@@ -118,20 +128,20 @@ function statusVariant(status: string): StatusBadgeVariant {
   }
 }
 
-export function ConsentView() {
+export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }: ConsentViewProps = {}) {
   const { user, capabilities } = useAuth();
   const { showToast } = useToast();
   const canManage = user?.role !== Role.EXTERNAL_AUDITOR;
   const isAdmin = user?.role === Role.ADMIN || user?.role === Role.MSSP_ADMIN;
 
-  const [tab, setTab] = useState<ConsentTab>('purposes');
+  const [tab, setTab] = useState<ConsentTab>(initialTab || 'purposes');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [purposes, setPurposes] = useState<PurposeItem[]>([]);
   const [notices, setNotices] = useState<NoticeItem[]>([]);
   const [subjects, setSubjects] = useState<SubjectSummary[]>([]);
-  const [subjectSearch, setSubjectSearch] = useState('');
+  const [subjectSearch, setSubjectSearch] = useState(initialSubjectRef || '');
 
   // Drawer / Modal state
   const [purposeModalOpen, setPurposeModalOpen] = useState(false);
@@ -157,9 +167,39 @@ export function ConsentView() {
   const [ePurposeId, setEPurposeId] = useState('');
   const [eAction, setEAction] = useState<'GRANT' | 'DENY' | 'WITHDRAW' | 'EXPIRE'>('GRANT');
   const [eChannel, setEChannel] = useState('WEB');
+  const [eIsMinor, setEIsMinor] = useState(false);
+  const [eGuardianRef, setEGuardianRef] = useState('');
+  const [eGuardianMethod, setEGuardianMethod] = useState('DIGILOCKER_EKYC_ASSERTED');
 
   const [selectedSubject, setSelectedSubject] = useState<SubjectDetail | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
+
+  // Phase 4+5: DSR, Templates, Violation Incident, Retention Settings
+  const [dsrList, setDsrList] = useState<any[]>([]);
+  const [dsrTypeFilter, setDsrTypeFilter] = useState<string>('ALL');
+  const [dsrStatusFilter, setDsrStatusFilter] = useState<string>('ALL');
+  const [dsrModalOpen, setDsrModalOpen] = useState(false);
+  const [dsrSubjectRef, setDsrSubjectRef] = useState('');
+  const [dsrTypeInput, setDsrTypeInput] = useState<'ACCESS' | 'CORRECTION' | 'ERASURE' | 'WITHDRAWAL' | 'GRIEVANCE'>('ACCESS');
+  const [dsrDetailsInput, setDsrDetailsInput] = useState('');
+  const [dsrCloseTarget, setDsrCloseTarget] = useState<any | null>(null);
+  const [dsrCloseStatus, setDsrCloseStatus] = useState<'IN_PROGRESS' | 'COMPLETED' | 'REJECTED'>('COMPLETED');
+  const [dsrCloseNote, setDsrCloseNote] = useState('');
+
+  const [templatePacks, setTemplatePacks] = useState<any[]>([]);
+  const [selectedPackCode, setSelectedPackCode] = useState<string>('healthcare');
+  const [applyingPack, setApplyingPack] = useState(false);
+
+  const [violationModalOpen, setViolationModalOpen] = useState(false);
+  const [vSubjectRef, setVSubjectRef] = useState('');
+  const [vPurposeCode, setVPurposeCode] = useState('');
+  const [vSeverity, setVSeverity] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('HIGH');
+  const [vDesc, setVDesc] = useState('');
+
+  const [retentionDays, setRetentionDays] = useState<number>(1095);
+  const [dsrDueDays, setDsrDueDays] = useState<number>(30);
+  const [legalGuidanceNote, setLegalGuidanceNote] = useState<string>('');
+  const [savingSettings, setSavingSettings] = useState(false);
 
   // API Keys & Outbox state (Settings tab)
   const [apiKeys, setApiKeys] = useState<
@@ -221,7 +261,7 @@ export function ConsentView() {
         ? `?search=${encodeURIComponent(searchQuery.trim())}`
         : '';
       const fParam = delivFilter && delivFilter !== 'all' ? `?filter=${encodeURIComponent(delivFilter)}` : '';
-      const [pList, nList, sList, kList, oStat, intList, delRes] = await Promise.all([
+      const [pList, nList, sList, kList, oStat, intList, delRes, dsrRows, packRows, settingsRes] = await Promise.all([
         apiRequest<PurposeItem[]>('/consent/purposes'),
         apiRequest<NoticeItem[]>('/consent/notices'),
         apiRequest<SubjectSummary[]>(`/consent/subjects${qs}`),
@@ -229,6 +269,9 @@ export function ConsentView() {
         apiRequest<{ pending: number; sent: number; failed: number }>('/consent/outbox/status').catch(() => null),
         apiRequest<any[]>('/consent/integrations').catch(() => []),
         apiRequest<{ counts: any; items: any[] }>(`/consent/deliveries${fParam}`).catch(() => null),
+        apiRequest<any[]>('/consent/dsr').catch(() => []),
+        apiRequest<any[]>('/consent/templates').catch(() => []),
+        apiRequest<any>('/consent/settings').catch(() => null),
       ]);
       setPurposes(Array.isArray(pList) ? pList : []);
       setNotices(Array.isArray(nList) ? nList : []);
@@ -240,6 +283,13 @@ export function ConsentView() {
         setDeliveryCounts(delRes.counts || null);
         setDeliveries(Array.isArray(delRes.items) ? delRes.items : []);
       }
+      setDsrList(Array.isArray(dsrRows) ? dsrRows : []);
+      setTemplatePacks(Array.isArray(packRows) ? packRows : []);
+      if (settingsRes) {
+        setRetentionDays(settingsRes.postErasureRetentionDays ?? 1095);
+        setDsrDueDays(settingsRes.dsrDefaultDueDays ?? 30);
+        setLegalGuidanceNote(settingsRes.legalGuidanceNote || '');
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to load Consent Management data.');
     } finally {
@@ -248,8 +298,15 @@ export function ConsentView() {
   }, []);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    loadAll(initialSubjectRef);
+    if (initialSubjectRef) {
+      openSubjectDrawer(initialSubjectRef);
+    }
+  }, [loadAll, initialSubjectRef]);
 
   const openSubjectDrawer = async (ref: string) => {
     setDrawerLoading(true);
@@ -425,8 +482,138 @@ export function ConsentView() {
 
   const handleRecordEventSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await handleQuickEvent(eSubjectRef, ePurposeId || purposes[0]?.id, eAction, eChannel);
-    setEventModalOpen(false);
+    try {
+      await apiRequest('/consent/events', {
+        method: 'POST',
+        body: JSON.stringify({
+          subjectExternalRef: eSubjectRef,
+          purposeId: ePurposeId || purposes[0]?.id,
+          action: eAction,
+          channel: eChannel,
+          ...(eIsMinor ? { isMinor: true } : {}),
+          ...(eGuardianRef.trim()
+            ? {
+                guardianSubjectExternalRef: eGuardianRef.trim(),
+                actorType: 'GUARDIAN',
+                guardianVerificationMethod: eGuardianMethod.trim() || 'CLIENT_ASSERTED',
+                guardianAssertedAt: new Date().toISOString(),
+              }
+            : {}),
+          idempotencyKey: `ui-${eSubjectRef}-${ePurposeId || purposes[0]?.id}-${eAction}-${Date.now()}`,
+        }),
+      });
+      showToast(`Recorded ${eAction} event.`, 'success');
+      setEventModalOpen(false);
+      await loadAll(subjectSearch, deliveryFilter);
+      if (selectedSubject?.subject.externalRef === eSubjectRef) {
+        await openSubjectDrawer(eSubjectRef);
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to record consent event.', 'error');
+    }
+  };
+
+  const handleApplyTemplatePack = async () => {
+    setApplyingPack(true);
+    try {
+      const res = await apiRequest<any>(`/consent/templates/${selectedPackCode}/apply`, {
+        method: 'POST',
+      });
+      showToast(
+        `Applied "${res.pack}" pack as DRAFT: ${res.purposesCreated} purposes created (${res.purposesSkipped} skipped), ${res.noticesCreated} notices created (${res.noticesSkipped} skipped).`,
+        'success',
+      );
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to apply template pack.', 'error');
+    } finally {
+      setApplyingPack(false);
+    }
+  };
+
+  const handleReportViolation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest<any>('/consent/violation-incident', {
+        method: 'POST',
+        body: JSON.stringify({
+          subjectRef: vSubjectRef,
+          purposeCode: vPurposeCode,
+          severity: vSeverity,
+          description: vDesc.trim() || undefined,
+        }),
+      });
+      setViolationModalOpen(false);
+      showToast(`Incident created (${res.incident?.id?.slice(0, 8)}) linking back to ${vSubjectRef}.`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to report processing violation.', 'error');
+    }
+  };
+
+  const handleCreateDsr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/consent/dsr', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: dsrTypeInput,
+          subjectRef: dsrSubjectRef,
+          details: dsrDetailsInput.trim() || undefined,
+        }),
+      });
+      setDsrModalOpen(false);
+      setDsrSubjectRef('');
+      setDsrDetailsInput('');
+      showToast('DSR request created and linked to Compliance Board task.', 'success');
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to create DSR request.', 'error');
+    }
+  };
+
+  const handleUpdateDsr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dsrCloseTarget) return;
+    try {
+      const res = await apiRequest<any>(`/consent/dsr/${dsrCloseTarget.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: dsrCloseStatus,
+          resolutionNote: dsrCloseNote.trim() || undefined,
+        }),
+      });
+      setDsrCloseTarget(null);
+      setDsrCloseNote('');
+      showToast(
+        res.pseudonymised
+          ? 'Erasure DSR closed: subject identifiers pseudonymised while preserving ledger.'
+          : `DSR updated to ${dsrCloseStatus}.`,
+        'success',
+      );
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update DSR request.', 'error');
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      await apiRequest('/consent/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          dsrDefaultDueDays: Number(dsrDueDays),
+          postErasureRetentionDays: Number(retentionDays),
+        }),
+      });
+      showToast('Consent retention and DSR SLA settings saved.', 'success');
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save settings.', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   const handleCreateApiKey = async (e: React.FormEvent) => {
@@ -669,9 +856,38 @@ export function ConsentView() {
         </div>
         <div className="flex items-center gap-2">
           {canManage && tab === 'purposes' && (
-            <button className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1.5" onClick={openCreatePurpose}>
-              <Plus size={14} /> New Purpose
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Template pack"
+                value={selectedPackCode}
+                onChange={(e) => setSelectedPackCode(e.target.value)}
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+              >
+                {(templatePacks.length > 0
+                  ? templatePacks
+                  : [
+                      { code: 'healthcare', name: 'Healthcare Pack' },
+                      { code: 'finance', name: 'Finance Pack' },
+                      { code: 'generic', name: 'Generic Pack' },
+                    ]
+                ).map((pk) => (
+                  <option key={pk.code} value={pk.code}>
+                    {pk.name || pk.code}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={applyingPack}
+                onClick={handleApplyTemplatePack}
+                className="omni-btn-secondary text-xs px-3 py-2"
+              >
+                {applyingPack ? 'Applying...' : 'Apply Template Pack (DRAFT)'}
+              </button>
+              <button className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1.5" onClick={openCreatePurpose}>
+                <Plus size={14} /> New Purpose
+              </button>
+            </div>
           )}
           {canManage && tab === 'notices' && (
             <button className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1.5" onClick={openCreateNotice}>
@@ -679,17 +895,48 @@ export function ConsentView() {
             </button>
           )}
           {canManage && tab === 'records' && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="omni-btn-secondary text-xs px-3 py-2 text-rose-700"
+                onClick={() => {
+                  setVSubjectRef(subjects[0]?.externalRef || '');
+                  setVPurposeCode(purposes[0]?.code || '');
+                  setVSeverity('HIGH');
+                  setVDesc('');
+                  setViolationModalOpen(true);
+                }}
+              >
+                Report Processing Without Consent
+              </button>
+              <button
+                className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1.5"
+                onClick={() => {
+                  setESubjectRef('');
+                  setEPurposeId(purposes[0]?.id || '');
+                  setEAction('GRANT');
+                  setEChannel('WEB');
+                  setEIsMinor(false);
+                  setEGuardianRef('');
+                  setEventModalOpen(true);
+                }}
+              >
+                <Plus size={14} /> Record Event
+              </button>
+            </div>
+          )}
+          {canManage && tab === 'dsr' && (
             <button
+              type="button"
               className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1.5"
               onClick={() => {
-                setESubjectRef('');
-                setEPurposeId(purposes[0]?.id || '');
-                setEAction('GRANT');
-                setEChannel('WEB');
-                setEventModalOpen(true);
+                setDsrSubjectRef(subjects[0]?.externalRef || '');
+                setDsrTypeInput('ACCESS');
+                setDsrDetailsInput('');
+                setDsrModalOpen(true);
               }}
             >
-              <Plus size={14} /> Record Event
+              <Plus size={14} /> New DSR Request
             </button>
           )}
           {isAdmin && tab === 'integrations' && (
@@ -724,6 +971,7 @@ export function ConsentView() {
               label: `Deliveries (${(deliveryCounts?.pending ?? 0) + (deliveryCounts?.delivered ?? 0) + (deliveryCounts?.acknowledged ?? 0) + (deliveryCounts?.failed ?? 0)})`,
               icon: Activity,
             },
+            { key: 'dsr', label: `DSR (${dsrList.length})`, icon: ShieldAlert },
             { key: 'settings', label: 'Settings', icon: Settings },
           ] as const
         ).map((t) => {
@@ -921,7 +1169,21 @@ export function ConsentView() {
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {subjects.map((s) => (
                     <tr key={s.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4 font-mono font-semibold text-slate-900">{s.externalRef}</td>
+                      <td className="py-3 px-4 font-mono font-semibold text-slate-900">
+                        <div>{s.externalRef}</div>
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {(s.isMinor || s.guardianSubjectId) && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-sans font-semibold">
+                              Minor · Guardian Managed
+                            </span>
+                          )}
+                          {s.erasedAt && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-sans font-semibold">
+                              Pseudonymised ({new Date(s.erasedAt).toLocaleDateString()})
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="py-3 px-4 text-slate-600 uppercase">{s.language}</td>
                       <td className="py-3 px-4">
                         <div className="flex flex-wrap gap-1">
@@ -1243,7 +1505,124 @@ export function ConsentView() {
         </div>
       )}
 
-      {/* TAB 6: SETTINGS */}
+      {/* TAB 6: DSR QUEUE */}
+      {!loading && !error && tab === 'dsr' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-slate-600">
+              Track Data Principal rights &amp; grievances. Completing an ERASURE request pseudonymises subject identifiers while keeping the consent ledger; client systems handle downstream record deletion separately.
+            </p>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Filter DSR by type"
+                value={dsrTypeFilter}
+                onChange={(e) => setDsrTypeFilter(e.target.value)}
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+              >
+                <option value="ALL">All Types</option>
+                <option value="ACCESS">ACCESS</option>
+                <option value="CORRECTION">CORRECTION</option>
+                <option value="ERASURE">ERASURE</option>
+                <option value="WITHDRAWAL">WITHDRAWAL</option>
+                <option value="GRIEVANCE">GRIEVANCE</option>
+              </select>
+              <select
+                aria-label="Filter DSR by status"
+                value={dsrStatusFilter}
+                onChange={(e) => setDsrStatusFilter(e.target.value)}
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="OPEN">OPEN</option>
+                <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="COMPLETED">COMPLETED</option>
+                <option value="REJECTED">REJECTED</option>
+              </select>
+            </div>
+          </div>
+
+          {dsrList.filter(
+            (d) =>
+              (dsrTypeFilter === 'ALL' || d.type === dsrTypeFilter) &&
+              (dsrStatusFilter === 'ALL' || d.status === dsrStatusFilter),
+          ).length === 0 ? (
+            <EmptyState
+              icon={ShieldAlert}
+              title="No matching DSR requests"
+              description="Next step: rights requests submitted from the Preference Centre or created by operators appear here with automatic Compliance Board tracking."
+              actionLabel={canManage ? 'Create DSR Request' : undefined}
+              onAction={canManage ? () => setDsrModalOpen(true) : undefined}
+            />
+          ) : (
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Subject Ref</th>
+                    <th className="py-3 px-4">Type</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Due Date</th>
+                    <th className="py-3 px-4">Resolution Note</th>
+                    {canManage && <th className="py-3 px-4 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {dsrList
+                    .filter(
+                      (d) =>
+                        (dsrTypeFilter === 'ALL' || d.type === dsrTypeFilter) &&
+                        (dsrStatusFilter === 'ALL' || d.status === dsrStatusFilter),
+                    )
+                    .map((d) => (
+                      <tr key={d.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4">
+                          <div className="font-mono font-semibold text-slate-900">{d.subjectRef}</div>
+                          {d.details && <div className="text-[11px] text-slate-500 mt-0.5">{d.details}</div>}
+                        </td>
+                        <td className="py-3 px-4 font-mono">{d.type}</td>
+                        <td className="py-3 px-4">
+                          <StatusBadge
+                            label={d.status}
+                            variant={
+                              d.status === 'COMPLETED'
+                                ? 'teal'
+                                : d.status === 'REJECTED'
+                                  ? 'rose'
+                                  : d.status === 'IN_PROGRESS'
+                                    ? 'slate'
+                                    : 'amber'
+                            }
+                          />
+                        </td>
+                        <td className="py-3 px-4 text-slate-600">{new Date(d.dueAt).toLocaleDateString()}</td>
+                        <td className="py-3 px-4 text-slate-600">{d.resolutionNote || '—'}</td>
+                        {canManage && (
+                          <td className="py-3 px-4 text-right">
+                            {d.status !== 'COMPLETED' && d.status !== 'REJECTED' && (
+                              <button
+                                type="button"
+                                className="omni-btn-secondary text-[11px] px-2.5 py-1"
+                                onClick={() => {
+                                  setDsrCloseTarget(d);
+                                  setDsrCloseStatus('COMPLETED');
+                                  setDsrCloseNote('');
+                                }}
+                              >
+                                Update / Close
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 7: SETTINGS */}
       {!loading && !error && tab === 'settings' && (
         <div className="space-y-5">
           {revealedPlaintextKey && (
@@ -1302,6 +1681,57 @@ export function ConsentView() {
                 </button>
               )}
             </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Retention of Consent Records After Erasure &amp; DSR Defaults
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {legalGuidanceNote ||
+                  'Legal counsel sets the retention period for consent ledger records after an erasure request. Completed erasure pseudonymises subject identifiers while keeping the ledger.'}
+              </p>
+            </div>
+            <form onSubmit={handleSaveSettings} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Retention After Erasure (Days, set by counsel)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={!isAdmin}
+                  value={retentionDays}
+                  onChange={(e) => setRetentionDays(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Default DSR Due Window (Days)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={!isAdmin}
+                  value={dsrDueDays}
+                  onChange={(e) => setDsrDueDays(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              {isAdmin && (
+                <div>
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="omni-btn-primary text-xs px-4 py-2"
+                  >
+                    {savingSettings ? 'Saving...' : 'Save Retention Settings'}
+                  </button>
+                </div>
+              )}
+            </form>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
@@ -1419,6 +1849,21 @@ export function ConsentView() {
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
+                    {canManage && (
+                      <button
+                        type="button"
+                        className="omni-btn-secondary text-[11px] px-2.5 py-1 text-rose-700"
+                        onClick={() => {
+                          setVSubjectRef(selectedSubject.subject.externalRef);
+                          setVPurposeCode(selectedSubject.states[0]?.purpose?.code || purposes[0]?.code || '');
+                          setVSeverity('HIGH');
+                          setVDesc('');
+                          setViolationModalOpen(true);
+                        }}
+                      >
+                        Report Violation
+                      </button>
+                    )}
                     <button
                       className="omni-btn-secondary text-[11px] px-2.5 py-1 flex items-center gap-1"
                       onClick={() => verifySubjectChain(selectedSubject.subject.externalRef)}
@@ -1478,6 +1923,11 @@ export function ConsentView() {
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
                               <StatusBadge label={ev.action} variant={statusVariant(ev.action)} />
+                              {ev.actorType === 'GUARDIAN' && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
+                                  GUARDIAN{ev.guardianVerificationMethod ? ` (${ev.guardianVerificationMethod})` : ''}
+                                </span>
+                              )}
                               <span className="font-semibold text-slate-900">{ev.purpose?.code || ev.purposeId}</span>
                               <span className="text-slate-500">via {ev.channel} (v{ev.noticeVersion})</span>
                             </div>
@@ -1656,6 +2106,36 @@ export function ConsentView() {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Channel</label>
                 <input required value={eChannel} onChange={(e) => setEChannel(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
               </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input type="checkbox" checked={eIsMinor} onChange={(e) => setEIsMinor(e.target.checked)} />
+                Minor / Managed by Guardian
+              </label>
+              {eIsMinor && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Guardian External Ref</label>
+                    <input
+                      value={eGuardianRef}
+                      onChange={(e) => setEGuardianRef(e.target.value)}
+                      placeholder="GUARDIAN-0001"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Verification Method Label</label>
+                    <input
+                      value={eGuardianMethod}
+                      onChange={(e) => setEGuardianMethod(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    Guardian identity verification is the integrating client system&apos;s responsibility.
+                  </p>
+                </>
+              )}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setEventModalOpen(false)}>Cancel</button>
@@ -1864,6 +2344,125 @@ export function ConsentView() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Report Violation Incident Modal */}
+      {violationModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={handleReportViolation} className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Report Processing Without Consent</h3>
+              <button type="button" onClick={() => setViolationModalOpen(false)}><X size={18} /></button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Creates a Privacy Consent Violation incident linked to this opaque subject reference (never put personal data in the title).
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Subject Reference</label>
+              <input required value={vSubjectRef} onChange={(e) => setVSubjectRef(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Purpose</label>
+                <select value={vPurposeCode} onChange={(e) => setVPurposeCode(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg">
+                  {purposes.map((p) => (
+                    <option key={p.id} value={p.code}>{p.code}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Severity</label>
+                <select value={vSeverity} onChange={(e) => setVSeverity(e.target.value as any)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg">
+                  <option value="LOW">LOW</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Summary (No PII)</label>
+              <textarea rows={3} value={vDesc} onChange={(e) => setVDesc(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setViolationModalOpen(false)}>Cancel</button>
+              <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Create Incident</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Create DSR Modal */}
+      {dsrModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={handleCreateDsr} className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">New DSR Request</h3>
+              <button type="button" onClick={() => setDsrModalOpen(false)}><X size={18} /></button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Type</label>
+              <select value={dsrTypeInput} onChange={(e) => setDsrTypeInput(e.target.value as any)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg">
+                <option value="ACCESS">ACCESS</option>
+                <option value="CORRECTION">CORRECTION</option>
+                <option value="ERASURE">ERASURE</option>
+                <option value="WITHDRAWAL">WITHDRAWAL</option>
+                <option value="GRIEVANCE">GRIEVANCE</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Subject Reference</label>
+              <input required value={dsrSubjectRef} onChange={(e) => setDsrSubjectRef(e.target.value)} placeholder="SUBJ-0001" className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Details</label>
+              <textarea rows={3} value={dsrDetailsInput} onChange={(e) => setDsrDetailsInput(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setDsrModalOpen(false)}>Cancel</button>
+              <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Create DSR</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Update / Close DSR Modal */}
+      {dsrCloseTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={handleUpdateDsr} className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                Update DSR · {dsrCloseTarget.type} ({dsrCloseTarget.subjectRef})
+              </h3>
+              <button type="button" onClick={() => setDsrCloseTarget(null)}><X size={18} /></button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">New Status</label>
+              <select value={dsrCloseStatus} onChange={(e) => setDsrCloseStatus(e.target.value as any)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg">
+                <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="COMPLETED">COMPLETED (Close)</option>
+                <option value="REJECTED">REJECTED (Close)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Resolution Note {dsrCloseStatus !== 'IN_PROGRESS' ? '(Required to close)' : ''}
+              </label>
+              <textarea
+                required={dsrCloseStatus !== 'IN_PROGRESS'}
+                rows={3}
+                value={dsrCloseNote}
+                onChange={(e) => setDsrCloseNote(e.target.value)}
+                placeholder="Document verification and outcome summary"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setDsrCloseTarget(null)}>Cancel</button>
+              <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Save DSR Update</button>
+            </div>
+          </form>
         </div>
       )}
     </div>

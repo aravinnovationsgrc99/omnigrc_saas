@@ -266,6 +266,14 @@ export function Sidebar({
             const isDemoMode =
               process.env.NEXT_PUBLIC_DEMO_MODE === 'true' ||
               (typeof document !== 'undefined' && document.body?.dataset?.demoMode === 'true');
+            const isConsentStandalone = Boolean(
+              capabilities &&
+                hasCapability('CONSENT_MANAGEMENT') &&
+                !hasCapability('GRC_CORE_CONTROLS') &&
+                !hasCapability('GRC_CORE_RISKS') &&
+                !hasCapability('FRAMEWORK_LIBRARY') &&
+                !hasCapability('EVIDENCE_VAULT'),
+            );
             const visibleItems = section.items.filter((item) => {
               if (item.roles && !hasRole(userRole, item.roles)) return false;
               if (item.key === 'mssp') {
@@ -273,10 +281,13 @@ export function Sidebar({
                 const isMsspOrg = organization?.type === OrgType.MSSP_PROVIDER;
                 if (!isMsspRole && !isMsspOrg) return false;
               }
+              if (isConsentStandalone && !['dashboard', 'consent', 'audit', 'settings'].includes(item.key)) {
+                return false;
+              }
               if (item.hideUnlessLicensed && (!item.capabilityCode || !capabilities || !hasCapability(item.capabilityCode))) {
                 return false;
               }
-              if (isDemoMode && item.capabilityCode && capabilities && !hasCapability(item.capabilityCode)) {
+              if ((isDemoMode || isConsentStandalone) && item.capabilityCode && capabilities && !hasCapability(item.capabilityCode)) {
                 return false;
               }
               return true;
@@ -317,7 +328,7 @@ export function Sidebar({
                     const isCapabilityError =
                       isCapabilityRequired && !loading && (capabilitiesStatus === 'error' || capabilities === null);
                     const isConfirmedLicensed =
-                      item.capabilityCode === 'REGULATORY_INTELLIGENCE'
+                      item.capabilityCode === 'REGULATORY_INTELLIGENCE' && !isConsentStandalone
                         ? true
                         : item.capabilityCode ? (capabilities ? hasCapability(item.capabilityCode) : false) : true;
                     const isConfirmedUnlicensed =

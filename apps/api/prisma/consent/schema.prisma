@@ -68,6 +68,27 @@ enum AckStatus {
   FAILED
 }
 
+enum ConsentActorType {
+  SUBJECT
+  GUARDIAN
+  SYSTEM
+}
+
+enum DsrType {
+  ACCESS
+  CORRECTION
+  ERASURE
+  WITHDRAWAL
+  GRIEVANCE
+}
+
+enum DsrStatus {
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
+
 model Purpose {
   id                 String        @id @default(uuid())
   organizationId     String
@@ -110,14 +131,16 @@ model Notice {
 }
 
 model Subject {
-  id                String   @id @default(uuid())
+  id                String    @id @default(uuid())
   organizationId    String
   externalRef       String
   identifierHashes  String[]
-  language          String   @default("en")
+  language          String    @default("en")
+  isMinor           Boolean   @default(false)
   guardianSubjectId String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  erasedAt          DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   guardian   Subject?       @relation("SubjectGuardian", fields: [guardianSubjectId], references: [id])
   dependents Subject[]      @relation("SubjectGuardian")
@@ -130,17 +153,21 @@ model Subject {
 }
 
 model ConsentEvent {
-  id               String        @id @default(uuid())
-  organizationId   String
-  subjectId        String
-  purposeId        String
-  seq              Int
-  noticeId         String?
-  noticeVersion    Int
-  action           ConsentAction
-  channel          String
-  occurredAt       DateTime      @default(now())
-  recordedAt       DateTime      @default(now())
+  id                         String           @id @default(uuid())
+  organizationId             String
+  subjectId                  String
+  purposeId                  String
+  seq                        Int
+  noticeId                   String?
+  noticeVersion              Int
+  action                     ConsentAction
+  channel                    String
+  actorType                  ConsentActorType @default(SUBJECT)
+  guardianSubjectId          String?
+  guardianVerificationMethod String?
+  guardianAssertedAt         DateTime?
+  occurredAt                 DateTime         @default(now())
+  recordedAt                 DateTime         @default(now())
   idempotencyKey   String?
   proofTextHash    String?
   proofPayloadHash String?
@@ -332,4 +359,36 @@ model ConsentAcknowledgement {
   @@index([organizationId, outboxEventId])
   @@index([organizationId, deliveryId, receivedAt])
   @@map("consent_acknowledgements")
+}
+
+model ConsentDsrRequest {
+  id               String    @id @default(uuid())
+  organizationId   String
+  type             DsrType
+  subjectRef       String
+  status           DsrStatus @default(OPEN)
+  details          String?
+  dueAt            DateTime
+  assignee         String?
+  resolutionNote   String?
+  complianceTaskId String?
+  closedAt         DateTime?
+  createdById      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([organizationId, status, dueAt])
+  @@map("consent_dsr_requests")
+}
+
+model ConsentOrgSettings {
+  id                       String   @id @default(uuid())
+  organizationId           String   @unique
+  dsrDefaultDueDays        Int      @default(30)
+  postErasureRetentionDays Int      @default(1095)
+  updatedById              String?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  @@map("consent_org_settings")
 }

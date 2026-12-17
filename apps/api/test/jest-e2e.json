@@ -1,6 +1,7 @@
 {
   "moduleFileExtensions": ["js", "json", "ts"],
   "rootDir": ".",
+  "setupFiles": ["./jest-setup-consent-env.js"],
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
   "transform": {

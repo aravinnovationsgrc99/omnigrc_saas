@@ -102,6 +102,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       CONSENT_DATABASE_URL: ${CONSENT_DATABASE_URL:?CONSENT_DATABASE_URL is required}
       CONSENT_HMAC_KEY: ${CONSENT_HMAC_KEY:?CONSENT_HMAC_KEY is required}
+      CONSENT_SECRET_ENC_KEY: ${CONSENT_SECRET_ENC_KEY:?CONSENT_SECRET_ENC_KEY is required}
       CONSENT_SUBJECT_TOKEN_SECRET: ${CONSENT_SUBJECT_TOKEN_SECRET:-}
       REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
@@ -177,8 +178,73 @@ services:
     restart: unless-stopped
     environment:
       HOSTNAME: 0.0.0.0
+      INTERNAL_API_URL: http://api:4000
     depends_on:
       - api
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # Standalone Consent-only profile (api, web, postgres, redis; no clamav or AI)
+  api-consent:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: omnigrc-api:v1.0.0
+    profiles: ["consent-only"]
+    restart: unless-stopped
+    environment:
+      PORT: 4000
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      CONSENT_DATABASE_URL: ${CONSENT_DATABASE_URL:?CONSENT_DATABASE_URL is required}
+      CONSENT_HMAC_KEY: ${CONSENT_HMAC_KEY:?CONSENT_HMAC_KEY is required}
+      CONSENT_SECRET_ENC_KEY: ${CONSENT_SECRET_ENC_KEY:?CONSENT_SECRET_ENC_KEY is required}
+      CONSENT_SUBJECT_TOKEN_SECRET: ${CONSENT_SUBJECT_TOKEN_SECRET:-}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required}
+      DEPLOYMENT_ID: ${DEPLOYMENT_ID}
+      ORGANIZATION_ID: ${ORGANIZATION_ID}
+      LICENSE_VERIFICATION_PUBLIC_KEY: ${LICENSE_VERIFICATION_PUBLIC_KEY}
+      LICENSE_VERIFICATION_KEY_ID: ${LICENSE_VERIFICATION_KEY_ID}
+      REGISTRATION_SECRET: ${REGISTRATION_SECRET}
+      CONTROL_PLANE_PROVISIONING_SECRET: ${CONTROL_PLANE_PROVISIONING_SECRET:-}
+      CONTROL_PLANE_M2M_SECRET: ${CONTROL_PLANE_M2M_SECRET:-}
+      AI_ENABLED: "false"
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      ENABLE_MALWARE_SCANNER: "false"
+    ports:
+      - "4000:4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  web-consent:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: omnigrc-web:v1.0.0
+    profiles: ["consent-only"]
+    restart: unless-stopped
+    environment:
+      HOSTNAME: 0.0.0.0
+      INTERNAL_API_URL: http://api-consent:4000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api-consent:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s

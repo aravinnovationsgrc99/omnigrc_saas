@@ -13,6 +13,7 @@ import * as crypto from 'crypto';
 import { ConsentPrismaService } from './consent-prisma.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { SchedulerLockService } from '../notifications/cron/scheduler-lock.service';
 import {
   ConsentIntegrationsService,
   mapActionToEventType,
@@ -71,6 +72,7 @@ export class ConsentService {
     private readonly mainPrisma: PrismaService,
     private readonly auditLogsService: AuditLogsService,
     @Optional() private readonly integrationsService?: ConsentIntegrationsService,
+    @Optional() private readonly schedulerLock?: SchedulerLockService,
   ) {}
 
   private async runPostEventIntegrationHooks(
@@ -504,6 +506,7 @@ export class ConsentService {
       }
 
       // 4. Find or create Subject with per-tenant HMAC identifier hashes
+      const isMinorFlag = Boolean(dto.isMinor || guardianSubjectId);
       const hmacIds = (dto.identifierHashes || []).map((v) =>
         hmacTaggedIdentifier(organizationId, v),
       );
@@ -517,16 +520,18 @@ export class ConsentService {
             externalRef,
             identifierHashes: Array.from(new Set(hmacIds)),
             language: (dto.subjectLanguage || 'en').trim().toLowerCase(),
+            isMinor: isMinorFlag,
             guardianSubjectId: guardianSubjectId || null,
           },
         });
-      } else if (hmacIds.length > 0 || guardianSubjectId) {
+      } else if (hmacIds.length > 0 || guardianSubjectId || (isMinorFlag && !subject.isMinor)) {
         subject = await tx.subject.update({
           where: { id: subject.id },
           data: {
             ...(hmacIds.length > 0
               ? { identifierHashes: Array.from(new Set([...subject.identifierHashes, ...hmacIds])) }
               : {}),
+            ...(isMinorFlag && !subject.isMinor ? { isMinor: true } : {}),
             ...(guardianSubjectId ? { guardianSubjectId } : {}),
           },
         });
@@ -579,6 +584,19 @@ export class ConsentService {
           ? hmacTenantValue(organizationId, JSON.stringify(dto.proofMetadata))
           : null;
 
+      const effectiveGuardianSubjectId = guardianSubjectId || subject.guardianSubjectId || null;
+      const actorType: 'SUBJECT' | 'GUARDIAN' | 'SYSTEM' =
+        (dto.actorType as any) || (guardianSubjectId ? 'GUARDIAN' : 'SUBJECT');
+      const guardianVerificationMethod =
+        dto.guardianVerificationMethod?.trim() ||
+        (actorType === 'GUARDIAN' ? 'CLIENT_ASSERTED' : null);
+      const guardianAssertedAt = dto.guardianAssertedAt
+        ? new Date(dto.guardianAssertedAt)
+        : actorType === 'GUARDIAN'
+          ? occurredAt
+          : null;
+      const eventGuardianSubjectId = actorType === 'GUARDIAN' ? effectiveGuardianSubjectId : null;
+
       const hash = computeConsentEventHash({
         organizationId,
         subjectId: subject.id,
@@ -587,6 +605,10 @@ export class ConsentService {
         noticeVersion,
         action: dto.action,
         channel: dto.channel.trim(),
+        actorType,
+        guardianSubjectId: eventGuardianSubjectId,
+        guardianVerificationMethod,
+        guardianAssertedAtIso: guardianAssertedAt ? guardianAssertedAt.toISOString() : null,
         occurredAtIso: occurredAt.toISOString(),
         proofTextHash,
         proofPayloadHash,
@@ -604,6 +626,10 @@ export class ConsentService {
           noticeVersion,
           action: dto.action,
           channel: dto.channel.trim(),
+          actorType,
+          guardianSubjectId: eventGuardianSubjectId,
+          guardianVerificationMethod,
+          guardianAssertedAt,
           occurredAt,
           recordedAt,
           idempotencyKey: dto.idempotencyKey || null,
@@ -656,6 +682,8 @@ export class ConsentService {
           purposeCode: purpose.code,
           seq: event.seq,
           action: event.action,
+          actorType: event.actorType,
+          hasGuardian: Boolean(event.guardianSubjectId),
           noticeVersion: event.noticeVersion,
           channel: event.channel,
           prevHash: event.prevHash,
@@ -782,6 +810,12 @@ export class ConsentService {
         noticeVersion: ev.noticeVersion,
         action: ev.action,
         channel: ev.channel,
+        actorType: ev.actorType,
+        guardianSubjectId: ev.guardianSubjectId,
+        guardianVerificationMethod: ev.guardianVerificationMethod,
+        guardianAssertedAtIso: ev.guardianAssertedAt
+          ? new Date(ev.guardianAssertedAt).toISOString()
+          : null,
         occurredAtIso: new Date(ev.occurredAt).toISOString(),
         proofTextHash: ev.proofTextHash,
         proofPayloadHash: ev.proofPayloadHash,
@@ -857,6 +891,14 @@ export class ConsentService {
   @Cron('5 0 * * *')
   async runScheduledChainCheckpoint() {
     if (process.env.SCHEDULER_ENABLED === 'false') {
+      return;
+    }
+    if (this.schedulerLock) {
+      await this.schedulerLock.withLock(
+        BigInt('80103003'),
+        'ConsentChainCheckpoint',
+        async () => this.createChainCheckpoint(),
+      );
       return;
     }
     await this.createChainCheckpoint();
@@ -1038,6 +1080,14 @@ export class ConsentService {
   @Cron('*/1 * * * *')
   async scheduledOutboxRetry() {
     if (process.env.SCHEDULER_ENABLED === 'false') {
+      return;
+    }
+    if (this.schedulerLock) {
+      await this.schedulerLock.withLock(
+        BigInt('80103004'),
+        'ConsentOutboxRetry',
+        async () => this.retryAuditOutbox(),
+      );
       return;
     }
     await this.retryAuditOutbox();
@@ -1238,7 +1288,16 @@ export class ConsentService {
   // 7. CHECK API (SECRET KEY, INDEXED LOOKUP)
   // ==========================================
 
-  private evaluateSingleCheck(purpose: any, state: any) {
+  private evaluateSingleCheck(
+    purpose: any,
+    state: any,
+    subject?: { isMinor?: boolean; guardianSubjectId?: string | null } | null,
+    lastEvent?: { actorType?: string | null; guardianSubjectId?: string | null } | null,
+  ) {
+    const isManagedByGuardian = Boolean(
+      subject && (subject.isMinor || subject.guardianSubjectId),
+    );
+
     if (!purpose) {
       return {
         allowed: false,
@@ -1247,6 +1306,7 @@ export class ConsentService {
         noticeVersion: null,
         decidedAt: null,
         reason: 'PURPOSE_NOT_FOUND',
+        managedByGuardian: isManagedByGuardian,
       };
     }
 
@@ -1258,6 +1318,7 @@ export class ConsentService {
         noticeVersion: null,
         decidedAt: null,
         reason: 'LEGAL_BASIS_NOT_CONSENT',
+        managedByGuardian: isManagedByGuardian,
       };
     }
 
@@ -1269,6 +1330,7 @@ export class ConsentService {
         noticeVersion: null,
         decidedAt: null,
         reason: 'NO_CONSENT_RECORD',
+        managedByGuardian: isManagedByGuardian,
       };
     }
 
@@ -1282,6 +1344,20 @@ export class ConsentService {
           noticeVersion: state.noticeVersion,
           decidedAt: state.updatedAt,
           reason: 'CONSENT_EXPIRED',
+          managedByGuardian: isManagedByGuardian,
+          actorType: lastEvent?.actorType || 'SUBJECT',
+        };
+      }
+      if (isManagedByGuardian && (!lastEvent || lastEvent.actorType !== 'GUARDIAN')) {
+        return {
+          allowed: false,
+          state: 'GUARDIAN_REQUIRED',
+          legalBasis: purpose.legalBasis,
+          noticeVersion: state.noticeVersion,
+          decidedAt: state.updatedAt,
+          reason: 'GUARDIAN_CONSENT_REQUIRED',
+          managedByGuardian: true,
+          actorType: lastEvent?.actorType || null,
         };
       }
       return {
@@ -1291,6 +1367,8 @@ export class ConsentService {
         noticeVersion: state.noticeVersion,
         decidedAt: state.updatedAt,
         reason: 'CONSENT_GRANTED',
+        managedByGuardian: isManagedByGuardian,
+        actorType: lastEvent?.actorType || 'SUBJECT',
       };
     }
 
@@ -1306,6 +1384,8 @@ export class ConsentService {
       noticeVersion: state.noticeVersion,
       decidedAt: state.updatedAt,
       reason: reasonMap[state.status] || 'CONSENT_NOT_GRANTED',
+      managedByGuardian: isManagedByGuardian,
+      actorType: lastEvent?.actorType || null,
     };
   }
 
@@ -1329,12 +1409,12 @@ export class ConsentService {
         }),
         this.consentPrisma.subject.findMany({
           where: { organizationId, externalRef: { in: refs } },
-          select: { id: true, externalRef: true },
+          select: { id: true, externalRef: true, isMinor: true, guardianSubjectId: true },
         }),
       ]);
 
       const purposeByCode = new Map(purposes.map((p) => [p.code, p]));
-      const subjectByRef = new Map(subjects.map((s) => [s.externalRef, s.id]));
+      const subjectByRef = new Map(subjects.map((s) => [s.externalRef, s]));
 
       const subjectIds = subjects.map((s) => s.id);
       const purposeIds = purposes.map((p) => p.id);
@@ -1349,6 +1429,21 @@ export class ConsentService {
             })
           : [];
 
+      const minorSubjectIds = new Set(
+        subjects.filter((s) => s.isMinor || s.guardianSubjectId).map((s) => s.id),
+      );
+      const lastEventIdsToFetch = states
+        .filter((st) => minorSubjectIds.has(st.subjectId) && st.lastEventId)
+        .map((st) => st.lastEventId);
+      const lastEvents =
+        lastEventIdsToFetch.length > 0
+          ? await this.consentPrisma.consentEvent.findMany({
+              where: { organizationId, id: { in: lastEventIdsToFetch } },
+              select: { id: true, actorType: true, guardianSubjectId: true },
+            })
+          : [];
+      const eventById = new Map(lastEvents.map((e) => [e.id, e]));
+
       const stateByKey = new Map(
         states.map((st) => [`${st.subjectId}::${st.purposeId}`, st]),
       );
@@ -1357,13 +1452,14 @@ export class ConsentService {
         const ref = item.subjectRef.trim();
         const code = item.purposeCode.trim().toUpperCase();
         const purpose = purposeByCode.get(code);
-        const subjectId = subjectByRef.get(ref);
+        const subj = subjectByRef.get(ref);
         const st =
-          purpose && subjectId ? stateByKey.get(`${subjectId}::${purpose.id}`) : null;
+          purpose && subj ? stateByKey.get(`${subj.id}::${purpose.id}`) : null;
+        const lastEv = st?.lastEventId ? eventById.get(st.lastEventId) : null;
         return {
           subjectRef: ref,
           purposeCode: code,
-          ...this.evaluateSingleCheck(purpose, st),
+          ...this.evaluateSingleCheck(purpose, st, subj, lastEv),
         };
       });
 
@@ -1380,7 +1476,7 @@ export class ConsentService {
       this.consentPrisma.purpose.findFirst({ where: { organizationId, code } }),
       this.consentPrisma.subject.findFirst({
         where: { organizationId, externalRef: ref },
-        select: { id: true },
+        select: { id: true, isMinor: true, guardianSubjectId: true },
       }),
     ]);
 
@@ -1391,10 +1487,18 @@ export class ConsentService {
           })
         : null;
 
+    const lastEvent =
+      state?.lastEventId && subject && (subject.isMinor || subject.guardianSubjectId)
+        ? await this.consentPrisma.consentEvent.findFirst({
+            where: { organizationId, id: state.lastEventId },
+            select: { id: true, actorType: true, guardianSubjectId: true },
+          })
+        : null;
+
     return {
       subjectRef: ref,
       purposeCode: code,
-      ...this.evaluateSingleCheck(purpose, state),
+      ...this.evaluateSingleCheck(purpose, state, subject, lastEvent),
     };
   }
 
@@ -1410,6 +1514,7 @@ export class ConsentService {
     return signSubjectToken({
       organizationId,
       subjectRef: ref,
+      guardianRef: dto.guardianRef?.trim() || undefined,
       ttlSeconds: dto.ttlSeconds,
       scope: dto.scope || 'CAPTURE',
     });
@@ -1472,6 +1577,7 @@ export class ConsentService {
 
       const recorded: any[] = [];
       const hookItems: any[] = [];
+      const isGuardianFlow = Boolean(payload.guardianRef);
       for (const item of dto.purposes) {
         const code = item.code.trim().toUpperCase();
         const purpose = purposeByCode.get(code)!;
@@ -1480,6 +1586,11 @@ export class ConsentService {
           actorId,
           {
             subjectExternalRef: payload.subjectRef,
+            isMinor: Boolean(dto.isMinor || isGuardianFlow),
+            guardianSubjectExternalRef: payload.guardianRef,
+            actorType: isGuardianFlow ? ('GUARDIAN' as any) : undefined,
+            guardianVerificationMethod: dto.guardianVerificationMethod,
+            guardianAssertedAt: dto.guardianAssertedAt,
             purposeId: purpose.id,
             noticeId: notice.id,
             noticeVersion: notice.version,
@@ -1492,7 +1603,13 @@ export class ConsentService {
           },
           { externalTx: tx, skipFlush: true },
         );
-        recorded.push({ code, deduplicated: r.deduplicated, status: r.state.status, eventId: r.event.id });
+        recorded.push({
+          code,
+          deduplicated: r.deduplicated,
+          status: r.state.status,
+          eventId: r.event.id,
+          actorType: r.event.actorType,
+        });
         hookItems.push({
           deduplicated: r.deduplicated,
           eventId: r.event?.id,
@@ -1510,6 +1627,7 @@ export class ConsentService {
     await this.runPostEventIntegrationHooks(organizationId, results.hookItems);
     return {
       subjectRef: payload.subjectRef,
+      guardianRef: payload.guardianRef || null,
       noticeVersion: notice.version,
       recorded: results.recorded,
     };
@@ -1575,8 +1693,25 @@ export class ConsentService {
         })
       : [];
 
+    const guardianSubject = subject?.guardianSubjectId
+      ? await this.consentPrisma.subject.findFirst({
+          where: { organizationId, id: subject.guardianSubjectId },
+          select: { id: true, externalRef: true },
+        })
+      : null;
+
+    const managedByGuardian = Boolean(
+      payload.guardianRef || subject?.isMinor || subject?.guardianSubjectId,
+    );
+
     return {
       subjectRef: payload.subjectRef,
+      guardianRef: payload.guardianRef || guardianSubject?.externalRef || null,
+      isMinor: Boolean(subject?.isMinor || payload.guardianRef || subject?.guardianSubjectId),
+      managedByGuardian,
+      guardianVerificationDisclaimer: managedByGuardian
+        ? 'Guardian identity verification is the integrating client system’s responsibility; OMNiGRC records the asserted guardian reference, verification label, and timestamp.'
+        : null,
       language: lang || subject?.language || activeNotice?.language || 'en',
       activeNotice,
       availableLanguages: Array.from(new Set(notices.map((n) => n.language))),
@@ -1592,24 +1727,27 @@ export class ConsentService {
       purposes?: Array<{ code: string; action: 'GRANT' | 'DENY' | 'WITHDRAW' }>;
       withdrawAll?: boolean;
       channel?: string;
+      guardianVerificationMethod?: string;
     },
   ) {
     const payload = verifySubjectToken(token);
     const organizationId = payload.tenant;
 
-    const { activeNotice, purposes } = await this.getActiveNoticesAndPurposes(organizationId);
+    const [{ activeNotice, purposes }, existingSubject] = await Promise.all([
+      this.getActiveNoticesAndPurposes(organizationId),
+      this.consentPrisma.subject.findFirst({
+        where: { organizationId, externalRef: payload.subjectRef },
+      }),
+    ]);
     if (!activeNotice) {
       throw new UnprocessableEntityException('No ACTIVE privacy notice configured.');
     }
 
     let items: Array<{ code: string; action: 'GRANT' | 'DENY' | 'WITHDRAW' }> = [];
     if (body.withdrawAll) {
-      const subject = await this.consentPrisma.subject.findFirst({
-        where: { organizationId, externalRef: payload.subjectRef },
-      });
-      const currentStates = subject
+      const currentStates = existingSubject
         ? await this.consentPrisma.consentState.findMany({
-            where: { organizationId, subjectId: subject.id, status: 'GRANT' },
+            where: { organizationId, subjectId: existingSubject.id, status: 'GRANT' },
             include: { purpose: true },
           })
         : [];
@@ -1624,6 +1762,15 @@ export class ConsentService {
       items = body.purposes || [];
     }
 
+    const guardianSubject =
+      !payload.guardianRef && existingSubject?.guardianSubjectId
+        ? await this.consentPrisma.subject.findFirst({
+            where: { organizationId, id: existingSubject.guardianSubjectId },
+            select: { externalRef: true },
+          })
+        : null;
+    const isGuardianSession = Boolean(payload.guardianRef);
+
     const purposeByCode = new Map(purposes.map((p) => [p.code, p]));
     const recorded: any[] = [];
     const hookItems: any[] = [];
@@ -1636,9 +1783,16 @@ export class ConsentService {
         }
         const r = await this.recordEvent(
           organizationId,
-          'SUBJECT_PREFERENCE_CENTRE',
+          isGuardianSession ? 'GUARDIAN_PREFERENCE_CENTRE' : 'SUBJECT_PREFERENCE_CENTRE',
           {
             subjectExternalRef: payload.subjectRef,
+            isMinor: Boolean(isGuardianSession || existingSubject?.isMinor),
+            guardianSubjectExternalRef: payload.guardianRef || guardianSubject?.externalRef,
+            actorType: isGuardianSession ? ('GUARDIAN' as any) : undefined,
+            guardianVerificationMethod: isGuardianSession
+              ? body.guardianVerificationMethod || 'CLIENT_ASSERTED_TOKEN'
+              : undefined,
+            guardianAssertedAt: isGuardianSession ? new Date().toISOString() : undefined,
             purposeId: purpose.id,
             noticeId: activeNotice.id,
             noticeVersion: activeNotice.version,
@@ -1648,7 +1802,12 @@ export class ConsentService {
           },
           { externalTx: tx, skipFlush: true },
         );
-        recorded.push({ code, status: r.state.status, eventId: r.event.id });
+        recorded.push({
+          code,
+          status: r.state.status,
+          eventId: r.event.id,
+          actorType: r.event.actorType,
+        });
         hookItems.push({
           deduplicated: r.deduplicated,
           eventId: r.event?.id,

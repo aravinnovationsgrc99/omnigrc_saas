@@ -3,8 +3,11 @@ import {
   Logger,
   BadRequestException,
   NotFoundException,
+  Optional,
+  OnModuleInit,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { SchedulerLockService } from '../notifications/cron/scheduler-lock.service';
 import { ObligationCadence, RiskStatus, Role, TaskStatus } from '@omnigrc/shared';
 import { ConsentPrismaService } from './consent-prisma.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,6 +21,7 @@ import {
   decryptWebhookSecret,
   encryptWebhookSecret,
   generateWebhookSigningSecret,
+  getRequiredConsentSecretEncKey,
   signWebhookPayload,
 } from './consent-crypto.util';
 import {
@@ -51,7 +55,7 @@ export function mapActionToEventType(action: string): string | null {
 }
 
 @Injectable()
-export class ConsentIntegrationsService {
+export class ConsentIntegrationsService implements OnModuleInit {
   private readonly logger = new Logger(ConsentIntegrationsService.name);
 
   constructor(
@@ -61,7 +65,12 @@ export class ConsentIntegrationsService {
     private readonly complianceTasksService: ComplianceTasksService,
     private readonly risksService: RisksService,
     private readonly ssrfHttpClient: SsrfSafeHttpClientService,
+    @Optional() private readonly schedulerLock?: SchedulerLockService,
   ) {}
+
+  onModuleInit() {
+    getRequiredConsentSecretEncKey();
+  }
 
   private sanitizeIntegration(row: any) {
     if (!row) return row;
@@ -532,6 +541,14 @@ export class ConsentIntegrationsService {
     if (process.env.SCHEDULER_ENABLED === 'false') {
       return;
     }
+    if (this.schedulerLock) {
+      await this.schedulerLock.withLock(
+        BigInt('80103001'),
+        'ConsentWebhookDispatch',
+        async () => this.dispatchPendingDeliveries(),
+      );
+      return;
+    }
     await this.dispatchPendingDeliveries();
   }
 
@@ -929,6 +946,14 @@ export class ConsentIntegrationsService {
   @Cron('*/1 * * * *')
   async scheduledSlaEvaluation() {
     if (process.env.SCHEDULER_ENABLED === 'false') {
+      return;
+    }
+    if (this.schedulerLock) {
+      await this.schedulerLock.withLock(
+        BigInt('80103002'),
+        'ConsentSlaEvaluation',
+        async () => this.evaluateSlaBreaches(),
+      );
       return;
     }
     await this.evaluateSlaBreaches();

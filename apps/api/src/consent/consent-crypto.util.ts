@@ -7,7 +7,32 @@ export interface SubjectTokenPayload {
   nonce: string;
   tenant: string;
   subjectRef: string;
+  guardianRef?: string;
   scope: 'CAPTURE' | 'PREFERENCES';
+}
+
+export function getRequiredConsentSecretEncKey(): string {
+  const configured = process.env.CONSENT_SECRET_ENC_KEY?.trim();
+  if (!configured || configured.length < 16) {
+    throw new Error(
+      'FATAL SECURITY ERROR: CONSENT_SECRET_ENC_KEY environment variable (>= 16 chars) is required with no default.',
+    );
+  }
+  const hmacKey = process.env.CONSENT_HMAC_KEY?.trim();
+  if (hmacKey && configured === hmacKey) {
+    throw new Error(
+      'FATAL SECURITY ERROR: CONSENT_SECRET_ENC_KEY must be separate from CONSENT_HMAC_KEY.',
+    );
+  }
+  return configured;
+}
+
+export function deriveWebhookEncKey(organizationId: string): Buffer {
+  const master = getRequiredConsentSecretEncKey();
+  return crypto
+    .createHmac('sha256', master)
+    .update(`consent-webhook-enc-key:${organizationId}`, 'utf8')
+    .digest();
 }
 
 function getConsentHmacMasterSecret(): string {
@@ -85,12 +110,16 @@ export function computeConsentEventHash(input: {
   noticeVersion: number;
   action: string;
   channel: string;
+  actorType?: string;
+  guardianSubjectId?: string | null;
+  guardianVerificationMethod?: string | null;
+  guardianAssertedAtIso?: string | null;
   occurredAtIso: string;
   proofTextHash?: string | null;
   proofPayloadHash?: string | null;
   prevHash: string;
 }): string {
-  const canonical = JSON.stringify({
+  const baseObj: Record<string, any> = {
     organizationId: input.organizationId,
     subjectId: input.subjectId,
     purposeId: input.purposeId,
@@ -102,7 +131,14 @@ export function computeConsentEventHash(input: {
     proofTextHash: input.proofTextHash || null,
     proofPayloadHash: input.proofPayloadHash || null,
     prevHash: input.prevHash,
-  });
+  };
+  if (input.actorType && input.actorType !== 'SUBJECT') {
+    baseObj.actorType = input.actorType;
+    baseObj.guardianSubjectId = input.guardianSubjectId || null;
+    baseObj.guardianVerificationMethod = input.guardianVerificationMethod || null;
+    baseObj.guardianAssertedAtIso = input.guardianAssertedAtIso || null;
+  }
+  const canonical = JSON.stringify(baseObj);
   return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
@@ -126,6 +162,7 @@ export function generateApiKeyPair(type: 'PUBLISHABLE' | 'SECRET'): {
 export function signSubjectToken(params: {
   organizationId: string;
   subjectRef: string;
+  guardianRef?: string;
   ttlSeconds?: number;
   scope?: 'CAPTURE' | 'PREFERENCES';
 }): { token: string; expiresAt: string; nonce: string; scope: 'CAPTURE' | 'PREFERENCES' } {
@@ -141,6 +178,7 @@ export function signSubjectToken(params: {
     nonce,
     tenant: params.organizationId,
     subjectRef: params.subjectRef,
+    ...(params.guardianRef ? { guardianRef: params.guardianRef } : {}),
     scope,
   };
 
@@ -211,7 +249,7 @@ export function generateWebhookSigningSecret(): { plaintextSecret: string; prefi
 }
 
 export function encryptWebhookSecret(organizationId: string, plaintextSecret: string): string {
-  const key = deriveTenantHmacKey(organizationId);
+  const key = deriveWebhookEncKey(organizationId);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const enc = Buffer.concat([cipher.update(plaintextSecret, 'utf8'), cipher.final()]);
@@ -225,7 +263,7 @@ export function decryptWebhookSecret(organizationId: string, encrypted: string):
     throw new Error('Malformed encrypted webhook secret.');
   }
   const [ivB64, tagB64, encB64] = parts;
-  const key = deriveTenantHmacKey(organizationId);
+  const key = deriveWebhookEncKey(organizationId);
   const decipher = crypto.createDecipheriv(
     'aes-256-gcm',
     key,

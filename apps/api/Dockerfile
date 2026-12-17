@@ -14,6 +14,7 @@ RUN npm ci
 # Copy source trees
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
+COPY docs/cmp-templates ./docs/cmp-templates
 
 # Build shared package, Prisma client, and NestJS API dist
 RUN npm run build --workspace=packages/shared
@@ -49,6 +50,7 @@ COPY --from=prod-builder /app/apps/api/dist ./apps/api/dist
 COPY --from=prod-builder /app/apps/api/src/document-intelligence/pdf-parser.worker.js ./apps/api/dist/src/document-intelligence/pdf-parser.worker.js
 COPY --from=prod-builder /app/apps/api/prisma ./apps/api/prisma
 COPY --from=prod-builder /app/apps/api/docker-entrypoint.sh ./apps/api/docker-entrypoint.sh
+COPY --from=builder /app/docs/cmp-templates ./docs/cmp-templates
 
 # Copy production node_modules and generated secondary Consent Prisma client
 COPY --from=prod-builder /app/node_modules ./node_modules

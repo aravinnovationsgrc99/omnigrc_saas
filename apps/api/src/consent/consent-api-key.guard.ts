@@ -67,10 +67,14 @@ export class ConsentApiKeyGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or revoked Consent API key.');
     }
 
-    // 1. Check license/capability state for resolved organization
-    const capState = await this.effectiveResolver.resolveEffectiveState(
-      resolvedKey.organizationId,
-      'CONSENT_MANAGEMENT',
+    // 1. Check license/capability state for resolved organization (with explicit TenantContext for RLS/SystemLicenseState)
+    const capState = await TenantContext.run(
+      { organizationId: resolvedKey.organizationId },
+      () =>
+        this.effectiveResolver.resolveEffectiveState(
+          resolvedKey.organizationId,
+          'CONSENT_MANAGEMENT',
+        ),
     );
     if (!capState.isAvailable) {
       throw new ForbiddenException({

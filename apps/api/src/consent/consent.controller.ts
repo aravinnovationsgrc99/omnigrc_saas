@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Delete,
   Param,
   Query,
@@ -21,6 +22,7 @@ import { RequiresActiveLicense } from '../common/decorators/requires-active-lice
 import { Role } from '@omnigrc/shared';
 import { ConsentService } from './consent.service';
 import { ConsentIntegrationsService } from './consent-integrations.service';
+import { ConsentGovernanceService } from './consent-governance.service';
 import {
   CreatePurposeDto,
   UpdatePurposeDto,
@@ -30,6 +32,10 @@ import {
   CreateConsentApiKeyDto,
   CreateConsentIntegrationDto,
   UpdateConsentIntegrationDto,
+  CreateDsrRequestDto,
+  UpdateDsrRequestDto,
+  UpdateConsentOrgSettingsDto,
+  ReportViolationIncidentDto,
 } from './dto/consent.dto';
 
 @Controller('consent')
@@ -40,6 +46,7 @@ export class ConsentController {
   constructor(
     private readonly consentService: ConsentService,
     private readonly integrationsService: ConsentIntegrationsService,
+    private readonly governanceService: ConsentGovernanceService,
   ) {}
 
   // ==========================================
@@ -435,5 +442,136 @@ export class ConsentController {
       throw new BadRequestException('Organization context required.');
     }
     return this.integrationsService.replayDelivery(organizationId, actorId, id);
+  }
+
+  // ==========================================
+  // 6. METRICS, EVIDENCE ATTACHMENT, VIOLATIONS, DSR, TEMPLATES (PHASE 4+5)
+  // ==========================================
+
+  @Get('metrics')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async getMetrics(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.getConsentMetrics(organizationId);
+  }
+
+  @Post('controls/:controlId/attach-evidence')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async attachConsentEvidenceToControl(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: Role,
+    @Param('controlId') controlId: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.attachConsentEvidenceToControl(
+      organizationId,
+      { userId, organizationId, role },
+      controlId,
+    );
+  }
+
+  @Post('violation-incident')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async reportViolationIncident(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: Role,
+    @Body() dto: ReportViolationIncidentDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.reportProcessingWithoutConsent(
+      organizationId,
+      { userId, organizationId, role },
+      dto,
+    );
+  }
+
+  @Get('dsr')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listDsrRequests(
+    @CurrentUser('organizationId') organizationId: string,
+    @Query('type') type?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.listDsrRequests(organizationId, { type, status, search });
+  }
+
+  @Post('dsr')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async createDsrRequest(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: CreateDsrRequestDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.createDsrRequest(organizationId, actorId, dto);
+  }
+
+  @Patch('dsr/:id')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async updateDsrRequest(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateDsrRequestDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.updateDsrRequest(organizationId, actorId, id, dto);
+  }
+
+  @Get('settings')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async getSettings(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.getConsentSettings(organizationId);
+  }
+
+  @Put('settings')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  async updateSettings(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: UpdateConsentOrgSettingsDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.updateConsentSettings(organizationId, actorId, dto);
+  }
+
+  @Get('templates')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  listTemplates() {
+    return this.governanceService.listTemplatePacks();
+  }
+
+  @Post('templates/:pack/apply')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async applyTemplatePack(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('pack') pack: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.applyTemplatePack(organizationId, actorId, pack);
   }
 }

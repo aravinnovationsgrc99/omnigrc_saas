@@ -1,0 +1,111 @@
+# OMNiGRC Consent Management — Standalone Deployment Guide
+
+This document explains how to deploy OMNiGRC in **Standalone Consent Management Mode** using the `consent-only` profile in `docker-compose.self-hosted.yml` and a license carrying only `CONSENT_MANAGEMENT` (plus core Dashboard, Settings, and Audit Log).
+
+---
+
+## 1. What Is Included vs. Not Included
+
+**Included in Standalone Consent Mode (`consent-only` profile):**
+- Purpose & Legal Basis Registry, Multi-language Versioned Notices, and Starter Template Packs (`healthcare`, `finance`, `generic` — all applied idempotently as `DRAFT`).
+- Append-only Subject Consent Ledger (`CONSENT_DATABASE_URL`, isolated `@prisma/consent-client`, Postgres RLS, restricted DB role `omnigrc_consent_app`, per-tenant HMAC-SHA256 subject identifier & proof hashing, hash chain + daily main-DB chain-head checkpoint).
+- Minor & Guardian consent support (`actorType: GUARDIAN`, client-asserted verification method & timestamp; client application performs guardian verification).
+- Publishable & Secret API Key management, Check API (`POST /v1/consent/check`), Capture API (`POST /v1/consent/capture`), Hosted Preference Centre (`/consent/preferences`), and static browser SDK (`/sdk/consent.js`).
+- Downstream Integration Registry (`WEBHOOK` / `PULL`), SSRF-safe signed webhook delivery, cursor pull feed, `/v1/consent/events/:id/ack`, and withdrawal SLA tracking.
+- Data Principal Rights / Grievance Queue (`DSR`: `ACCESS`, `CORRECTION`, `ERASURE`, `WITHDRAWAL`, `GRIEVANCE`) with post-erasure pseudonymisation while retaining the consent ledger (`counsel sets the retention period`).
+- Dashboard (`Consent Health` widget), Audit Log (`ADMIN`), and Settings.
+
+**Explicitly NOT Included in Standalone Consent Mode:**
+- **No AI features** (`AI_ENABLED=false`, no Gemini or Anthropic calls, no AI mapping, no GRC Intelligence chat).
+- **No Compliance Frameworks** (ISO 27001, SOC 2, GDPR, DPDP, ISO 42001, NIST 800-53, NIST AI RMF endpoints return `403 Forbidden`).
+- **No GRC Core / TPRM / Evidence Vault / Vulnerability / Policy / Audit / Reporting modules** (hidden in the sidebar and blocked with `403` when not in the license; `clamav` malware scanner is disabled via `ENABLE_MALWARE_SCANNER=false`).
+
+---
+
+## 2. Prerequisites & Environment Variable Names
+
+Set the following required environment variables (never commit secrets or passwords):
+
+| Variable Name | Purpose |
+| :--- | :--- |
+| `POSTGRES_USER` | Privileged Postgres bootstrap superuser |
+| `POSTGRES_PASSWORD` | Privileged Postgres bootstrap password |
+| `DATABASE_URL` | Restricted `omnigrc_app` runtime connection for main GRC DB |
+| `DIRECT_URL` | Privileged Postgres connection for `prisma migrate deploy` |
+| `OMNIGRC_APP_PASSWORD` | Password set for restricted role `omnigrc_app` by `migrate` job |
+| `CONSENT_DATABASE_URL` | Restricted `omnigrc_consent_app` runtime connection for consent ledger DB |
+| `CONSENT_DIRECT_URL` | Privileged Postgres connection for consent DB migrations |
+| `OMNIGRC_CONSENT_APP_PASSWORD` | Password set for restricted role `omnigrc_consent_app` by `migrate` job |
+| `JWT_SECRET` | Main API JWT signing secret |
+| `JWT_REFRESH_SECRET` | Main API refresh token secret |
+| `LICENSE_SIGNING_PUBLIC_KEY` | Ed25519/RSA public key (or HMAC key in dev) for signed license verification |
+| `CONTROL_PLANE_M2M_SECRET` | Internal M2M secret |
+| `CONTROL_PLANE_PROVISIONING_SECRET` | Provisioning guard secret |
+| `ADMIN_EMAIL` | First organization administrator email (for `create-first-admin`) |
+| `ADMIN_PASSWORD` | First organization administrator password (>= 14 chars) |
+| `ORG_NAME` | Organization name created by `create-first-admin` |
+| `CONSENT_HMAC_KEY` | Per-tenant consent identifier & proof HMAC master key (>= 16 chars) |
+| `CONSENT_SECRET_ENC_KEY` | Webhook signing-secret encryption master key (>= 16 chars, **must differ** from `CONSENT_HMAC_KEY`) |
+| `CONSENT_SUBJECT_TOKEN_SECRET` | Short-lived signed `subjectToken` HMAC secret (>= 16 chars) |
+| `AI_ENABLED` | Set to `false` for standalone consent mode |
+| `ENABLE_MALWARE_SCANNER` | Set to `false` for standalone consent mode |
+| `ENFORCE_LICENSE_IN_DEV` | Set to `true` so capability gating is enforced |
+| `SCHEDULER_ENABLED` | `true` on one replica (`false` on extra replicas; cron jobs also hold PostgreSQL advisory locks) |
+
+---
+
+## 3. Install & Boot from an Empty Database
+
+```bash
+# 1. Start PostgreSQL, Redis, run migrations on both databases, and boot api-consent + web-consent (no clamav/AI)
+docker compose -f docker-compose.self-hosted.yml --profile consent-only up -d --build api-consent web-consent
+
+# 2. Verify services & restricted DB role startup checks
+docker compose -f docker-compose.self-hosted.yml --profile consent-only ps api-consent web-consent postgres redis migrate
+docker compose -f docker-compose.self-hosted.yml logs migrate
+docker compose -f docker-compose.self-hosted.yml logs api-consent | head -n 40
+```
+
+---
+
+## 4. Create First Admin & Apply Consent-Only License
+
+```bash
+# 1. Create the first organization and ADMIN account (ADMIN_PASSWORD >= 14 chars from env)
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm \
+  -e ADMIN_EMAIL="$ADMIN_EMAIL" \
+  -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+  -e ORG_NAME="Standalone Health Corp" \
+  tools sh -c "npx --workspace=apps/api ts-node scripts/create-first-admin.ts"
+
+# 2. Mint and apply a CONSENT_MANAGEMENT-only signed license
+# (Include only CONSENT_MANAGEMENT in capabilities and apply the signed artifact in Settings or via license import.)
+```
+
+---
+
+## 5. Keys, Integration Steps & SDK Usage
+
+1. Log in as the created `ADMIN` user. Only **Dashboard** (showing the `Consent Health` widget), **Consent**, **Audit Log**, and **Settings** appear in the sidebar.
+2. Open **Consent > Purposes**, select a starter template pack (`healthcare`, `finance`, or `generic`) to import `DRAFT` purposes/notices (legal counsel must review/set legal bases), then activate purposes and publish notices (`ACTIVE`).
+3. Open **Consent > Settings**:
+   - Configure **Retention of Consent Records After Erasure** (as set by legal counsel) and **Default DSR Due Window**.
+   - Create a **Publishable** key (`cmp_pk_live_...`, with strict browser `allowedOrigins`) and a **Secret** key (`cmp_sk_live_...`, server-side only).
+4. In your client backend (server-side, using the Secret key):
+   - Mint short-lived single-use capture or preference tokens via `POST /v1/consent/subject-token` (`{ subjectRef, guardianRef?, ttlSeconds, scope }`).
+   - Enforce pre-processing consent checks via `POST /v1/consent/check` (`{ subjectRef, purposeCode }`).
+5. In your browser application, serve/load `/sdk/consent.js`:
+   - Initialize the banner with your `publishableKey` and `subjectToken` endpoint, and link users to `/consent/preferences?token=...`.
+6. Optionally register downstream systems under **Consent > Integrations** (`WEBHOOK` requires HTTPS in `NODE_ENV=production`) and record processing outcomes via `POST /v1/consent/events/:id/ack`.
+
+---
+
+## 6. Upgrade Procedure
+
+```bash
+git pull
+docker compose -f docker-compose.self-hosted.yml --profile consent-only build
+docker compose -f docker-compose.self-hosted.yml --profile consent-only up -d
+```
+
+The one-shot `migrate` service automatically runs `prisma migrate deploy` on both the main database and the consent ledger database before `api-consent` starts.

@@ -169,6 +169,12 @@ export class UpdateNoticeDto {
   status?: NoticeStatusDto;
 }
 
+export enum ConsentActorTypeDto {
+  SUBJECT = 'SUBJECT',
+  GUARDIAN = 'GUARDIAN',
+  SYSTEM = 'SYSTEM',
+}
+
 export class RecordConsentEventDto {
   @IsString()
   subjectExternalRef: string;
@@ -183,8 +189,24 @@ export class RecordConsentEventDto {
   subjectLanguage?: string;
 
   @IsOptional()
+  @IsBoolean()
+  isMinor?: boolean;
+
+  @IsOptional()
   @IsString()
   guardianSubjectExternalRef?: string;
+
+  @IsOptional()
+  @IsEnum(ConsentActorTypeDto)
+  actorType?: ConsentActorTypeDto;
+
+  @IsOptional()
+  @IsString()
+  guardianVerificationMethod?: string;
+
+  @IsOptional()
+  @IsDateString()
+  guardianAssertedAt?: string;
 
   @IsOptional()
   @IsString()
@@ -273,6 +295,10 @@ export class MintSubjectTokenDto {
   subjectRef: string;
 
   @IsOptional()
+  @IsString()
+  guardianRef?: string;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(30)
@@ -318,6 +344,18 @@ export class CaptureConsentDto {
   @IsArray()
   @IsString({ each: true })
   identifierHashes?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  isMinor?: boolean;
+
+  @IsOptional()
+  @IsString()
+  guardianVerificationMethod?: string;
+
+  @IsOptional()
+  @IsDateString()
+  guardianAssertedAt?: string;
 }
 
 export enum IntegrationTypeDto {
@@ -417,4 +455,88 @@ export class AckConsentEventDto {
   @IsOptional()
   @IsDateString()
   appliedAt?: string;
+}
+
+export enum DsrTypeDto {
+  ACCESS = 'ACCESS',
+  CORRECTION = 'CORRECTION',
+  ERASURE = 'ERASURE',
+  WITHDRAWAL = 'WITHDRAWAL',
+  GRIEVANCE = 'GRIEVANCE',
+}
+
+export enum DsrStatusDto {
+  OPEN = 'OPEN',
+  IN_PROGRESS = 'IN_PROGRESS',
+  COMPLETED = 'COMPLETED',
+  REJECTED = 'REJECTED',
+}
+
+export class CreateDsrRequestDto {
+  @IsEnum(DsrTypeDto)
+  type: DsrTypeDto;
+
+  @IsOptional()
+  @IsString()
+  subjectRef?: string;
+
+  @IsOptional()
+  @IsString()
+  subjectToken?: string;
+
+  @IsOptional()
+  @IsString()
+  details?: string;
+
+  @IsOptional()
+  @IsDateString()
+  dueAt?: string;
+
+  @IsOptional()
+  @IsString()
+  assignee?: string;
+}
+
+export class UpdateDsrRequestDto {
+  @IsOptional()
+  @IsEnum(DsrStatusDto)
+  status?: DsrStatusDto;
+
+  @IsOptional()
+  @IsString()
+  assignee?: string;
+
+  @IsOptional()
+  @IsString()
+  resolutionNote?: string;
+}
+
+export class UpdateConsentOrgSettingsDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  dsrDefaultDueDays?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  postErasureRetentionDays?: number;
+}
+
+export class ReportViolationIncidentDto {
+  @IsString()
+  subjectRef: string;
+
+  @IsString()
+  purposeCode: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsEnum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
+  severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 }

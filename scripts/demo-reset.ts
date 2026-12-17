@@ -112,7 +112,19 @@ async function main(): Promise<void> {
 
   console.log('\n=== 1/6 Applying Prisma migrations ===');
   execSync('npx prisma migrate deploy', { cwd: apiDir, env, stdio: 'inherit' });
-  execSync('npx prisma migrate deploy --schema=prisma/consent/schema.prisma', { cwd: apiDir, env, stdio: 'inherit' });
+  const consentDirectUrl =
+    process.env.CONSENT_DIRECT_URL ||
+    fileEnv.CONSENT_DIRECT_URL ||
+    (directUrl.includes('schema=')
+      ? directUrl.replace(/schema=[^&]+/, 'schema=consent')
+      : directUrl.includes('?')
+        ? `${directUrl}&schema=consent`
+        : `${directUrl}?schema=consent`);
+  execSync('npx prisma migrate deploy --schema=prisma/consent/schema.prisma', {
+    cwd: apiDir,
+    env: { ...env, CONSENT_DATABASE_URL: consentDirectUrl },
+    stdio: 'inherit',
+  });
 
   console.log('\n=== 2/6 Dropping demo organization data ===');
   await dropDemoOrg(directUrl || databaseUrl);
@@ -126,7 +138,10 @@ async function main(): Promise<void> {
 
   for (const [label, cmd] of steps) {
     console.log(`\n=== ${label} ===`);
-    execSync(cmd, { cwd: apiDir, env, stdio: 'inherit' });
+    const stepEnv = cmd.includes('seed.ts')
+      ? { ...env, CONSENT_DATABASE_URL: consentDirectUrl }
+      : env;
+    execSync(cmd, { cwd: apiDir, env: stepEnv, stdio: 'inherit' });
   }
   const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
   console.log(`\ndemo:reset complete in ${elapsedSec}s.`);

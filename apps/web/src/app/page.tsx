@@ -277,7 +277,13 @@ export default function MainPage() {
                   />
                 )}
                 {view === 'evidence' && <EvidenceVaultView />}
-                {view === 'consent' && <ConsentView />}
+                {view === 'consent' && (
+                  <ConsentView
+                    initialTab={viewParams?.initialTab || viewParams?.tab}
+                    initialSubjectRef={viewParams?.subject}
+                    onNavigateToView={(v, params) => navigateToView(v, params)}
+                  />
+                )}
                 {view === 'board' && (
                   <ComplianceBoardView
                     initialFilter={viewParams?.initialFilter || viewParams?.filter}

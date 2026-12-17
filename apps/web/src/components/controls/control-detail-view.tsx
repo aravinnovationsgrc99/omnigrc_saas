@@ -118,6 +118,14 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
   );
 
   const canAccessEvidenceVault = hasCapability('EVIDENCE_VAULT');
+  const canAccessConsent = hasCapability('CONSENT_MANAGEMENT');
+  const canAttachConsentEvidence = Boolean(
+    canAccessConsent &&
+    hasCapability('GRC_CORE_CONTROLS') &&
+    !organization?.isReadOnly &&
+    user?.role &&
+    [Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST].includes(user.role as Role)
+  );
   const canMutateControlEvidence = Boolean(
     canAccessEvidenceVault &&
     hasCapability('GRC_CORE_CONTROLS') &&
@@ -149,6 +157,7 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
   const [availableVaultEvidence, setAvailableVaultEvidence] = useState<EvidenceDto[]>([]);
   const [selectedEvidenceIdToAttach, setSelectedEvidenceIdToAttach] = useState<string>('');
   const [attachingEvidence, setAttachingEvidence] = useState(false);
+  const [attachingConsentEvidence, setAttachingConsentEvidence] = useState(false);
   const [detachingEvidenceId, setDetachingEvidenceId] = useState<string | null>(null);
   const [attachEvidenceError, setAttachEvidenceError] = useState<string | null>(null);
 
@@ -298,6 +307,24 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
       setAttachEvidenceError(err.message || 'Failed to attach evidence');
     } finally {
       setAttachingEvidence(false);
+    }
+  };
+
+  const handleAttachConsentEvidence = async () => {
+    if (!controlId || attachingConsentEvidence) return;
+    setAttachingConsentEvidence(true);
+    setAttachEvidenceError(null);
+    try {
+      await apiRequest(`/consent/controls/${controlId}/attach-evidence`, {
+        method: 'POST',
+      });
+      showToast('Consent metrics snapshot scanned and attached as control evidence');
+      await fetchAssociatedEvidence();
+    } catch (err: any) {
+      setAttachEvidenceError(err?.message || 'Failed to attach consent evidence');
+      showToast(err?.message || 'Failed to attach consent evidence', 'error');
+    } finally {
+      setAttachingConsentEvidence(false);
     }
   };
 
@@ -1375,6 +1402,19 @@ export function ControlDetailView({ controlId, onBack, onNavigateToView }: Contr
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {canAttachConsentEvidence && (
+              <button
+                type="button"
+                data-testid="attach-consent-evidence-btn"
+                disabled={attachingConsentEvidence}
+                onClick={handleAttachConsentEvidence}
+                className="omni-btn-secondary"
+                style={{ fontSize: 12, height: 32, padding: '0 12px', display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                <ShieldCheck size={13} />
+                {attachingConsentEvidence ? 'Attaching Snapshot...' : 'Attach Consent Evidence'}
+              </button>
+            )}
             {canMutateControlEvidence && (
               <button
                 onClick={() => {

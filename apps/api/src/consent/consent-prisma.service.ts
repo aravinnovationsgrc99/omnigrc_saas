@@ -23,6 +23,8 @@ export const CONSENT_TENANT_MODELS = [
   'ConsentOutboxEvent',
   'ConsentDelivery',
   'ConsentAcknowledgement',
+  'ConsentDsrRequest',
+  'ConsentOrgSettings',
 ];
 
 const CONSENT_DELEGATE_NAMES = new Set(

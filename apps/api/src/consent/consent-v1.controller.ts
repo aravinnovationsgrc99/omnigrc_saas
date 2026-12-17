@@ -18,6 +18,7 @@ import { Response } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ConsentService } from './consent.service';
 import { ConsentIntegrationsService } from './consent-integrations.service';
+import { ConsentGovernanceService } from './consent-governance.service';
 import { ConsentPrismaService } from './consent-prisma.service';
 import {
   ConsentApiKeyGuard,
@@ -28,21 +29,26 @@ import {
 import { verifySubjectToken } from './consent-crypto.util';
 import { EffectiveServiceStateResolver } from '../service-control/effective-service-state-resolver.service';
 import { TenantContext } from '../tenant/tenant.context';
+import { BypassLicenseCheck } from '../common/decorators/requires-active-license.decorator';
 import {
   CheckConsentDto,
   MintSubjectTokenDto,
   CaptureConsentDto,
   AckConsentEventDto,
+  CreateDsrRequestDto,
+  DsrTypeDto,
 } from './dto/consent.dto';
 
 @Controller('v1/consent')
 @SkipThrottle()
+@BypassLicenseCheck()
 @UseGuards(ConsentApiKeyGuard)
 @UseInterceptors(ConsentApiKeyTenantInterceptor)
 export class ConsentV1Controller {
   constructor(
     private readonly consentService: ConsentService,
     private readonly integrationsService: ConsentIntegrationsService,
+    private readonly governanceService: ConsentGovernanceService,
     private readonly consentPrisma: ConsentPrismaService,
     private readonly effectiveResolver: EffectiveServiceStateResolver,
   ) {}
@@ -187,9 +193,11 @@ export class ConsentV1Controller {
     @Query('lang') lang?: string,
   ) {
     const payload = verifySubjectToken(token);
-    const capState = await this.effectiveResolver.resolveEffectiveState(
-      payload.tenant,
-      'CONSENT_MANAGEMENT',
+    const capState = await TenantContext.run({ organizationId: payload.tenant }, () =>
+      this.effectiveResolver.resolveEffectiveState(
+        payload.tenant,
+        'CONSENT_MANAGEMENT',
+      ),
     );
     if (!capState.isAvailable) {
       throw new ForbiddenException({
@@ -216,9 +224,11 @@ export class ConsentV1Controller {
     },
   ) {
     const payload = verifySubjectToken(body?.token);
-    const capState = await this.effectiveResolver.resolveEffectiveState(
-      payload.tenant,
-      'CONSENT_MANAGEMENT',
+    const capState = await TenantContext.run({ organizationId: payload.tenant }, () =>
+      this.effectiveResolver.resolveEffectiveState(
+        payload.tenant,
+        'CONSENT_MANAGEMENT',
+      ),
     );
     if (!capState.isAvailable) {
       throw new ForbiddenException({
@@ -230,6 +240,57 @@ export class ConsentV1Controller {
     }
     return TenantContext.run({ organizationId: payload.tenant }, () =>
       this.consentService.submitPreferenceCentre(body.token, body),
+    );
+  }
+
+  @Post('dsr')
+  @RequireConsentKeyType('PUBLISHABLE')
+  async createDsrViaPublishableKey(
+    @Req() req: any,
+    @Body() dto: CreateDsrRequestDto,
+  ) {
+    return this.governanceService.createDsrRequest(
+      req.consentApiKey.organizationId,
+      'PUBLISHABLE_API_KEY',
+      dto,
+    );
+  }
+
+  @Post('preferences/dsr')
+  @BypassConsentApiKey()
+  async createDsrFromPreferenceCentre(
+    @Body()
+    body: {
+      token: string;
+      type: DsrTypeDto;
+      details?: string;
+    },
+  ) {
+    const payload = verifySubjectToken(body?.token);
+    const capState = await TenantContext.run({ organizationId: payload.tenant }, () =>
+      this.effectiveResolver.resolveEffectiveState(
+        payload.tenant,
+        'CONSENT_MANAGEMENT',
+      ),
+    );
+    if (!capState.isAvailable) {
+      throw new ForbiddenException({
+        statusCode: HttpStatus.FORBIDDEN,
+        code: 'CAPABILITY_DISABLED',
+        capability: 'CONSENT_MANAGEMENT',
+        message: 'Service capability [CONSENT_MANAGEMENT] is not available.',
+      });
+    }
+    return TenantContext.run({ organizationId: payload.tenant }, () =>
+      this.governanceService.createDsrRequest(
+        payload.tenant,
+        'SUBJECT_PREFERENCE_CENTRE',
+        {
+          type: body.type,
+          subjectRef: payload.subjectRef,
+          details: body.details,
+        },
+      ),
     );
   }
 }

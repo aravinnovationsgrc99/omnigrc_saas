@@ -1,0 +1,61 @@
+{
+  "code": "healthcare",
+  "name": "Healthcare Privacy & DPDP Pack",
+  "description": "Draft purposes and multi-placeholder notices for hospitals, clinics, and digital health portals. Client counsel must confirm legal bases before activation.",
+  "purposes": [
+    {
+      "code": "CARE_COMMUNICATIONS",
+      "name": "Care & Appointment Communications",
+      "description": "Appointment reminders, diagnostic report alerts, and care follow-up messages.",
+      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "dataCategories": ["contact", "appointment_metadata"],
+      "retentionDays": 365,
+      "required": true
+    },
+    {
+      "code": "BILLING_PAYMENTS",
+      "name": "Billing, Claims & Receipts",
+      "description": "Patient invoicing, payment settlement, and statutory accounting retention.",
+      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "dataCategories": ["financial", "billing_identifiers"],
+      "retentionDays": 2555,
+      "required": true
+    },
+    {
+      "code": "CLINICAL_RESEARCH",
+      "name": "Clinical Research & Outcomes Study",
+      "description": "Voluntary participation in IRB-approved pseudonymised clinical research studies.",
+      "legalBasis": "CONSENT",
+      "dataCategories": ["clinical_outcomes", "demographics"],
+      "retentionDays": 1825,
+      "required": false
+    },
+    {
+      "code": "INSURER_SHARING",
+      "name": "Insurer & TPA Claim Coordination",
+      "description": "Sharing discharge summaries and claim records with your designated insurer or TPA.",
+      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "dataCategories": ["clinical_summary", "policy_number"],
+      "retentionDays": 1095,
+      "required": false
+    },
+    {
+      "code": "MARKETING_OUTREACH",
+      "name": "Preventive Health Newsletters",
+      "description": "Optional wellness campaigns, vaccination drives, and health camp announcements.",
+      "legalBasis": "CONSENT",
+      "dataCategories": ["email", "phone"],
+      "retentionDays": 365,
+      "required": false
+    }
+  ],
+  "notices": [
+    {
+      "title": "Healthcare Patient Privacy Notice (Draft Template)",
+      "language": "en",
+      "version": 1,
+      "purposeCodes": ["CARE_COMMUNICATIONS", "BILLING_PAYMENTS", "CLINICAL_RESEARCH", "INSURER_SHARING", "MARKETING_OUTREACH"],
+      "text": "[HOSPITAL_NAME] processes your personal data strictly for the specified purposes effective [EFFECTIVE_DATE]. For optional purposes such as Clinical Research and Preventive Health Newsletters, you may withdraw consent at any time without affecting care delivery. Contact our Data Protection Officer at [DPO_EMAIL] or submit a rights request via the Preference Centre."
+    }
+  ]
+}

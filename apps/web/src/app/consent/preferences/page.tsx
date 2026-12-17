@@ -32,6 +32,10 @@ interface PrefEvent {
 
 interface PrefPayload {
   subjectRef: string;
+  guardianRef?: string | null;
+  isMinor?: boolean;
+  managedByGuardian?: boolean;
+  guardianVerificationDisclaimer?: string | null;
   language: string;
   activeNotice: {
     id: string;
@@ -57,6 +61,9 @@ function PreferenceCentreContent() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  const [dsrType, setDsrType] = useState<'ACCESS' | 'CORRECTION' | 'ERASURE' | 'WITHDRAWAL' | 'GRIEVANCE'>('ACCESS');
+  const [dsrDetails, setDsrDetails] = useState('');
+  const [dsrSubmitting, setDsrSubmitting] = useState(false);
 
   const loadData = useCallback(
     async (requestedLang?: string) => {
@@ -151,6 +158,38 @@ function PreferenceCentreContent() {
     }
   };
 
+  const handleSubmitDsr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setDsrSubmitting(true);
+    setBanner(null);
+    setError(null);
+    try {
+      const res = await fetch('/api/v1/consent/preferences/dsr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token,
+          type: dsrType,
+          details: dsrDetails.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.message || 'DSR submission failed');
+      }
+      const created = await res.json();
+      setDsrDetails('');
+      setBanner(
+        `Submitted ${dsrType} request (ID: ${created.id}). Expected resolution by ${new Date(created.dueAt).toLocaleDateString()}.`,
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Unable to submit rights request.');
+    } finally {
+      setDsrSubmitting(false);
+    }
+  };
+
   if (loading && !data) {
     return (
       <main className="min-h-screen bg-slate-50 py-10 px-4">
@@ -185,7 +224,20 @@ function PreferenceCentreContent() {
             <h1 className="text-xl font-bold text-slate-900">Privacy &amp; Consent Preferences</h1>
             <p className="text-xs text-slate-600 mt-1">
               Subject Reference: <span className="font-mono font-semibold">{data?.subjectRef}</span>
+              {data?.managedByGuardian && (
+                <span
+                  data-testid="managed-by-guardian-badge"
+                  className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-900 border border-amber-300"
+                >
+                  Managed by Guardian{data.guardianRef ? `: ${data.guardianRef}` : ''}
+                </span>
+              )}
             </p>
+            {data?.managedByGuardian && data.guardianVerificationDisclaimer && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 mt-2">
+                {data.guardianVerificationDisclaimer}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-3">
             {data && data.availableLanguages.length > 0 && (
@@ -347,6 +399,62 @@ function PreferenceCentreContent() {
               </tbody>
             </table>
           )}
+        </section>
+
+        <section
+          aria-labelledby="dsr-heading"
+          className="bg-white border border-slate-200 rounded-xl p-6 space-y-3"
+        >
+          <div>
+            <h2 id="dsr-heading" className="text-sm font-bold text-slate-900">
+              Submit a Data Principal Rights or Grievance Request
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Request access, correction, erasure, withdrawal confirmation, or raise a privacy grievance.
+            </p>
+          </div>
+          <form onSubmit={handleSubmitDsr} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="dsr-type" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Request Type
+                </label>
+                <select
+                  id="dsr-type"
+                  value={dsrType}
+                  onChange={(e) => setDsrType(e.target.value as any)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white"
+                >
+                  <option value="ACCESS">ACCESS</option>
+                  <option value="CORRECTION">CORRECTION</option>
+                  <option value="ERASURE">ERASURE</option>
+                  <option value="WITHDRAWAL">WITHDRAWAL</option>
+                  <option value="GRIEVANCE">GRIEVANCE</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="dsr-details" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Request Details
+                </label>
+                <input
+                  id="dsr-details"
+                  value={dsrDetails}
+                  onChange={(e) => setDsrDetails(e.target.value)}
+                  placeholder="Describe your access, correction, erasure, or grievance request"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={dsrSubmitting}
+                className="px-4 py-2 rounded-lg bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 disabled:opacity-50"
+              >
+                {dsrSubmitting ? 'Submitting...' : 'Submit Rights Request'}
+              </button>
+            </div>
+          </form>
         </section>
       </div>
     </main>

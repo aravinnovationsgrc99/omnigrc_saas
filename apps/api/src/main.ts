@@ -4,6 +4,7 @@ import { AppModule } from './app.module';
 import helmet from 'helmet';
 import { getRequiredSecret } from '@omnigrc/shared';
 import { assertFrameworkOperatorSecretsConfigured } from './frameworks/guards/platform-operator.guard';
+import { getRequiredConsentSecretEncKey } from './consent/consent-crypto.util';
 
 const logger = new Logger('DataPlaneBootstrap');
 
@@ -71,10 +72,11 @@ async function bootstrap() {
     }),
   );
 
-  // Fail fast at startup when required JWT/M2M secrets are unset outside test environments.
+  // Fail fast at startup when required JWT/M2M/Consent encryption secrets are unset.
   getRequiredSecret('JWT_SECRET');
   getRequiredSecret('JWT_REFRESH_SECRET');
   getRequiredSecret('CONTROL_PLANE_PROVISIONING_SECRET', 'CONTROL_PLANE_M2M_SECRET');
+  getRequiredConsentSecretEncKey();
 
   const port = process.env.PORT || 3001;
   await app.listen(port, '0.0.0.0');

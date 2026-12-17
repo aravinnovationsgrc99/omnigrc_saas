@@ -1,0 +1,52 @@
+{
+  "code": "generic",
+  "name": "SaaS & General Enterprise Consent Pack",
+  "description": "Starter consent pack for web portals and digital products. Review and set legal bases with your legal counsel before publishing.",
+  "purposes": [
+    {
+      "code": "SERVICE_DELIVERY",
+      "name": "Core Service Delivery",
+      "description": "User authentication, session management, and core application functionality.",
+      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "dataCategories": ["account_id", "session_tokens"],
+      "retentionDays": 365,
+      "required": true
+    },
+    {
+      "code": "ACCOUNT_SECURITY",
+      "name": "Fraud & Security Monitoring",
+      "description": "Detecting anomalous logins, abuse, and credential stuffing.",
+      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "dataCategories": ["ip_hash", "auth_logs"],
+      "retentionDays": 365,
+      "required": true
+    },
+    {
+      "code": "ANALYTICS_IMPROVEMENT",
+      "name": "Product Analytics & Diagnostics",
+      "description": "Optional aggregated feature usage metrics to improve user experience.",
+      "legalBasis": "CONSENT",
+      "dataCategories": ["usage_events"],
+      "retentionDays": 180,
+      "required": false
+    },
+    {
+      "code": "MARKETING_OUTREACH",
+      "name": "Product News & Events",
+      "description": "Release announcements, webinars, and marketing newsletters.",
+      "legalBasis": "CONSENT",
+      "dataCategories": ["email"],
+      "retentionDays": 365,
+      "required": false
+    }
+  ],
+  "notices": [
+    {
+      "title": "General Privacy & Consent Notice (Draft Template)",
+      "language": "en",
+      "version": 1,
+      "purposeCodes": ["SERVICE_DELIVERY", "ACCOUNT_SECURITY", "ANALYTICS_IMPROVEMENT", "MARKETING_OUTREACH"],
+      "text": "[COMPANY_NAME] collects and processes data strictly for the purposes listed below effective [EFFECTIVE_DATE]. You may grant or withdraw optional consent at any time. Questions or data principal requests may be sent to [PRIVACY_EMAIL]."
+    }
+  ]
+}

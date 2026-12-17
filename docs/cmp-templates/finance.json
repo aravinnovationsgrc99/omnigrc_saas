@@ -1,0 +1,52 @@
+{
+  "code": "finance",
+  "name": "Banking & Financial Services Consent Pack",
+  "description": "Draft purposes for retail banking, credit bureau sharing, cross-sell, and analytics. Legal basis must be verified by client counsel.",
+  "purposes": [
+    {
+      "code": "MARKETING_OUTREACH",
+      "name": "Promotional Offers & Product Updates",
+      "description": "Marketing communications on new deposit, card, and investment offerings.",
+      "legalBasis": "CONSENT",
+      "dataCategories": ["email", "phone"],
+      "retentionDays": 365,
+      "required": false
+    },
+    {
+      "code": "CROSS_SELL_OFFERS",
+      "name": "Pre-Approved Cross-Sell Personalization",
+      "description": "Tailored lending, wealth, and insurance partner offers based on account profile.",
+      "legalBasis": "CONSENT",
+      "dataCategories": ["product_holdings", "segment_band"],
+      "retentionDays": 365,
+      "required": false
+    },
+    {
+      "code": "CREDIT_BUREAU_SHARING",
+      "name": "Credit Bureau Inquiry & Reporting",
+      "description": "Querying and reporting creditworthiness records with licensed credit information companies.",
+      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "dataCategories": ["credit_identifiers", "repayment_history"],
+      "retentionDays": 2555,
+      "required": false
+    },
+    {
+      "code": "PRODUCT_ANALYTICS",
+      "name": "Digital Banking Usage Analytics",
+      "description": "Telemetry to diagnose app latency, navigation friction, and feature adoption.",
+      "legalBasis": "CONSENT",
+      "dataCategories": ["device_telemetry", "session_events"],
+      "retentionDays": 180,
+      "required": false
+    }
+  ],
+  "notices": [
+    {
+      "title": "Financial Services Privacy & Consent Notice (Draft Template)",
+      "language": "en",
+      "version": 1,
+      "purposeCodes": ["MARKETING_OUTREACH", "CROSS_SELL_OFFERS", "CREDIT_BUREAU_SHARING", "PRODUCT_ANALYTICS"],
+      "text": "[INSTITUTION_NAME] requests your specific consent before using your profile for promotional outreach, cross-sell offers, or analytics effective [EFFECTIVE_DATE]. Mandatory regulatory reporting and core account servicing are governed by applicable banking statutes and your account agreement. Reach our DPO at [DPO_EMAIL]."
+    }
+  ]
+}

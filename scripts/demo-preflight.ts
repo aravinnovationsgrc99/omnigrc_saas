@@ -101,6 +101,11 @@ async function main() {
       )) as Array<{ privilege_type: string }>;
       const privs = privRows.map((p) => p.privilege_type);
       const consentRole = roleRows.find((r) => r.rolname === 'omnigrc_consent_app');
+      const encKeyValid = Boolean(
+        process.env.CONSENT_SECRET_ENC_KEY &&
+        process.env.CONSENT_SECRET_ENC_KEY.length >= 16 &&
+        process.env.CONSENT_SECRET_ENC_KEY !== process.env.CONSENT_HMAC_KEY,
+      );
       const roleSafe =
         Boolean(consentRole) &&
         !consentRole!.rolsuper &&
@@ -109,14 +114,15 @@ async function main() {
         privs.includes('INSERT') &&
         privs.includes('SELECT') &&
         !privs.includes('UPDATE') &&
-        !privs.includes('DELETE');
+        !privs.includes('DELETE') &&
+        encKeyValid;
       const cur = currentRows[0];
       const runtimeRestricted = cur ? !cur.rolsuper && !cur.rolbypassrls : false;
       allOk =
         report(
           roleSafe,
           'Consent Database & Roles',
-          `current_user=${cur?.current_user} (restricted=${runtimeRestricted}), omnigrc_consent_app=${consentRole ? `login=${consentRole.rolcanlogin}/super=${consentRole.rolsuper}/bypassrls=${consentRole.rolbypassrls}/consent_events=[${privs.join(',')}]` : 'MISSING'}`,
+          `current_user=${cur?.current_user} (restricted=${runtimeRestricted}), encKeySeparate=${encKeyValid}, omnigrc_consent_app=${consentRole ? `login=${consentRole.rolcanlogin}/super=${consentRole.rolsuper}/bypassrls=${consentRole.rolbypassrls}/consent_events=[${privs.join(',')}]` : 'MISSING'}`,
         ) && allOk;
     } catch (err: any) {
       allOk = report(false, 'Consent Database & Roles', err?.message || String(err)) && allOk;

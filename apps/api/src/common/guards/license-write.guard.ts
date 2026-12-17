@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { LicenseVerificationService } from '../../license-verification/license-verification.service';
+import { TenantContext } from '../../tenant/tenant.context';
 import {
   REQUIRES_ACTIVE_LICENSE_KEY,
   BYPASS_LICENSE_CHECK_KEY,
@@ -50,8 +51,12 @@ export class LicenseWriteGuard implements CanActivate {
       return true;
     }
 
-    // 2. Evaluate Organization License State server-side
-    const evaluated = await this.licenseVerificationService.getEvaluatedStateForOrganization(organizationId);
+    // 2. Evaluate Organization License State server-side (always inside TenantContext for RLS)
+    const evaluated = await (TenantContext.getOrganizationId() || TenantContext.isSystemContext()
+      ? this.licenseVerificationService.getEvaluatedStateForOrganization(organizationId)
+      : TenantContext.run({ organizationId }, () =>
+          this.licenseVerificationService.getEvaluatedStateForOrganization(organizationId),
+        ));
 
     if (evaluated.state === 'VALID') {
       return true;

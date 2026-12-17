@@ -27,13 +27,15 @@ import { ExecutiveKpiStrip } from './widgets/executive-kpi-strip';
 import { AttentionRequiredWidget } from './widgets/attention-required-widget';
 import { EntitledFrameworkCoverageWidget } from './widgets/entitled-framework-coverage-widget';
 import { OpenFindingsBySeverityWidget } from './widgets/open-findings-by-severity-widget';
+import { ConsentHealthWidget } from './widgets/consent-health-widget';
 
 interface DashboardViewProps {
   onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
 export function DashboardView({ onNavigateToView }: DashboardViewProps) {
-  const { user } = useAuth();
+  const { user, hasCapability } = useAuth();
+  const canConsent = hasCapability('CONSENT_MANAGEMENT');
   const firstName = user?.name?.split(' ')[0] || 'User';
 
   const [metrics, setMetrics] = useState<OverviewMetricsDto | null>(null);
@@ -216,6 +218,9 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
       {metrics && metrics.attentionRequired && metrics.attentionRequired.length > 0 && (
         <AttentionRequiredWidget items={metrics.attentionRequired} onNavigateToView={onNavigateToView} />
       )}
+
+      {/* 3b. Consent Health Widget (shown only when CONSENT_MANAGEMENT is licensed) */}
+      {canConsent && <ConsentHealthWidget onNavigateToView={onNavigateToView} />}
 
       {/* 4. Domain Widget Grid */}
       {metrics && (
