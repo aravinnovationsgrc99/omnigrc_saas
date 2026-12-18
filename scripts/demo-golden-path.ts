@@ -8,6 +8,7 @@ import { Role, generateDevSignedLicenseArtifact } from '@omnigrc/shared';
 
 const WEB_URL = process.env.GOLDEN_WEB_URL || 'http://localhost:3000';
 const API_URL = (process.env.GOLDEN_API_URL || 'http://localhost:3001').replace(/\/+$/, '');
+const WEBHOOK_HOST = process.env.GOLDEN_WEBHOOK_HOST || '127.0.0.1';
 const DEMO_EMAIL = 'admin@meridian.com';
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD || 'DemoBankPass!2026';
 const SCREEN_DIR = path.resolve(__dirname, '../docs/demo/screens');
@@ -436,7 +437,7 @@ async function main() {
       await page.click('button:has-text("New Integration")');
       const intModal = page.locator('form:has-text("Register Consent Integration")');
       await intModal.locator('input').first().fill('Golden Hospital Receiver');
-      await intModal.locator('input[placeholder*="webhook/consent"]').fill(`http://127.0.0.1:${HOSPITAL_PORT}/webhook/consent`);
+      await intModal.locator('input[placeholder*="webhook/consent"]').fill(`http://${WEBHOOK_HOST}:${HOSPITAL_PORT}/webhook/consent`);
       const [intRes] = await Promise.all([
         page.waitForResponse((r) => r.url().includes('/consent/integrations') && r.request().method() === 'POST'),
         intModal.locator('button:has-text("Save Integration")').click(),
@@ -462,6 +463,7 @@ async function main() {
         env: {
           ...process.env,
           HOSPITAL_PORT: String(HOSPITAL_PORT),
+          HOSPITAL_BIND_HOST: process.env.GOLDEN_WEBHOOK_HOST ? '0.0.0.0' : '127.0.0.1',
           CMP_API_URL: API_URL,
           CMP_SECRET_KEY: cmpSecretKey,
           CMP_WEBHOOK_SECRET: cmpWebhookSecret,

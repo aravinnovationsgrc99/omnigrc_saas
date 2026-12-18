@@ -5,11 +5,11 @@ import {
   Body,
   Param,
   Headers,
-  UseGuards,
+  ForbiddenException,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
-import { ControlPlaneM2MGuard } from '../provisioning/guards/control-plane-m2m.guard';
+import { getRequiredSecret } from '@omnigrc/shared';
 import { OrganizationControlSignalService } from './organization-control-signal.service';
 import { ControlSignalDto } from './dto/control-signal.dto';
 
@@ -21,11 +21,22 @@ export class OrganizationControlSignalController {
 
   @Post('organization-state')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(ControlPlaneM2MGuard)
   async receiveControlSignal(
     @Body() dto: ControlSignalDto,
     @Headers('x-control-plane-secret') headerSecret: string,
   ) {
+    const expectedSecret = getRequiredSecret(
+      'CONTROL_PLANE_M2M_SECRET',
+      'CONTROL_PLANE_PROVISIONING_SECRET',
+    );
+    if (!headerSecret || headerSecret !== expectedSecret) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'M2M authentication failed. Control signal endpoints require an authoritative Control Plane secret.',
+        code: 'M2M_SECRET_REQUIRED',
+      });
+    }
     return this.signalService.processSignal(dto, headerSecret);
   }
 

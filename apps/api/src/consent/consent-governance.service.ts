@@ -59,6 +59,31 @@ export class ConsentGovernanceService {
     @Optional() private readonly incidentsService?: IncidentsService,
   ) {}
 
+  private runWithOrgContext<T>(
+    organizationId: string,
+    userId: string | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const current = TenantContext.getStore();
+    if (
+      current &&
+      !current.isSystemContext &&
+      current.organizationId === organizationId
+    ) {
+      return TenantContext.run(
+        {
+          ...current,
+          ...(userId ? { userId } : {}),
+        },
+        fn,
+      ) as Promise<T>;
+    }
+    return TenantContext.run(
+      { organizationId, ...(userId ? { userId } : {}) },
+      fn,
+    ) as Promise<T>;
+  }
+
   private async resolveAuthContext(
     organizationId: string,
     actorId?: string,
@@ -397,8 +422,9 @@ export class ConsentGovernanceService {
     const csvContent = lines.join('\n');
     const filename = `consent-health-snapshot-${dateStamp}.csv`;
 
-    const evidence = await TenantContext.run(
-      { organizationId, userId: authCtx.userId },
+    const evidence = await this.runWithOrgContext(
+      organizationId,
+      authCtx.userId,
       () =>
         this.evidenceService!.createAndUpload(
           authCtx,
@@ -416,7 +442,7 @@ export class ConsentGovernanceService {
         ),
     );
 
-    await TenantContext.run({ organizationId }, () =>
+    await this.runWithOrgContext(organizationId, authCtx.userId, () =>
       this.auditLogsService.log({
         organizationId,
         actorId: authCtx.userId,
@@ -471,8 +497,9 @@ export class ConsentGovernanceService {
       .filter(Boolean)
       .join('\n');
 
-    const incident = await TenantContext.run(
-      { organizationId, userId: authCtx.userId },
+    const incident = await this.runWithOrgContext(
+      organizationId,
+      authCtx.userId,
       () =>
         this.incidentsService!.create(authCtx, {
           title,
@@ -490,7 +517,7 @@ export class ConsentGovernanceService {
         }),
     );
 
-    await TenantContext.run({ organizationId }, () =>
+    await this.runWithOrgContext(organizationId, authCtx.userId, () =>
       this.auditLogsService.log({
         organizationId,
         actorId: authCtx.userId,
@@ -622,8 +649,9 @@ export class ConsentGovernanceService {
       : new Date(Date.now() + settings.dsrDefaultDueDays * 86_400_000);
 
     const authCtx = await this.resolveAuthContext(organizationId, actorId);
-    const task = await TenantContext.run(
-      { organizationId, userId: authCtx.userId },
+    const task = await this.runWithOrgContext(
+      organizationId,
+      authCtx.userId,
       () =>
         this.complianceTasksService.create(authCtx, {
           title: `DSR [${dto.type}]: ${resolvedRef}`,
@@ -659,7 +687,7 @@ export class ConsentGovernanceService {
       },
     });
 
-    await TenantContext.run({ organizationId }, () =>
+    await this.runWithOrgContext(organizationId, actorId, () =>
       this.auditLogsService.log({
         organizationId,
         actorId,
@@ -738,8 +766,9 @@ export class ConsentGovernanceService {
               ? TaskStatus.IN_PROGRESS
               : undefined;
         if (mappedTaskStatus) {
-          await TenantContext.run(
-            { organizationId, userId: authCtx.userId },
+          await this.runWithOrgContext(
+            organizationId,
+            authCtx.userId,
             () =>
               this.complianceTasksService.update(authCtx, existing.complianceTaskId!, {
                 status: mappedTaskStatus,
@@ -751,7 +780,7 @@ export class ConsentGovernanceService {
       }
     }
 
-    await TenantContext.run({ organizationId }, () =>
+    await this.runWithOrgContext(organizationId, actorId, () =>
       this.auditLogsService.log({
         organizationId,
         actorId,
@@ -880,7 +909,7 @@ export class ConsentGovernanceService {
       noticesCreated++;
     }
 
-    await TenantContext.run({ organizationId }, () =>
+    await this.runWithOrgContext(organizationId, actorId, () =>
       this.auditLogsService.log({
         organizationId,
         actorId,

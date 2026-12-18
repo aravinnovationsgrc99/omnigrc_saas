@@ -4,10 +4,12 @@ import { JwtService } from '@nestjs/jwt';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { registerTestSystemContext } from '../src/test-utils/tenant-test.helper';
 import { Role, OrgType } from '@omnigrc/shared';
 
 describe('MSSP Phase 1 — Tenant Isolation & Org Hierarchy E2E Suite', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let app: INestApplication;
   let prisma: PrismaService;

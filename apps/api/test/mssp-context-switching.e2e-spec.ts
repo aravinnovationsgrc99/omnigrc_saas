@@ -5,10 +5,12 @@ import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { EvidenceService } from '../src/evidence/evidence.service';
+import { registerTestSystemContext } from '../src/test-utils/tenant-test.helper';
 import { Role, OrgType, ProductAccessStatus, EvidenceType } from '@omnigrc/shared';
 
 describe('MSSP Phase 2 — Context Switching Security Test Suite', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let app: INestApplication;
   let prisma: PrismaService;

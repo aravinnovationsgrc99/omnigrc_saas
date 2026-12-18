@@ -500,6 +500,25 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     if (activeTx && typeof arg === 'function') {
       return arg(activeTx);
     }
+    if (typeof arg === 'function') {
+      const orgId = TenantContext.getOrganizationId();
+      const actingViaMsspId = TenantContext.getActingViaMsspId();
+      if (orgId && !TenantContext.isSystemContext()) {
+        return super.$transaction(
+          async (tx) => {
+            await tx.$executeRawUnsafe(`SELECT set_config('app.current_tenant', $1, true);`, orgId);
+            if (actingViaMsspId) {
+              await tx.$executeRawUnsafe(
+                `SELECT set_config('app.acting_mssp_id', $1, true);`,
+                actingViaMsspId,
+              );
+            }
+            return TenantContext.runWithTxClient(tx, () => arg(tx));
+          },
+          options || { maxWait: 10000, timeout: 120000 },
+        );
+      }
+    }
     return super.$transaction(arg, options);
   }
 

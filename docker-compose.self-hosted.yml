@@ -99,9 +99,15 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-production}
+      ALLOW_DEMO_SEED: ${ALLOW_DEMO_SEED:-false}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      CONSENT_DEMO_WEBHOOK_ALLOWLIST: ${CONSENT_DEMO_WEBHOOK_ALLOWLIST:-}
       ENFORCE_LICENSE_IN_DEV: ${ENFORCE_LICENSE_IN_DEV:-true}
       CONSENT_LICENSE_GRACE_DAYS: ${CONSENT_LICENSE_GRACE_DAYS:-30}
       PORT: 4000
+      APP_URL: ${APP_URL:-}
+      FRONTEND_URL: ${FRONTEND_URL:-}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       CONSENT_DATABASE_URL: ${CONSENT_DATABASE_URL:?CONSENT_DATABASE_URL is required}
       CONSENT_HMAC_KEY: ${CONSENT_HMAC_KEY:?CONSENT_HMAC_KEY is required}
@@ -163,7 +169,18 @@ services:
     profiles: ["tools"]
     working_dir: /app
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
+      ALLOW_DEMO_SEED: ${ALLOW_DEMO_SEED:-false}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      ENABLE_MALWARE_SCANNER: ${ENABLE_MALWARE_SCANNER:-true}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.6-flash}
+      AI_ENABLED: ${AI_ENABLED:-true}
       DATABASE_URL: ${DIRECT_URL:?DIRECT_URL is required}
       DIRECT_URL: ${DIRECT_URL:?DIRECT_URL is required}
       CONSENT_DATABASE_URL: ${CONSENT_DIRECT_URL:?CONSENT_DIRECT_URL is required}
@@ -172,6 +189,7 @@ services:
       CONSENT_SUBJECT_TOKEN_SECRET: ${CONSENT_SUBJECT_TOKEN_SECRET:-}
       DEPLOYMENT_ID: ${DEPLOYMENT_ID:-dep-selfhosted-001}
       ORGANIZATION_ID: ${ORGANIZATION_ID:-}
+      LICENSE_VERIFICATION_PUBLIC_KEY: ${LICENSE_VERIFICATION_PUBLIC_KEY:-}
       LICENSE_VERIFICATION_KEY_ID: ${LICENSE_VERIFICATION_KEY_ID:-arav-license-v1-2026}
     depends_on:
       postgres:
@@ -183,12 +201,16 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      args:
+        DEMO_MODE: ${DEMO_MODE:-false}
     image: omnigrc-web:v1.0.0
     container_name: omnigrc-web
     restart: unless-stopped
     environment:
       HOSTNAME: 0.0.0.0
+      DEMO_MODE: ${DEMO_MODE:-false}
       INTERNAL_API_URL: http://api:4000
+      TRUST_PROXY: ${TRUST_PROXY:-true}
     depends_on:
       - api
     healthcheck:
@@ -205,11 +227,21 @@ services:
     image: omnigrc-api:v1.0.0
     profiles: ["consent-only"]
     restart: unless-stopped
+    networks:
+      default:
+        aliases:
+          - api
     environment:
       NODE_ENV: ${NODE_ENV:-production}
+      ALLOW_DEMO_SEED: ${ALLOW_DEMO_SEED:-false}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      CONSENT_DEMO_WEBHOOK_ALLOWLIST: ${CONSENT_DEMO_WEBHOOK_ALLOWLIST:-}
       ENFORCE_LICENSE_IN_DEV: ${ENFORCE_LICENSE_IN_DEV:-true}
       CONSENT_LICENSE_GRACE_DAYS: ${CONSENT_LICENSE_GRACE_DAYS:-30}
       PORT: 4000
+      APP_URL: ${APP_URL:-}
+      FRONTEND_URL: ${FRONTEND_URL:-}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       CONSENT_DATABASE_URL: ${CONSENT_DATABASE_URL:?CONSENT_DATABASE_URL is required}
       CONSENT_HMAC_KEY: ${CONSENT_HMAC_KEY:?CONSENT_HMAC_KEY is required}
@@ -250,6 +282,10 @@ services:
     image: omnigrc-web:v1.0.0
     profiles: ["consent-only"]
     restart: unless-stopped
+    networks:
+      default:
+        aliases:
+          - web
     environment:
       HOSTNAME: 0.0.0.0
       INTERNAL_API_URL: http://api-consent:4000
@@ -278,6 +314,20 @@ services:
     depends_on:
       - web
       - api
+
+  nginx-consent:
+    image: nginx:alpine
+    profiles: ["consent-only"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${TLS_CERTS_DIR:-./certs}:/etc/nginx/certs:ro
+    depends_on:
+      - web-consent
+      - api-consent
 
 volumes:
   postgres_data:

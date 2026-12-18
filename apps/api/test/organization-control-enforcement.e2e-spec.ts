@@ -3,12 +3,14 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { registerTestSystemContext } from '../src/test-utils/tenant-test.helper';
 import { Role, OrgType } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 
 describe('CP-2 — Data Plane Organization Control State Enforcement E2E', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let app: INestApplication;
   let prisma: PrismaService;

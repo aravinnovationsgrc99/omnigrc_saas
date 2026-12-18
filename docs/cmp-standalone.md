@@ -118,3 +118,15 @@ docker compose -f docker-compose.self-hosted.yml --profile consent-only up -d
 ```
 
 The one-shot `migrate` service automatically runs `prisma migrate deploy` on both the main database and the consent ledger database before `api-consent` starts.
+
+### Licence History Backfill (`everLicensedCapabilities`)
+
+After upgrading from an earlier release that predates `everLicensedCapabilities` (migration `20261217000000_consent_readiness_license_history`), run the idempotent backfill script against the privileged `DIRECT_URL`:
+
+```bash
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm \
+  -e DIRECT_URL="$DIRECT_URL" \
+  tools npx ts-node -P apps/api/tsconfig.json apps/api/prisma/backfill-ever-licensed-capabilities.ts
+```
+
+**Limitation:** `system_license_state` stores only the latest `signedArtifactJson`, and `AuditLogEntry` rows may not list historical service codes if earlier licenses were applied before audit-metadata tracking or on fresh/truncated audit logs. Where neither the stored `signedArtifactJson` nor historical license/provisioning audit entries contain an older revoked capability code, `backfill-ever-licensed-capabilities.ts` cannot recover it automatically and historical read-only access for that module stays blocked (`403 Forbidden`) until an operator explicitly adds the capability code to `system_license_state."everLicensedCapabilities"`.

@@ -16,6 +16,9 @@ COPY apps/web ./apps/web
 
 # Proxy browser API calls via Next.js /api rewrite (INTERNAL_API_URL) so Web works both behind nginx and standalone
 ENV NEXT_PUBLIC_API_URL="/api"
+ARG DEMO_MODE=false
+ENV DEMO_MODE=$DEMO_MODE
+ENV NEXT_PUBLIC_DEMO_MODE=$DEMO_MODE
 
 # Build shared package and Next.js standalone web application
 RUN npm run build --workspace=packages/shared

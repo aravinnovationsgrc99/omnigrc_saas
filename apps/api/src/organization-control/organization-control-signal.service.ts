@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ControlSignalDto } from './dto/control-signal.dto';
+import { TenantContext } from '../tenant/tenant.context';
 import { getRequiredSecret } from '@omnigrc/shared';
 import * as crypto from 'crypto';
 
@@ -86,60 +87,62 @@ export class OrganizationControlSignalService {
 
     const incomingSeq = BigInt(sequenceStr);
 
-    // 4. Monotonic Sequence Verification & Projection Update (Transaction)
-    const projection = await this.prisma.$transaction(async (tx) => {
-      // Ensure organization exists in Data Plane
-      const org = await tx.organization.findUnique({
-        where: { id: organizationId },
-      });
-
-      if (!org) {
-        throw new BadRequestException({
-          statusCode: 400,
-          error: 'Bad Request',
-          message: `Target organization [${organizationId}] does not exist in Data Plane.`,
-          code: 'ORGANIZATION_NOT_FOUND',
+    // 4. Monotonic Sequence Verification & Projection Update (System Context Transaction)
+    const projection = await TenantContext.runSystemContext(() =>
+      this.prisma.$transaction(async (tx) => {
+        // Ensure organization exists in Data Plane
+        const org = await tx.organization.findUnique({
+          where: { id: organizationId },
         });
-      }
 
-      const existingProjection = await tx.organizationControlStateProjection.findUnique({
-        where: { organizationId },
-      });
-
-      if (existingProjection) {
-        if (incomingSeq <= existingProjection.sequence) {
-          this.logger.warn(
-            `Rejected stale control signal (Incoming Seq: ${incomingSeq} <= Current Seq: ${existingProjection.sequence}) for Org ${organizationId}`,
-          );
-          throw new ConflictException({
-            statusCode: 409,
-            error: 'Conflict',
-            message: `Incoming signal sequence (${incomingSeq}) is older or equal to current projected sequence (${existingProjection.sequence}). Signal ignored.`,
-            code: 'STALE_CONTROL_SIGNAL',
+        if (!org) {
+          throw new BadRequestException({
+            statusCode: 400,
+            error: 'Bad Request',
+            message: `Target organization [${organizationId}] does not exist in Data Plane.`,
+            code: 'ORGANIZATION_NOT_FOUND',
           });
         }
 
-        return tx.organizationControlStateProjection.update({
+        const existingProjection = await tx.organizationControlStateProjection.findUnique({
           where: { organizationId },
-          data: {
-            state: targetState,
-            sequence: incomingSeq,
-            reason: reason || null,
-            receivedAt: new Date(),
-          },
         });
-      } else {
-        return tx.organizationControlStateProjection.create({
-          data: {
-            organizationId,
-            state: targetState,
-            sequence: incomingSeq,
-            reason: reason || null,
-            receivedAt: new Date(),
-          },
-        });
-      }
-    });
+
+        if (existingProjection) {
+          if (incomingSeq <= existingProjection.sequence) {
+            this.logger.warn(
+              `Rejected stale control signal (Incoming Seq: ${incomingSeq} <= Current Seq: ${existingProjection.sequence}) for Org ${organizationId}`,
+            );
+            throw new ConflictException({
+              statusCode: 409,
+              error: 'Conflict',
+              message: `Incoming signal sequence (${incomingSeq}) is older or equal to current projected sequence (${existingProjection.sequence}). Signal ignored.`,
+              code: 'STALE_CONTROL_SIGNAL',
+            });
+          }
+
+          return tx.organizationControlStateProjection.update({
+            where: { organizationId },
+            data: {
+              state: targetState,
+              sequence: incomingSeq,
+              reason: reason || null,
+              receivedAt: new Date(),
+            },
+          });
+        } else {
+          return tx.organizationControlStateProjection.create({
+            data: {
+              organizationId,
+              state: targetState,
+              sequence: incomingSeq,
+              reason: reason || null,
+              receivedAt: new Date(),
+            },
+          });
+        }
+      }),
+    );
 
     this.logger.log(
       `Data Plane projected state updated for Org ${organizationId}: [${projection.state}] (Seq: ${projection.sequence.toString()})`,
@@ -147,7 +150,9 @@ export class OrganizationControlSignalService {
 
     // 5. Revoke user sessions if restrictive state applied
     if (['SUSPENDED', 'DISABLED', 'DECOMMISSIONED'].includes(targetState)) {
-      await this.revokeOrganizationSessions(organizationId, targetState);
+      await TenantContext.runSystemContext(() =>
+        this.revokeOrganizationSessions(organizationId, targetState),
+      );
     }
 
     return {
@@ -180,9 +185,11 @@ export class OrganizationControlSignalService {
    * Fetch projected control state for an organization
    */
   async getProjectedState(organizationId: string) {
-    const projection = await this.prisma.organizationControlStateProjection.findUnique({
-      where: { organizationId },
-    });
+    const projection = await TenantContext.runSystemContext(() =>
+      this.prisma.organizationControlStateProjection.findUnique({
+        where: { organizationId },
+      }),
+    );
 
     if (!projection) {
       return {

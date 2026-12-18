@@ -8,7 +8,7 @@ import { Role, JwtPayload, AuditLogQueryDto } from '@omnigrc/shared';
 
 @Controller('audit-log')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(Role.ADMIN)
+@Roles(Role.ADMIN, Role.EXTERNAL_AUDITOR)
 export class AuditLogsController {
   constructor(private readonly auditLogsService: AuditLogsService) {}
 

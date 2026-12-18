@@ -3,12 +3,15 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { registerTestSystemContext } from '../src/test-utils/tenant-test.helper';
 import { Role, OrgType } from '@prisma/client';
+import { generateDevSignedLicenseArtifact } from '@omnigrc/shared';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 
 describe('CP-3 — Data Plane Service Capability Enforcement E2E', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let app: INestApplication;
   let prisma: PrismaService;
@@ -151,10 +154,49 @@ describe('CP-3 — Data Plane Service Capability Enforcement E2E', () => {
       { sub: userB.id, email: userB.email, organizationId: testOrgBId, role: Role.ADMIN },
       { secret },
     );
+
+    // Seed baseline signed license with everLicensedCapabilities so historical read access after revocation can be tested truthfully
+    const artifactA = generateDevSignedLicenseArtifact({
+      deploymentId: `dep_cp3_a_${Date.now()}`,
+      organizationId: testOrgAId,
+      expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      entitlements: [
+        { code: 'service:VENDOR_RISK', name: 'Vendor Risk', enabled: true },
+        { code: 'service:INCIDENT_MGMT', name: 'Incident Mgmt', enabled: true },
+      ],
+    });
+    const artifactB = generateDevSignedLicenseArtifact({
+      deploymentId: `dep_cp3_b_${Date.now()}`,
+      organizationId: testOrgBId,
+      expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      entitlements: [
+        { code: 'service:VENDOR_RISK', name: 'Vendor Risk', enabled: true },
+        { code: 'service:INCIDENT_MGMT', name: 'Incident Mgmt', enabled: true },
+      ],
+    });
+    await prisma.systemLicenseState.create({
+      data: {
+        organizationId: testOrgAId,
+        deploymentId: artifactA.payload.deploymentId,
+        everLicensedCapabilities: ['VENDOR_RISK', 'INCIDENT_MGMT'],
+        signedArtifactJson: artifactA as any,
+      },
+    });
+    await prisma.systemLicenseState.create({
+      data: {
+        organizationId: testOrgBId,
+        deploymentId: artifactB.payload.deploymentId,
+        everLicensedCapabilities: ['VENDOR_RISK', 'INCIDENT_MGMT'],
+        signedArtifactJson: artifactB as any,
+      },
+    });
   });
 
   afterAll(async () => {
     if (prisma) {
+      await prisma.systemLicenseState.deleteMany({
+        where: { organizationId: { in: [testOrgAId, testOrgBId] } },
+      });
       await prisma.organizationServiceOverrideProjection.deleteMany({
         where: { organizationId: { in: [testOrgAId, testOrgBId] } },
       });

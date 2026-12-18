@@ -230,7 +230,7 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
             <span>
               {consentGrace.state === 'IN_GRACE'
                 ? `Consent license grace period active until ${consentGrace.graceEndsAt ? new Date(consentGrace.graceEndsAt).toLocaleDateString() : 'N/A'}: runtime consent capture/check continues, while admin changes and new API keys are blocked (403).`
-                : 'Consent license grace period has expired: runtime consent check/capture returns 503 SERVICE_UNAVAILABLE and admin writes are disabled.'}
+                : 'Consent license grace period expired: runtime check and capture return 503 SERVICE_UNAVAILABLE and admin writes/new API keys return 403. ADMIN and EXTERNAL_AUDITOR retain read-only and export access to consent records, DSR requests, and the audit log.'}
             </span>
           </div>
         )}

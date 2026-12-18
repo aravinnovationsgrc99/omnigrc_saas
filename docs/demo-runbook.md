@@ -10,6 +10,7 @@ DEMO_MODE=true
 NEXT_PUBLIC_DEMO_MODE=true
 GEMINI_MODEL=gemini-3.6-flash
 AI_ENABLED=true
+DEMO_LOCAL=true
 ENABLE_MALWARE_SCANNER=true
 CLAMAV_HOST=localhost
 CLAMAV_PORT=3310
@@ -41,17 +42,21 @@ NODE_ENV=production DEMO_MODE=true NEXT_PUBLIC_DEMO_MODE=true npm run build --wo
    ```bash
    DEMO_PASSWORD=<strong-demo-password> ENABLE_MALWARE_SCANNER=true CLAMAV_HOST=localhost CLAMAV_PORT=3310 npm run demo:reset -- --offline
    ```
-3. **API**:
+3. **Warm up RAAI Document Text & Stored Impact Analysis** (optional before demo when online so UI opens stored result with zero extra AI call):
+   ```bash
+   GEMINI_MODEL=gemini-3.6-flash AI_ENABLED=true npm run demo:warm
+   ```
+4. **API**:
    ```bash
    cd apps/api && PORT=3001 NODE_ENV=development ENFORCE_LICENSE_IN_DEV=true DEMO_MODE=true SCHEDULER_ENABLED=false DEPLOYMENT_ID=deploy-dev-100 GEMINI_MODEL=gemini-3.6-flash AI_ENABLED=true ENABLE_MALWARE_SCANNER=true CLAMAV_HOST=localhost CLAMAV_PORT=3310 node dist/src/main.js
    ```
-4. **Web**:
+5. **Web**:
    ```bash
    cd apps/web && PORT=3000 DEMO_MODE=true NEXT_PUBLIC_DEMO_MODE=true npm run start
    ```
-5. **Preflight** (run before every live session):
+6. **Preflight** (run before every live session; set `DEMO_LOCAL=true` only on single-host local dev setups where Postgres uses a superuser role):
    ```bash
-   npm run demo:preflight
+   DEMO_LOCAL=true npm run demo:preflight
    ```
 
 ## 4. Final 18-Minute Demo Script
@@ -78,6 +83,6 @@ NODE_ENV=production DEMO_MODE=true NEXT_PUBLIC_DEMO_MODE=true npm run build --wo
 | Claims We Make | Claims We Do Not Make |
 |---|---|
 | Tenant isolation is enforced by PostgreSQL Row-Level Security (`app.current_tenant`) under restricted role `omnigrc_app` plus JWT/org guards. | We do not claim external AI calls are zero-retention (ZDR) unless covered by an explicit enterprise API agreement; tenant control text and policy prompts leave the pod when `AI_ENABLED=true`. |
-| AI outputs are strictly advisory (`SUGGESTED` / `PENDING_REVIEW`) and never auto-approve mappings, policies, or regulatory findings. | We do not claim the RBI RSS importer downloads full circular PDF/HTML bodies today; without full text ingested, impact analysis falls back to built-in RBI Master Direction context. |
+| AI outputs are strictly advisory (`SUGGESTED` / `PENDING_REVIEW`) and never auto-approve mappings, policies, or regulatory findings. | Without fetched document text, regulatory impact analysis refuses with `422 Document text not available for this publication` rather than substituting built-in text; with `AI_ENABLED=false`, it reports no analysis (`Not assessed`). |
 | Evidence uploads are scanned synchronously by ClamAV (`ENABLE_MALWARE_SCANNER=true`) and quarantined on EICAR/malware detection. | We do not claim self-hosted control-plane multi-org SaaS provisioning is verified; the first pod organisation is created via `scripts/create-first-admin.ts` or `demo:reset`. |
 | Control import persists idempotently (duplicates by name/external ID are skipped) and processes suggestions with bounded concurrency (`4`). | We do not claim `Incident` records have direct foreign keys to `Risk` or `Vendor`; cross-links filter via `affectedAssetId` or open the target register. |

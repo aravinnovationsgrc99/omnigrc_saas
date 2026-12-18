@@ -7,3 +7,6 @@ if (!process.env.CONSENT_SECRET_ENC_KEY || !/^[0-9a-fA-F]{64}$/.test(process.env
 if (!process.env.CONSENT_SUBJECT_TOKEN_SECRET) {
   process.env.CONSENT_SUBJECT_TOKEN_SECRET = 'jest-test-consent-subject-token-2026';
 }
+if (!process.env.SCHEDULER_ENABLED) {
+  process.env.SCHEDULER_ENABLED = 'false';
+}

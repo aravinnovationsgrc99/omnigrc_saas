@@ -5,6 +5,7 @@ import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { LicenseVerificationService } from '../src/license-verification/license-verification.service';
 import { MappingQueueService } from '../src/controls/ai/mapping-queue.service';
+import { registerTestSystemContext } from '../src/test-utils/tenant-test.helper';
 import { JwtService } from '@nestjs/jwt';
 
 import {
@@ -19,6 +20,7 @@ import {
 import * as generateKeyPair from 'crypto';
 
 describe('Phase 6: Runtime License Enforcement E2E Test Suite', () => {
+  registerTestSystemContext();
   let app: INestApplication;
   let prisma: PrismaService;
   let licenseVerification: LicenseVerificationService;
@@ -26,6 +28,7 @@ describe('Phase 6: Runtime License Enforcement E2E Test Suite', () => {
   let msspToken: string;
   let orgId: string;
   let clientOrgId: string;
+  let testUserId: string;
 
   // Key Pair for testing
   const { publicKey, privateKey } = generateKeyPair.generateKeyPairSync('ed25519', {
@@ -124,6 +127,7 @@ describe('Phase 6: Runtime License Enforcement E2E Test Suite', () => {
         passwordHash: 'dummy_hash',
       },
     });
+    testUserId = user.id;
 
     await prisma.organizationMembership.create({
       data: {
@@ -193,7 +197,7 @@ describe('Phase 6: Runtime License Enforcement E2E Test Suite', () => {
       .send({
         name: 'Valid State Test Asset',
         type: 'SOFTWARE',
-        owner: 'SecOps',
+        owner: testUserId,
         criticality: 'HIGH',
       })
       .expect(201);
@@ -285,7 +289,7 @@ describe('Phase 6: Runtime License Enforcement E2E Test Suite', () => {
       .send({
         name: 'Renewed License Asset',
         type: 'SOFTWARE',
-        owner: 'SecOps',
+        owner: testUserId,
         criticality: 'HIGH',
       })
       .expect(201);

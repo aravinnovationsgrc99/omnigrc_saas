@@ -9,7 +9,7 @@ import { Shield, CheckCircle2, AlertTriangle, KeyRound, User, Mail, Building2, A
 function InviteAcceptContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const token = searchParams.get('token') || '';
+  const token = searchParams?.get('token') || '';
 
   const [loading, setLoading] = useState(true);
   const [validation, setValidation] = useState<ValidateInvitationResponseDto | null>(null);

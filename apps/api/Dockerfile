@@ -21,10 +21,11 @@ RUN npm run build --workspace=packages/shared
 RUN npx prisma generate --schema=apps/api/prisma/schema.prisma
 RUN npm run build --workspace=apps/api
 
-# Tools stage (retains devDependencies such as ts-node, plus data/ and scripts/ for one-shot seeding)
+# Tools stage (retains devDependencies such as ts-node, plus data/, scripts/, and docs/demo/ for one-shot seeding)
 FROM builder AS tools
 COPY data ./data
 COPY scripts ./scripts
+COPY docs/demo ./docs/demo
 
 # Prune devDependencies for production runtime, keeping Prisma CLI for one-off migration jobs
 FROM builder AS prod-builder

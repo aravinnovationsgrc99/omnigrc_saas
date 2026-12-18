@@ -81,7 +81,7 @@ export const NAV_SECTIONS: NavSection[] = [
     label: 'System',
     items: [
       { key: 'settings', label: 'Settings', icon: Settings, enabled: true },
-      { key: 'audit', label: 'Audit Log', icon: FileText, enabled: true, roles: [Role.ADMIN] },
+      { key: 'audit', label: 'Audit Log', icon: FileText, enabled: true, roles: [Role.ADMIN, Role.EXTERNAL_AUDITOR] },
     ],
   },
 ];

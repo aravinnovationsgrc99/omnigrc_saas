@@ -2,6 +2,7 @@ const http = require('http');
 const crypto = require('crypto');
 
 const PORT = Number(process.env.HOSPITAL_PORT || 4200);
+const BIND_HOST = process.env.HOSPITAL_BIND_HOST || '127.0.0.1';
 const CMP_API_URL = (process.env.CMP_API_URL || 'http://127.0.0.1:3001').replace(/\/+$/, '');
 const CMP_SECRET_KEY = process.env.CMP_SECRET_KEY || '';
 const CMP_WEBHOOK_SECRET = process.env.CMP_WEBHOOK_SECRET || '';
@@ -147,6 +148,6 @@ const server = http.createServer((req, res) => {
   res.end('Not found');
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Mock hospital system listening on http://127.0.0.1:${PORT}`);
+server.listen(PORT, BIND_HOST, () => {
+  console.log(`Mock hospital system listening on http://${BIND_HOST}:${PORT}`);
 });

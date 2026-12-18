@@ -42,6 +42,47 @@ export class RegulatoryImpactAnalysisService {
     return `${organizationId}::${publicationId}`;
   }
 
+  public clearInMemoryCache(): void {
+    impactReportCache.clear();
+  }
+
+  private async persistReportToPublication(
+    publicationId: string,
+    organizationId: string,
+    report: RegulatoryImpactAnalysisReport,
+    existingMetadata?: Record<string, any> | null,
+  ): Promise<void> {
+    if (typeof this.prisma?.regulatoryPublication?.update !== 'function') {
+      return;
+    }
+    try {
+      let baseMeta = existingMetadata;
+      if (!baseMeta && typeof this.prisma.regulatoryPublication.findUnique === 'function') {
+        const latest: any = await this.prisma.regulatoryPublication.findUnique({
+          where: { id: publicationId },
+          select: { currentDocumentMetadata: true },
+        });
+        baseMeta = (latest?.currentDocumentMetadata as Record<string, any>) || {};
+      }
+      const meta = baseMeta && typeof baseMeta === 'object' ? { ...baseMeta } : {};
+      const byOrg =
+        meta.impactAnalysisByOrg && typeof meta.impactAnalysisByOrg === 'object'
+          ? { ...meta.impactAnalysisByOrg }
+          : {};
+      byOrg[organizationId] = report;
+      meta.impactAnalysisByOrg = byOrg;
+
+      await this.prisma.regulatoryPublication.update({
+        where: { id: publicationId },
+        data: { currentDocumentMetadata: meta },
+      });
+    } catch (err: any) {
+      this.logger.warn(
+        `Non-fatal error persisting impact analysis for publication ${publicationId}: ${err?.message || err}`,
+      );
+    }
+  }
+
   private truncateAtParagraphBoundary(
     text: string,
     maxChars: number,
@@ -104,9 +145,29 @@ export class RegulatoryImpactAnalysisService {
     }
 
     const versions: any[] = publication.versions || [];
-    const rawDocumentContent: string | undefined = publication.currentDocumentMetadata?.fullText;
+    const existingMeta = (publication.currentDocumentMetadata as Record<string, any>) || {};
+    const rawDocumentContent: string | undefined = existingMeta.fullText;
     if (!rawDocumentContent || rawDocumentContent.trim().length === 0) {
       throw new UnprocessableEntityException('Document text not available for this publication');
+    }
+
+    const persistedReport: RegulatoryImpactAnalysisReport | undefined =
+      existingMeta.impactAnalysisByOrg &&
+      typeof existingMeta.impactAnalysisByOrg === 'object'
+        ? existingMeta.impactAnalysisByOrg[organizationId]
+        : undefined;
+
+    if (
+      !dto.forceReanalysis &&
+      persistedReport &&
+      !persistedReport.isFallback &&
+      persistedReport.totalDocumentChars === rawDocumentContent.length
+    ) {
+      impactReportCache.set(cacheKey, persistedReport);
+      this.logger.log(
+        `Serving DB-persisted impact analysis for publication ${publicationId} (org: ${organizationId})`,
+      );
+      return persistedReport;
     }
 
     const isGuidanceInstrument = /\bguidance\b/i.test(publication.title || '');
@@ -355,8 +416,16 @@ ${boundedContent}
       status: 'PENDING_HUMAN_REVIEW',
     };
 
-    // Store in cache
+    // Store in memory cache and persist real AI reports to Postgres across restarts / warm-up CLI
     impactReportCache.set(cacheKey, report);
+    if (!isFallback) {
+      await this.persistReportToPublication(
+        publicationId,
+        organizationId,
+        report,
+        publication.currentDocumentMetadata,
+      );
+    }
 
     // Audit log
     try {
@@ -435,6 +504,9 @@ ${boundedContent}
     }
 
     impactReportCache.set(cacheKey, report);
+    if (!report.isFallback) {
+      await this.persistReportToPublication(publicationId, organizationId, report);
+    }
 
     try {
       await this.auditLogsService.log({

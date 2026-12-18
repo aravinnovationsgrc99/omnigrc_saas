@@ -4,8 +4,11 @@ import {
   BadRequestException,
   ConflictException,
   UnauthorizedException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { TenantContext } from '../tenant/tenant.context';
+import { EffectiveServiceStateResolver } from './effective-service-state-resolver.service';
 import { GlobalServiceSignalDto } from './dto/global-service-signal.dto';
 import { OrgServiceOverrideSignalDto } from './dto/org-service-override-signal.dto';
 import { getRequiredSecret } from '@omnigrc/shared';
@@ -15,7 +18,10 @@ import * as crypto from 'crypto';
 export class ServiceControlSignalService {
   private readonly logger = new Logger(ServiceControlSignalService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly effectiveResolver?: EffectiveServiceStateResolver,
+  ) {}
 
   /**
    * Process incoming Global Service State control signal from CP
@@ -76,6 +82,7 @@ export class ServiceControlSignalService {
     this.logger.log(
       `Updated Global Service Projection for capability [${capabilityCode}] -> [${projection.state}] (Seq: ${projection.sequence.toString()})`,
     );
+    this.effectiveResolver?.clearStateCache();
 
     return {
       status: 'ACCEPTED',
@@ -113,8 +120,9 @@ export class ServiceControlSignalService {
 
     const incomingSeq = BigInt(sequenceStr);
 
-    // 3. Update Projection with Monotonic Sequence Check
-    const result = await this.prisma.$transaction(async (tx) => {
+    // 3. Update Projection with Monotonic Sequence Check (System Context Transaction)
+    const result = await TenantContext.runSystemContext(() =>
+      this.prisma.$transaction(async (tx) => {
       // Ensure organization exists
       const org = await tx.organization.findUnique({
         where: { id: organizationId },
@@ -197,11 +205,13 @@ export class ServiceControlSignalService {
         });
         return { cleared: false, state: created.overrideState, sequence: created.sequence, receivedAt: created.receivedAt };
       }
-    });
+      }),
+    );
 
     this.logger.log(
       `Updated Org Service Override Projection for Org ${organizationId}, capability [${capabilityCode}] -> [${result.state}] (Seq: ${result.sequence.toString()})`,
     );
+    this.effectiveResolver?.clearStateCache(organizationId);
 
     return {
       status: 'ACCEPTED',

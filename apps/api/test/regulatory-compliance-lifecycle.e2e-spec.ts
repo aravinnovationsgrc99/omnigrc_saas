@@ -326,7 +326,43 @@ describe('Regulatory Compliance End-to-End Workflow (Stage 1 Acceptance)', () =>
         { provide: PrismaService, useValue: mockPrisma },
         { provide: AuditLogsService, useValue: mockAuditLogs },
         { provide: NotificationsService, useValue: { notify: jest.fn().mockResolvedValue(undefined) } },
-        { provide: GeminiProvider, useValue: { isAvailable: () => false, generateText: jest.fn() } },
+        {
+          provide: GeminiProvider,
+          useValue: {
+            isAvailable: () => true,
+            generateText: jest.fn().mockResolvedValue(
+              JSON.stringify({
+                executiveSummary: 'MFA and 6-hour cyber incident reporting apply to IT governance controls.',
+                overallComplianceRisk: 'HIGH',
+                findings: [
+                  {
+                    sourceTextExcerpt: 'Implementation of multi-factor authentication (MFA) is mandatory for all administrative access.',
+                    clauseReference: 'Section 8.1',
+                    changeType: 'NEW',
+                    aiInterpretation: 'Administrative access requires MFA across critical systems.',
+                    potentialOrganizationalImpact: 'Privileged accounts without MFA require remediation.',
+                    recommendedAction: 'Enforce MFA for all privileged admin sessions.',
+                    confidence: 'HIGH',
+                    confidenceScore: 0.94,
+                    affectedControlIds: ['ctrl-mfa-01'],
+                  },
+                ],
+                affectedControls: [
+                  {
+                    controlId: 'ctrl-mfa-01',
+                    controlCode: 'CTRL-MFA-01',
+                    controlName: 'Privileged Access Multi-Factor Authentication',
+                    impactNature: 'CONTROL_ENHANCEMENT_REQUIRED',
+                    rationale: 'Section 8.1 explicitly mandates administrative MFA.',
+                    suggestedAction: 'Confirm MFA coverage across all admin roles.',
+                  },
+                ],
+                affectedPolicies: [],
+                affectedRemediations: [],
+              }),
+            ),
+          },
+        },
         { provide: MockAiProvider, useValue: { suggestMappings: jest.fn() } },
         { provide: SsrfSafeHttpClientService, useValue: { get: jest.fn() } },
       ],

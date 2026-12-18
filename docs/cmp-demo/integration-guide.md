@@ -2,13 +2,20 @@
 
 This guide covers safe integration with OMNiGRC Consent webhooks, enforcement checks, and acknowledgements.
 
-## 1. Enforcement Check Caching & Fail-Closed Sensitive Purposes
+## 1. Enforcement Check, `503` Fail-Closed Handling & Cache TTL Guidance
 
 Call `POST /v1/consent/check` (with a `SECRET` key) before executing downstream processing:
+
+- **Treat HTTP `503` (e.g., `SERVICE_UNAVAILABLE` after consent license grace expiry or CMP outage) strictly as `DENY` (`false`) for sensitive or consent-gated purposes.** Never fail open or interpret a `503` / network error as consent.
+- **Cache TTL guidance**:
+  - Limit positive (`allowed: true`) cache entries to **15–30 seconds** (`15_000–30_000` ms) for standard processing, or **`0` ms (uncached)** for high-risk transfers/marketing.
+  - Evict cached entries **immediately** upon receiving `consent.withdrawn` or `consent.expired` webhooks instead of waiting for TTL expiry.
+  - Do **not** cache `503` / transient errors as `allowed: true`, and fail closed immediately for `SENSITIVE_PURPOSES`.
 
 ```ts
 const checkCache = new Map<string, { allowed: boolean; state: string; expiresAt: number }>();
 const SENSITIVE_PURPOSES = new Set(['CLINICAL_RESEARCH', 'INSURER_SHARING', 'MARKETING_OUTREACH']);
+const CACHE_TTL_MS = 15_000; // Recommended 15–30s maximum for standard purposes
 
 export async function canProcess(subjectRef: string, purposeCode: string): Promise<boolean> {
   const key = `${subjectRef}:${purposeCode}`;
@@ -24,13 +31,20 @@ export async function canProcess(subjectRef: string, purposeCode: string): Promi
       body: JSON.stringify({ subjectRef, purposeCode }),
       signal: AbortSignal.timeout(2500),
     });
+
+    if (res.status === 503) {
+      // License grace expired or CMP unavailable: treat 503 strictly as DENY for sensitive purposes
+      checkCache.delete(key);
+      if (SENSITIVE_PURPOSES.has(purposeCode)) return false;
+      return false;
+    }
+
     if (!res.ok) throw new Error(`CMP HTTP ${res.status}`);
     const json = await res.json();
-    // Cache allowed/denied decisions briefly (e.g. 15–30s); invalidate immediately on webhook delivery
     checkCache.set(key, {
       allowed: Boolean(json.allowed),
       state: json.state,
-      expiresAt: Date.now() + 15_000,
+      expiresAt: Date.now() + CACHE_TTL_MS,
     });
     return Boolean(json.allowed);
   } catch {
@@ -40,8 +54,6 @@ export async function canProcess(subjectRef: string, purposeCode: string): Promi
   }
 }
 ```
-
-Wait for webhook events (`consent.withdrawn`, `consent.expired`) to evict `checkCache.delete(`${subjectRef}:${purposeCode}`)` immediately instead of waiting for TTL expiry.
 
 ## 2. Webhook Verification & Replay Protection
 
@@ -53,7 +65,10 @@ Every outbound webhook `POST` carries three headers and a minimal payload (zero 
 
 1. **Validate replay window**: parse `X-Consent-Timestamp` and reject requests older than 300 seconds (`Math.abs(nowSec - ts) > 300`).
 2. **Verify signature**: compute `v1=` + HMAC-SHA256 over `${timestamp}.${rawBody}` and compare with `crypto.timingSafeEqual`.
-3. **Deduplicate**: store `X-Consent-Event-Id` (`payload.eventId`) in your idempotency table; return `200 OK` immediately on duplicate delivery.
+3. **Replay & idempotency rules**:
+   - Store `X-Consent-Event-Id` (`payload.eventId`) in your idempotency table with a unique index.
+   - If the same `eventId` arrives again (due to retry backoff or manual operator replay from the Deliveries view), skip duplicate side effects and return `200 OK`; if your downstream action has not yet been acknowledged back to `/ack`, re-ensure acknowledgement is sent once.
+   - Process per-subject events strictly in monotonic `subjectSeq` order when reconciling out-of-order replays.
 
 ## 3. Receipt vs. Applied Acknowledgement
 

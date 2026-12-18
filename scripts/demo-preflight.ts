@@ -38,10 +38,14 @@ function tcpProbe(host: string, port: number, payload: string, expected: string,
   });
 }
 
+function reportStatus(status: 'GREEN' | 'YELLOW' | 'RED', label: string, detail: string): boolean {
+  const color = status === 'GREEN' ? '\x1b[32mGREEN\x1b[0m' : status === 'YELLOW' ? '\x1b[33mYELLOW\x1b[0m' : '\x1b[31mRED\x1b[0m';
+  console.log(`[${color}] ${label}: ${detail}`);
+  return status !== 'RED';
+}
+
 function report(ok: boolean, label: string, detail: string): boolean {
-  const badge = ok ? '\x1b[32mGREEN\x1b[0m' : '\x1b[31mRED\x1b[0m';
-  console.log(`[${badge}] ${label}: ${detail}`);
-  return ok;
+  return reportStatus(ok ? 'GREEN' : 'RED', label, detail);
 }
 
 async function main() {
@@ -53,11 +57,34 @@ async function main() {
 
   let allOk = true;
 
-  // 1. Database
+  const isDemoLocal = process.env.DEMO_LOCAL === 'true';
+
+  // 1. Main Database & Role Check
   const prisma = new PrismaClient();
   try {
     await prisma.$queryRaw`SELECT 1`;
-    report(true, 'Database (Postgres)', 'Connected');
+    const mainCurRows = (await prisma.$queryRawUnsafe(
+      `SELECT current_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user`,
+    )) as Array<{ current_user: string; rolsuper: boolean; rolbypassrls: boolean }>;
+    const mainCur = mainCurRows[0];
+    const mainPrivileged = !mainCur || mainCur.rolsuper || mainCur.rolbypassrls;
+    const mainStatus: 'GREEN' | 'YELLOW' | 'RED' = !mainPrivileged
+      ? 'GREEN'
+      : isDemoLocal
+        ? 'YELLOW'
+        : 'RED';
+    allOk =
+      reportStatus(
+        mainStatus,
+        'Database (Postgres) & Role',
+        mainPrivileged
+          ? `current_user=${mainCur?.current_user} (rolsuper=${mainCur?.rolsuper}, rolbypassrls=${mainCur?.rolbypassrls}) — ${
+              isDemoLocal
+                ? 'privileged role tolerated because DEMO_LOCAL=true (local dev only)'
+                : 'RLS bypassed by superuser/BYPASSRLS role; use restricted omnigrc_app role or set DEMO_LOCAL=true'
+            }`
+          : `Connected as restricted role "${mainCur.current_user}" (rolsuper=false, rolbypassrls=false)`,
+      ) && allOk;
 
     // 2. Licence & Enforcement Flags
     const lic = await prisma.systemLicenseState.findFirst({
@@ -109,6 +136,8 @@ async function main() {
         hmacKeyValid &&
         process.env.CONSENT_SECRET_ENC_KEY.toLowerCase() !== process.env.CONSENT_HMAC_KEY!.toLowerCase(),
       );
+      const cur = currentRows[0];
+      const runtimeRestricted = cur ? !cur.rolsuper && !cur.rolbypassrls : false;
       const roleSafe =
         Boolean(consentRole) &&
         !consentRole!.rolsuper &&
@@ -120,13 +149,26 @@ async function main() {
         !privs.includes('DELETE') &&
         encKeyValid &&
         hmacKeyValid;
-      const cur = currentRows[0];
-      const runtimeRestricted = cur ? !cur.rolsuper && !cur.rolbypassrls : false;
+
+      const consentStatus: 'GREEN' | 'YELLOW' | 'RED' = !roleSafe
+        ? 'RED'
+        : runtimeRestricted
+          ? 'GREEN'
+          : isDemoLocal
+            ? 'YELLOW'
+            : 'RED';
+
       allOk =
-        report(
-          roleSafe,
+        reportStatus(
+          consentStatus,
           'Consent Database & Roles',
-          `current_user=${cur?.current_user} (restricted=${runtimeRestricted}), encKeySeparate=${encKeyValid}, omnigrc_consent_app=${consentRole ? `login=${consentRole.rolcanlogin}/super=${consentRole.rolsuper}/bypassrls=${consentRole.rolbypassrls}/consent_events=[${privs.join(',')}]` : 'MISSING'}`,
+          `current_user=${cur?.current_user} (rolsuper=${cur?.rolsuper}, rolbypassrls=${cur?.rolbypassrls}, restricted=${runtimeRestricted}${
+            !runtimeRestricted
+              ? isDemoLocal
+                ? ' — permitted because DEMO_LOCAL=true'
+                : ' — BLOCKED: current_user must not be superuser or have BYPASSRLS unless DEMO_LOCAL=true'
+              : ''
+          }), encKeySeparate=${encKeyValid}, omnigrc_consent_app=${consentRole ? `login=${consentRole.rolcanlogin}/super=${consentRole.rolsuper}/bypassrls=${consentRole.rolbypassrls}/consent_events=[${privs.join(',')}]` : 'MISSING'}`,
         ) && allOk;
     } catch (err: any) {
       allOk = report(false, 'Consent Database & Roles', err?.message || String(err)) && allOk;

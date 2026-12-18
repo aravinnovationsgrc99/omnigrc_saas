@@ -9,11 +9,16 @@ import {
   getRequiredConsentSecretEncKey,
 } from './consent/consent-crypto.util';
 
+import { parseTrustProxyHops } from './common/proxy-config';
+
 const logger = new Logger('DataPlaneBootstrap');
 
 async function bootstrap() {
   assertFrameworkOperatorSecretsConfigured();
   const app = await NestFactory.create(AppModule);
+  const trustProxyHops = parseTrustProxyHops(process.env.TRUST_PROXY_HOPS);
+  (app as any).set('trust proxy', trustProxyHops);
+  logger.log(`Express trust proxy configured: ${trustProxyHops === false ? 'disabled (0 hops)' : `${trustProxyHops} hop(s)`}`);
   app.enableShutdownHooks();
 
   // Phase 10 Security: Apply HTTP security headers via helmet.

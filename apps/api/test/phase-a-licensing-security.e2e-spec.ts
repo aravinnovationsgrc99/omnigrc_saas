@@ -4,6 +4,7 @@ import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { LicenseVerificationService } from '../src/license-verification/license-verification.service';
 import { FrameworkEntitlementsService } from '../src/frameworks/framework-entitlements.service';
+import { registerTestSystemContext } from '../src/test-utils/tenant-test.helper';
 import {
   generateDevSignedLicenseArtifact,
   EntitlementStatus,
@@ -14,6 +15,7 @@ import * as crypto from 'crypto';
 
 describe('Phase A — Licensing Reconciliation & Supabase Security Remediation Suite', () => {
   jest.setTimeout(60000);
+  registerTestSystemContext();
 
   let app: INestApplication;
   let prisma: PrismaService;

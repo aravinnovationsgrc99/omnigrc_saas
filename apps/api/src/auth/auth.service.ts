@@ -266,32 +266,42 @@ export class AuthService {
     }
 
     // Server-Side Organization License Gate Check for session bootstrap
-    const evalLicense = await this.licenseVerificationService.getEvaluatedStateForOrganization(user.organizationId);
+    const { evalLicense, capabilities, consentLicenseState } = await this.runInResolvedOrgOrSystem(
+      user.organizationId,
+      async () => {
+        const evalLic = await this.licenseVerificationService.getEvaluatedStateForOrganization(
+          user.organizationId,
+        );
 
-    if (evalLicense.state === 'UNLICENSED' || evalLicense.state === 'INVALID_OR_UNAVAILABLE') {
-      throw new ForbiddenException({
-        statusCode: 403,
-        error: 'Forbidden',
-        message: "Your organization is not currently licensed for OMNiGRC. Please contact your organization's administrator or Arav Innovations.",
-        code: 'ORGANIZATION_NOT_LICENSED',
-      });
-    }
+        if (evalLic.state === 'UNLICENSED' || evalLic.state === 'INVALID_OR_UNAVAILABLE') {
+          throw new ForbiddenException({
+            statusCode: 403,
+            error: 'Forbidden',
+            message:
+              "Your organization is not currently licensed for OMNiGRC. Please contact your organization's administrator or Arav Innovations.",
+            code: 'ORGANIZATION_NOT_LICENSED',
+          });
+        }
 
-    if (evalLicense.state === 'SUSPENDED' || evalLicense.state === 'REVOKED') {
-      throw new ForbiddenException({
-        statusCode: 403,
-        error: 'Forbidden',
-        message: 'Product access for this organization has been suspended or revoked.',
-        code: 'PRODUCT_ACCESS_REVOKED',
-      });
-    }
+        if (evalLic.state === 'SUSPENDED' || evalLic.state === 'REVOKED') {
+          throw new ForbiddenException({
+            statusCode: 403,
+            error: 'Forbidden',
+            message: 'Product access for this organization has been suspended or revoked.',
+            code: 'PRODUCT_ACCESS_REVOKED',
+          });
+        }
+
+        const caps = await this.effectiveResolver.resolveAllEffectiveStates(user.organizationId);
+        const consentLic = await this.licenseVerificationService.evaluateConsentLicenseAccess?.(
+          user.organizationId,
+        );
+        return { evalLicense: evalLic, capabilities: caps, consentLicenseState: consentLic };
+      },
+    );
 
     const isReadOnly = evalLicense.state === 'EXPIRED';
     const tokens = this.generateTokens(user.id, user.email, user.organizationId, user.role);
-    const capabilities = await this.effectiveResolver.resolveAllEffectiveStates(user.organizationId);
-    const consentLicenseState = await this.licenseVerificationService.evaluateConsentLicenseAccess?.(
-      user.organizationId,
-    );
 
     return {
       user: {
@@ -1095,9 +1105,25 @@ export class AuthService {
     }
 
     // Authoritative Organization Control State Check for MSSP target child organization
-    const targetControlProjection = await this.prisma.organizationControlStateProjection.findUnique({
-      where: { organizationId: targetOrg.id },
-    });
+    const { targetControlProjection, existingMembership } = await this.runInResolvedOrgOrSystem(
+      targetOrg.id,
+      async () => {
+        const controlProj = await this.prisma.organizationControlStateProjection.findUnique({
+          where: { organizationId: targetOrg.id },
+        });
+        const membership = this.prisma.organizationMembership
+          ? await this.prisma.organizationMembership.findUnique({
+              where: {
+                organizationId_userId: {
+                  organizationId: targetOrg.id,
+                  userId,
+                },
+              },
+            })
+          : null;
+        return { targetControlProjection: controlProj, existingMembership: membership };
+      },
+    );
 
     if (targetControlProjection) {
       if (targetControlProjection.state === 'DISABLED') {
@@ -1144,36 +1170,25 @@ export class AuthService {
     }
 
     // 7. Validate existing OrganizationMembership in target organization (if present)
-    if (this.prisma.organizationMembership) {
-      const existingMembership = await this.prisma.organizationMembership.findUnique({
-        where: {
-          organizationId_userId: {
-            organizationId: targetOrg.id,
-            userId: user.id,
-          },
+    if (existingMembership && existingMembership.status !== ProductAccessStatus.ACTIVE) {
+      await this.auditLogsService.log({
+        organizationId: homeOrgId,
+        actorId: userId,
+        action: 'MSSP_CONTEXT_SWITCH_FAILED',
+        entityType: 'Organization',
+        entityId: targetOrg.id,
+        metadata: {
+          reason: `User membership in target organization is ${existingMembership.status.toLowerCase()}`,
+          membershipStatus: existingMembership.status,
         },
       });
-
-      if (existingMembership && existingMembership.status !== ProductAccessStatus.ACTIVE) {
-        await this.auditLogsService.log({
-          organizationId: homeOrgId,
-          actorId: userId,
-          action: 'MSSP_CONTEXT_SWITCH_FAILED',
-          entityType: 'Organization',
-          entityId: targetOrg.id,
-          metadata: {
-            reason: `User membership in target organization is ${existingMembership.status.toLowerCase()}`,
-            membershipStatus: existingMembership.status,
-          },
-        });
-        throw new ForbiddenException({
-          statusCode: 403,
-          error: 'Forbidden',
-          message: `User membership in target organization has been ${existingMembership.status.toLowerCase()}.`,
-          code: 'PRODUCT_ACCESS_REVOKED',
-          productAccessStatus: existingMembership.status,
-        });
-      }
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: `User membership in target organization has been ${existingMembership.status.toLowerCase()}.`,
+        code: 'PRODUCT_ACCESS_REVOKED',
+        productAccessStatus: existingMembership.status,
+      });
     }
 
     // 8. Issue short-lived context token (15 minutes) with actingViaMsspId claim derived from homeOrgId
@@ -1205,7 +1220,9 @@ export class AuthService {
       },
     });
 
-    const capabilities = await this.effectiveResolver.resolveAllEffectiveStates(targetOrg.id);
+    const capabilities = await this.runInResolvedOrgOrSystem(targetOrg.id, () =>
+      this.effectiveResolver.resolveAllEffectiveStates(targetOrg.id),
+    );
 
     return {
       accessToken,

@@ -881,8 +881,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         >
           <ShieldAlert className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
           <div>
-            <span className="font-bold">Consent License Grace Period Expired.</span>{' '}
-            Runtime check and capture endpoints now return 503 SERVICE_UNAVAILABLE, and admin writes are disabled.
+            <span className="font-bold">Consent License Grace Period Expired (Read-Only Archive).</span>{' '}
+            Runtime check and capture return 503 SERVICE_UNAVAILABLE, and admin writes or new API keys return 403. ADMIN and EXTERNAL_AUDITOR retain read-only and export access to consent records, DSR requests, and the audit log.
           </div>
         </div>
       )}

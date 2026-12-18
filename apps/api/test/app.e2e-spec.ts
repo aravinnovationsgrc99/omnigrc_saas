@@ -1,12 +1,21 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
+import * as bcrypt from 'bcrypt';
+import { Role, OrgType } from '@omnigrc/shared';
 import { AppModule } from '../src/app.module';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { ResendMailerService } from '../src/notifications/mailer/resend-mailer.service';
+import { SlackNotifierService } from '../src/notifications/slack/slack-notifier.service';
+import { registerTestSystemContext } from '../src/test-utils/tenant-test.helper';
 
 describe('OMNiGRC Phase 1-8 Straight-Line Smoke E2E Test', () => {
+  registerTestSystemContext();
   let app: INestApplication;
+  let prisma: PrismaService;
   let accessToken: string;
   let organizationId: string;
+  let adminUserId: string;
   let assetId: string;
   let riskId: string;
   let controlId: string;
@@ -17,7 +26,12 @@ describe('OMNiGRC Phase 1-8 Straight-Line Smoke E2E Test', () => {
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(ResendMailerService)
+      .useValue({ sendEmail: jest.fn().mockResolvedValue(true) })
+      .overrideProvider(SlackNotifierService)
+      .useValue({ sendSlackAlert: jest.fn().mockResolvedValue(true) })
+      .compile();
 
     app = moduleFixture.createNestApplication();
     app.useGlobalPipes(
@@ -27,9 +41,41 @@ describe('OMNiGRC Phase 1-8 Straight-Line Smoke E2E Test', () => {
       }),
     );
     await app.init();
+
+    prisma = app.get<PrismaService>(PrismaService);
+    const org = await prisma.organization.create({
+      data: {
+        name: 'Smoke Test Org',
+        type: OrgType.STANDALONE,
+        primaryRegion: 'India',
+      },
+    });
+    organizationId = org.id;
+
+    const passwordHash = await bcrypt.hash('Password123!', 10);
+    const admin = await prisma.user.create({
+      data: {
+        organizationId,
+        name: 'Smoke Admin',
+        email: testEmail,
+        passwordHash,
+        role: Role.ADMIN,
+      },
+    });
+    adminUserId = admin.id;
   });
 
   afterAll(async () => {
+    if (prisma && organizationId) {
+      await prisma.complianceTask.deleteMany({ where: { organizationId } }).catch(() => {});
+      await prisma.controlFrameworkMapping.deleteMany({ where: { control: { organizationId } } }).catch(() => {});
+      await prisma.control.deleteMany({ where: { organizationId } }).catch(() => {});
+      await prisma.risk.deleteMany({ where: { organizationId } }).catch(() => {});
+      await prisma.asset.deleteMany({ where: { organizationId } }).catch(() => {});
+      await prisma.auditLogEntry.deleteMany({ where: { organizationId } }).catch(() => {});
+      await prisma.user.deleteMany({ where: { organizationId } }).catch(() => {});
+      await prisma.organization.deleteMany({ where: { id: organizationId } }).catch(() => {});
+    }
     if (app) {
       await app.close();
     }
@@ -42,26 +88,22 @@ describe('OMNiGRC Phase 1-8 Straight-Line Smoke E2E Test', () => {
     expect(res.body.services.database.status).toBe('up');
   });
 
-  it('Phase 1: POST /auth/register - Register Organization & Admin User', async () => {
+  it('Phase 1: POST /auth/register - Public org self-registration is restricted (403)', async () => {
     const res = await request(app.getHttpServer())
       .post('/auth/register')
       .send({
-        organizationName: 'Smoke Test Org',
-        name: 'Smoke Admin',
-        email: testEmail,
+        organizationName: 'Blocked Register Org',
+        name: 'Blocked Admin',
+        email: `blocked_${Date.now()}@omnigrc-test.com`,
         password: 'Password123!',
         primaryRegion: 'India',
       })
-      .expect(201);
+      .expect(403);
 
-    expect(res.body.tokens.accessToken).toBeDefined();
-    expect(res.body.organization.name).toBe('Smoke Test Org');
-
-    accessToken = res.body.tokens.accessToken;
-    organizationId = res.body.organization.id;
+    expect(res.body.code).toBe('ORGANIZATION_CREATION_RESTRICTED');
   });
 
-  it('Phase 1: POST /auth/login - Authenticate registered admin', async () => {
+  it('Phase 1: POST /auth/login - Authenticate provisioned admin', async () => {
     const res = await request(app.getHttpServer())
       .post('/auth/login')
       .send({
@@ -81,7 +123,7 @@ describe('OMNiGRC Phase 1-8 Straight-Line Smoke E2E Test', () => {
       .send({
         name: 'Primary Database Server',
         type: 'DATA_STORE',
-        owner: 'SecOps Team',
+        owner: adminUserId,
         criticality: 'HIGH',
         vendorName: 'AWS RDS',
         dataResidencyRegion: 'India',
@@ -103,7 +145,7 @@ describe('OMNiGRC Phase 1-8 Straight-Line Smoke E2E Test', () => {
         likelihood: 4,
         impact: 5,
         status: 'OPEN',
-        owner: 'CISO',
+        owner: adminUserId,
         assetId: assetId,
       })
       .expect(201);
@@ -119,32 +161,41 @@ describe('OMNiGRC Phase 1-8 Straight-Line Smoke E2E Test', () => {
       .post('/controls')
       .set('Authorization', `Bearer ${accessToken}`)
       .send({
-        code: 'ISO-A.9.2.1',
-        title: 'User Registration and De-registration Policy',
+        name: 'User Registration and De-registration Policy',
         description: 'Strict onboarding and offboarding access controls',
-        framework: 'ISO27001',
         category: 'Access Control',
-        owner: 'Identity Team',
+        owner: adminUserId,
       })
       .expect(201);
 
     expect(res.body.id).toBeDefined();
-    expect(res.body.code).toBe('ISO-A.9.2.1');
+    expect(res.body.name).toBe('User Registration and De-registration Policy');
     controlId = res.body.id;
   });
 
-  it('Phase 4: POST /controls/mapping/suggest - AI Control Mapping suggestion', async () => {
+  it('Phase 4: POST /controls/:id/suggest-mappings - Enqueue AI Control Mapping suggestion job', async () => {
     const res = await request(app.getHttpServer())
-      .post('/controls/mapping/suggest')
+      .post(`/controls/${controlId}/suggest-mappings`)
       .set('Authorization', `Bearer ${accessToken}`)
       .send({
-        sourceFramework: 'ISO27001',
-        targetFramework: 'SOC2',
+        frameworks: ['ISO27001', 'SOC2'],
       })
-      .expect(200);
+      .expect(201);
 
-    expect(res.body.suggestedMappings).toBeDefined();
-    expect(res.body.aiProviderUsed).toBeDefined();
+    expect(res.body.jobId).toBeDefined();
+    expect(res.body.status).toBe('queued');
+
+    // Wait briefly for background mapping job to settle before Phase 5/afterAll cleanup
+    for (let i = 0; i < 20; i++) {
+      const poll = await request(app.getHttpServer())
+        .get(`/controls/${controlId}/mapping-jobs/${res.body.jobId}`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+      if (['done', 'failed'].includes(poll.body.status)) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
   });
 
   it('Phase 5: POST /compliance-tasks - Create Compliance Task linked to Control', async () => {

@@ -23,6 +23,7 @@ import { clearConsentRateLimitBucketsForTesting } from '../src/consent/consent-a
 import { EvidenceScannerService } from '../src/evidence/evidence-scanner.service';
 import { LicenseVerificationService } from '../src/license-verification/license-verification.service';
 import { Role, EvidenceScanStatus, LicenseStatus, generateDevSignedLicenseArtifact } from '@omnigrc/shared';
+import * as bcrypt from 'bcrypt';
 import { TenantContext } from '../src/tenant/tenant.context';
 
 function resolveAdminConsentUrl(): string {
@@ -992,5 +993,85 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
       })
       .expect(503);
     expect(mintBlocked.body.code).toBe('SERVICE_UNAVAILABLE');
+
+    // Verify ADMIN and EXTERNAL_AUDITOR login, read/export consent records, DSR requests, and audit log (read only),
+    // while writes and key creation remain blocked (403).
+    const testPwd = 'PostGracePass!2026';
+    const pwHash = await bcrypt.hash(testPwd, 10);
+    const adminEmail = `p4-standalone-${ts}@test.local`;
+    const auditorEmail = `p4-auditor-${ts}@test.local`;
+    await TenantContext.run({ isSystemContext: true }, async () => {
+      await prisma.user.updateMany({
+        where: { organizationId: orgStandaloneId, email: adminEmail },
+        data: { passwordHash: pwHash },
+      });
+      await prisma.user.create({
+        data: {
+          organizationId: orgStandaloneId,
+          email: auditorEmail,
+          name: 'Standalone External Auditor',
+          passwordHash: pwHash,
+          role: Role.EXTERNAL_AUDITOR,
+        },
+      });
+    });
+
+    for (const [roleLabel, email] of [
+      ['ADMIN', adminEmail],
+      ['EXTERNAL_AUDITOR', auditorEmail],
+    ] as const) {
+      const loginRes = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email, password: testPwd })
+        .expect(200);
+      expect(loginRes.body.organization.isReadOnly).toBe(true);
+      expect(loginRes.body.organization.consentLicenseState.state).toBe('GRACE_EXPIRED');
+      const roleTok = loginRes.body.tokens.accessToken;
+
+      await request(app.getHttpServer())
+        .get('/consent/subjects')
+        .set('Authorization', `Bearer ${roleTok}`)
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .get(`/consent/subjects/${subjRef}/state`)
+        .set('Authorization', `Bearer ${roleTok}`)
+        .expect(200);
+
+      const exportRes = await request(app.getHttpServer())
+        .get(`/consent/subjects/${subjRef}/export`)
+        .set('Authorization', `Bearer ${roleTok}`)
+        .expect(200);
+      expect(exportRes.text).toContain('GRACE_TEST_PURPOSE');
+
+      await request(app.getHttpServer())
+        .get('/consent/dsr')
+        .set('Authorization', `Bearer ${roleTok}`)
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .get('/audit-log')
+        .set('Authorization', `Bearer ${roleTok}`)
+        .expect(200);
+
+      // Writes and key creation stay 403
+      await request(app.getHttpServer())
+        .post('/consent/api-keys')
+        .set('Authorization', `Bearer ${roleTok}`)
+        .send({ name: `Blocked ${roleLabel}`, type: 'SECRET' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .post('/consent/purposes')
+        .set('Authorization', `Bearer ${roleTok}`)
+        .send({ code: `BLK_${roleLabel}`, name: 'Blocked', legalBasis: 'CONSENT' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .post('/consent/dsr')
+        .set('Authorization', `Bearer ${roleTok}`)
+        .send({ type: 'ACCESS', subjectRef: subjRef })
+        .expect(403);
+    }
   });
 });

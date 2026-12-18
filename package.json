@@ -17,6 +17,7 @@
     "prisma:migrate:deploy": "npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma",
     "seed": "npm run seed --workspace=apps/api",
     "demo:reset": "npx ts-node -P apps/api/tsconfig.json scripts/demo-reset.ts",
+    "demo:warm": "npx ts-node -P apps/api/tsconfig.json scripts/demo-warm.ts",
     "demo:preflight": "npx ts-node -P apps/api/tsconfig.json scripts/demo-preflight.ts"
   },
   "devDependencies": {

@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { registerTestSystemContext } from '../src/test-utils/tenant-test.helper';
 import { AuditLogsService } from '../src/audit-logs/audit-logs.service';
 import { ResendMailerService } from '../src/notifications/mailer/resend-mailer.service';
 import { SlackNotifierService } from '../src/notifications/slack/slack-notifier.service';
@@ -18,10 +19,13 @@ interface RbacRouteConfig {
 }
 
 describe('RBAC & Unauthenticated Access Regression Test Suite', () => {
+  registerTestSystemContext();
   let app: INestApplication;
   let adminToken: string;
   let analystToken: string;
   let jwtService: JwtService;
+
+  const ANALYST_USER_ID = '00000000-0000-0000-0000-000000000002';
 
   beforeAll(async () => {
     jwtService = new JwtService({
@@ -36,16 +40,17 @@ describe('RBAC & Unauthenticated Access Regression Test Suite', () => {
     });
 
     analystToken = jwtService.sign({
-      sub: 'user-analyst-1',
+      sub: ANALYST_USER_ID,
       email: 'analyst@omnigrc-test.com',
       organizationId: 'org-test-1',
       role: 'ANALYST',
     });
 
-    const mockPrisma = {
+    const mockPrisma: any = {
       $connect: jest.fn().mockResolvedValue(undefined),
       $disconnect: jest.fn().mockResolvedValue(undefined),
       $queryRaw: jest.fn().mockResolvedValue([{ 1: 1 }]),
+      withTenantTransaction: jest.fn().mockImplementation((cb: any) => cb(mockPrisma)),
       asset: {
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(0),
@@ -113,9 +118,35 @@ describe('RBAC & Unauthenticated Access Regression Test Suite', () => {
       },
       systemLicenseState: {
         findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      deployment: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      organizationControlStateProjection: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      globalServiceStateProjection: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      organizationServiceOverrideProjection: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      organizationMembership: {
+        findUnique: jest.fn().mockResolvedValue(null),
       },
       invitation: {
-        create: jest.fn().mockResolvedValue({ id: 'inv-1', email: 'test_invite@omnigrc-test.com', token: 'token-123', expiresAt: new Date() }),
+        create: jest.fn().mockResolvedValue({
+          id: 'inv-1',
+          organizationId: 'org-test-1',
+          email: 'test_invite@omnigrc-test.com',
+          role: 'ANALYST',
+          invitedById: 'user-admin-1',
+          status: 'PENDING',
+          token: 'token-123',
+          expiresAt: new Date(Date.now() + 86400000),
+          createdAt: new Date(),
+        }),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       regionalPod: {
@@ -137,15 +168,18 @@ describe('RBAC & Unauthenticated Access Regression Test Suite', () => {
               organizationId: 'org-test-1',
               role: 'ADMIN',
               name: 'RBAC Admin',
+              organization: { id: 'org-test-1', name: 'Test Org' },
             });
           }
-          if (where.id === 'user-analyst-1') {
+          if (where.id === ANALYST_USER_ID || where.id === 'user-analyst-1') {
             return Promise.resolve({
-              id: 'user-analyst-1',
+              id: ANALYST_USER_ID,
               email: 'analyst@omnigrc-test.com',
               organizationId: 'org-test-1',
               role: 'ANALYST',
               name: 'RBAC Analyst',
+              organization: { id: 'org-test-1', name: 'Test Org' },
+              memberships: [{ organizationId: 'org-test-1', status: 'ACTIVE' }],
             });
           }
           return Promise.resolve(null);
@@ -158,15 +192,18 @@ describe('RBAC & Unauthenticated Access Regression Test Suite', () => {
               organizationId: 'org-test-1',
               role: 'ADMIN',
               name: 'RBAC Admin',
+              organization: { id: 'org-test-1', name: 'Test Org' },
             });
           }
-          if (where.id === 'user-analyst-1') {
+          if (where.id === ANALYST_USER_ID || where.id === 'user-analyst-1') {
             return Promise.resolve({
-              id: 'user-analyst-1',
+              id: ANALYST_USER_ID,
               email: 'analyst@omnigrc-test.com',
               organizationId: 'org-test-1',
               role: 'ANALYST',
               name: 'RBAC Analyst',
+              organization: { id: 'org-test-1', name: 'Test Org' },
+              memberships: [{ organizationId: 'org-test-1', status: 'ACTIVE' }],
             });
           }
           return Promise.resolve(null);
@@ -219,7 +256,7 @@ describe('RBAC & Unauthenticated Access Regression Test Suite', () => {
     {
       method: 'post',
       path: '/assets',
-      payload: { name: 'Test Asset', type: 'SOFTWARE', owner: 'DevOps', criticality: 'MEDIUM' },
+      payload: { name: 'Test Asset', type: 'SOFTWARE', owner: ANALYST_USER_ID, criticality: 'MEDIUM' },
       allowedRoles: ['ADMIN', 'ANALYST'],
     },
     { method: 'get', path: '/risks', allowedRoles: ['ADMIN', 'ANALYST'] },

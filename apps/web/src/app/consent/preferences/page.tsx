@@ -53,7 +53,7 @@ interface PrefPayload {
 
 function PreferenceCentreContent() {
   const searchParams = useSearchParams();
-  const token = searchParams.get('token') || '';
+  const token = searchParams?.get('token') || '';
 
   const [data, setData] = useState<PrefPayload | null>(null);
   const [lang, setLang] = useState<string>('');
