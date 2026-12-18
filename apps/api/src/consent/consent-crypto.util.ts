@@ -11,17 +11,35 @@ export interface SubjectTokenPayload {
   scope: 'CAPTURE' | 'PREFERENCES';
 }
 
+const CONSENT_HEX_64_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
+
 export function getRequiredConsentSecretEncKey(): string {
   const configured = process.env.CONSENT_SECRET_ENC_KEY?.trim();
-  if (!configured || configured.length < 16) {
+  if (!configured || !CONSENT_HEX_64_KEY_REGEX.test(configured)) {
     throw new Error(
-      'FATAL SECURITY ERROR: CONSENT_SECRET_ENC_KEY environment variable (>= 16 chars) is required with no default.',
+      'FATAL SECURITY ERROR: CONSENT_SECRET_ENC_KEY environment variable (64 hex characters / 32 random bytes) is required with no default.',
     );
   }
   const hmacKey = process.env.CONSENT_HMAC_KEY?.trim();
-  if (hmacKey && configured === hmacKey) {
+  if (hmacKey && configured.toLowerCase() === hmacKey.toLowerCase()) {
     throw new Error(
       'FATAL SECURITY ERROR: CONSENT_SECRET_ENC_KEY must be separate from CONSENT_HMAC_KEY.',
+    );
+  }
+  return configured;
+}
+
+export function getRequiredConsentHmacKey(): string {
+  const configured = process.env.CONSENT_HMAC_KEY?.trim();
+  if (!configured || !CONSENT_HEX_64_KEY_REGEX.test(configured)) {
+    throw new Error(
+      'FATAL SECURITY ERROR: CONSENT_HMAC_KEY environment variable (64 hex characters / 32 random bytes) is required with no default.',
+    );
+  }
+  const encKey = process.env.CONSENT_SECRET_ENC_KEY?.trim();
+  if (encKey && configured.toLowerCase() === encKey.toLowerCase()) {
+    throw new Error(
+      'FATAL SECURITY ERROR: CONSENT_HMAC_KEY must be separate from CONSENT_SECRET_ENC_KEY.',
     );
   }
   return configured;
@@ -36,14 +54,7 @@ export function deriveWebhookEncKey(organizationId: string): Buffer {
 }
 
 function getConsentHmacMasterSecret(): string {
-  const configured = process.env.CONSENT_HMAC_KEY;
-  if (configured && configured.length >= 16) {
-    return configured;
-  }
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('SECURITY CRITICAL: CONSENT_HMAC_KEY is required in production.');
-  }
-  return process.env.JWT_SECRET || 'omnigrc-dev-consent-hmac-key-local-only';
+  return getRequiredConsentHmacKey();
 }
 
 function getSubjectTokenSecret(): string {

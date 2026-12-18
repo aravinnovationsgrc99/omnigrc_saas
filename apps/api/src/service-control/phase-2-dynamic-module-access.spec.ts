@@ -378,7 +378,7 @@ describe('Phase 2 — Dynamic Module Access Specification Suite', () => {
     }
 
     beforeEach(() => {
-      // Mock resolver so all tested capability codes are revoked / disabled
+      // Mock resolver so all tested capability codes are revoked / disabled after historical licensing
       jest.spyOn(resolver, 'resolveEffectiveState').mockImplementation((orgId, capabilityCode) => {
         return Promise.resolve({
           capabilityCode,
@@ -388,6 +388,7 @@ describe('Phase 2 — Dynamic Module Access Specification Suite', () => {
           source: 'COMMERCIAL_LICENSE',
         });
       });
+      jest.spyOn(resolver, 'hasHistoricalCapabilityAccess').mockResolvedValue(true);
     });
 
     describe('Vulnerabilities Module Revocation', () => {
@@ -491,6 +492,24 @@ describe('Phase 2 — Dynamic Module Access Specification Suite', () => {
         await expect(guard.canActivate(definitionsCtx)).rejects.toThrow(ForbiddenException);
         await expect(guard.canActivate(getReportCtx)).rejects.toThrow(ForbiddenException);
         await expect(guard.canActivate(exportCtx)).rejects.toThrow(ForbiddenException);
+      });
+    });
+
+    describe('Never-Licensed Module Access Blocked (403)', () => {
+      it('should deny even historical read routes with 403 when a module was never licensed', async () => {
+        jest.spyOn(resolver, 'hasHistoricalCapabilityAccess').mockResolvedValue(false);
+
+        const evidenceVaultCtx = createControllerContext(EvidenceController.prototype.getVaultItems, EvidenceController);
+        const legacyVaultCtx = createControllerContext(EvidenceVaultController.prototype.getVaultItems, EvidenceVaultController);
+        const vendorsCtx = createControllerContext(VendorsController.prototype.findAll, VendorsController);
+        const vulnCtx = createControllerContext(VulnerabilitiesController.prototype.findAll, VulnerabilitiesController);
+        const docIntelCtx = createControllerContext(DocumentIntelligenceController.prototype.getAnalysisById, DocumentIntelligenceController);
+
+        await expect(guard.canActivate(evidenceVaultCtx)).rejects.toThrow(ForbiddenException);
+        await expect(guard.canActivate(legacyVaultCtx)).rejects.toThrow(ForbiddenException);
+        await expect(guard.canActivate(vendorsCtx)).rejects.toThrow(ForbiddenException);
+        await expect(guard.canActivate(vulnCtx)).rejects.toThrow(ForbiddenException);
+        await expect(guard.canActivate(docIntelCtx)).rejects.toThrow(ForbiddenException);
       });
     });
   });

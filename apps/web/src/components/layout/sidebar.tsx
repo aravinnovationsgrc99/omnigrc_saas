@@ -327,8 +327,14 @@ export function Sidebar({
                       (loading || capabilitiesStatus === 'loading' || (capabilities === null && capabilitiesStatus !== 'error'));
                     const isCapabilityError =
                       isCapabilityRequired && !loading && (capabilitiesStatus === 'error' || capabilities === null);
+                    const isGraceConsentItem =
+                      item.key === 'consent' &&
+                      (organization?.consentLicenseState?.state === 'IN_GRACE' ||
+                        organization?.consentLicenseState?.state === 'GRACE_EXPIRED');
                     const isConfirmedLicensed =
-                      item.capabilityCode === 'REGULATORY_INTELLIGENCE' && !isConsentStandalone
+                      isGraceConsentItem
+                        ? true
+                        : item.capabilityCode === 'REGULATORY_INTELLIGENCE' && !isConsentStandalone
                         ? true
                         : item.capabilityCode ? (capabilities ? hasCapability(item.capabilityCode) : false) : true;
                     const isConfirmedUnlicensed =

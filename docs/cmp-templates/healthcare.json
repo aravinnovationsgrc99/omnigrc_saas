@@ -1,13 +1,13 @@
 {
   "code": "healthcare",
-  "name": "Healthcare Privacy & DPDP Pack",
-  "description": "Draft purposes and multi-placeholder notices for hospitals, clinics, and digital health portals. Client counsel must confirm legal bases before activation.",
+  "name": "Healthcare Privacy & Consent Template Pack",
+  "description": "Draft purposes and multi-placeholder notices for hospitals, clinics, and digital health portals. Organization administrators must populate placeholders and confirm purpose configuration before activation.",
   "purposes": [
     {
       "code": "CARE_COMMUNICATIONS",
       "name": "Care & Appointment Communications",
       "description": "Appointment reminders, diagnostic report alerts, and care follow-up messages.",
-      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "legalBasis": "TO_BE_CONFIGURED_BY_ORG_ADMIN",
       "dataCategories": ["contact", "appointment_metadata"],
       "retentionDays": 365,
       "required": true
@@ -16,7 +16,7 @@
       "code": "BILLING_PAYMENTS",
       "name": "Billing, Claims & Receipts",
       "description": "Patient invoicing, payment settlement, and statutory accounting retention.",
-      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "legalBasis": "TO_BE_CONFIGURED_BY_ORG_ADMIN",
       "dataCategories": ["financial", "billing_identifiers"],
       "retentionDays": 2555,
       "required": true
@@ -34,7 +34,7 @@
       "code": "INSURER_SHARING",
       "name": "Insurer & TPA Claim Coordination",
       "description": "Sharing discharge summaries and claim records with your designated insurer or TPA.",
-      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "legalBasis": "TO_BE_CONFIGURED_BY_ORG_ADMIN",
       "dataCategories": ["clinical_summary", "policy_number"],
       "retentionDays": 1095,
       "required": false
@@ -55,7 +55,7 @@
       "language": "en",
       "version": 1,
       "purposeCodes": ["CARE_COMMUNICATIONS", "BILLING_PAYMENTS", "CLINICAL_RESEARCH", "INSURER_SHARING", "MARKETING_OUTREACH"],
-      "text": "[HOSPITAL_NAME] processes your personal data strictly for the specified purposes effective [EFFECTIVE_DATE]. For optional purposes such as Clinical Research and Preventive Health Newsletters, you may withdraw consent at any time without affecting care delivery. Contact our Data Protection Officer at [DPO_EMAIL] or submit a rights request via the Preference Centre."
+      "text": "[HOSPITAL_NAME] (effective [EFFECTIVE_DATE]) Notice Header — Data Collected: [DATA_COLLECTED]. Specific Purposes: [PURPOSES]. How to Withdraw Consent: [HOW_TO_WITHDRAW]. How to Exercise Your Rights (Access, Correction, Erasure): [HOW_TO_EXERCISE_RIGHTS]. How to Complain / Grievance Contact: [HOW_TO_COMPLAIN]."
     }
   ]
 }

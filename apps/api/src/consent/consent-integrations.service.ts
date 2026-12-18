@@ -21,6 +21,7 @@ import {
   decryptWebhookSecret,
   encryptWebhookSecret,
   generateWebhookSigningSecret,
+  getRequiredConsentHmacKey,
   getRequiredConsentSecretEncKey,
   signWebhookPayload,
 } from './consent-crypto.util';
@@ -69,6 +70,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
   ) {}
 
   onModuleInit() {
+    getRequiredConsentHmacKey();
     getRequiredConsentSecretEncKey();
   }
 

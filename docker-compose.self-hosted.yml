@@ -98,6 +98,9 @@ services:
     container_name: omnigrc-api
     restart: unless-stopped
     environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      ENFORCE_LICENSE_IN_DEV: ${ENFORCE_LICENSE_IN_DEV:-true}
+      CONSENT_LICENSE_GRACE_DAYS: ${CONSENT_LICENSE_GRACE_DAYS:-30}
       PORT: 4000
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       CONSENT_DATABASE_URL: ${CONSENT_DATABASE_URL:?CONSENT_DATABASE_URL is required}
@@ -163,6 +166,13 @@ services:
       NODE_ENV: development
       DATABASE_URL: ${DIRECT_URL:?DIRECT_URL is required}
       DIRECT_URL: ${DIRECT_URL:?DIRECT_URL is required}
+      CONSENT_DATABASE_URL: ${CONSENT_DIRECT_URL:?CONSENT_DIRECT_URL is required}
+      CONSENT_HMAC_KEY: ${CONSENT_HMAC_KEY:-}
+      CONSENT_SECRET_ENC_KEY: ${CONSENT_SECRET_ENC_KEY:-}
+      CONSENT_SUBJECT_TOKEN_SECRET: ${CONSENT_SUBJECT_TOKEN_SECRET:-}
+      DEPLOYMENT_ID: ${DEPLOYMENT_ID:-dep-selfhosted-001}
+      ORGANIZATION_ID: ${ORGANIZATION_ID:-}
+      LICENSE_VERIFICATION_KEY_ID: ${LICENSE_VERIFICATION_KEY_ID:-arav-license-v1-2026}
     depends_on:
       postgres:
         condition: service_healthy
@@ -196,6 +206,9 @@ services:
     profiles: ["consent-only"]
     restart: unless-stopped
     environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      ENFORCE_LICENSE_IN_DEV: ${ENFORCE_LICENSE_IN_DEV:-true}
+      CONSENT_LICENSE_GRACE_DAYS: ${CONSENT_LICENSE_GRACE_DAYS:-30}
       PORT: 4000
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       CONSENT_DATABASE_URL: ${CONSENT_DATABASE_URL:?CONSENT_DATABASE_URL is required}

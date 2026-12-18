@@ -57,6 +57,7 @@ export class EvidenceController {
   }
 
   @Get('vault')
+  @RequireCapability('EVIDENCE_VAULT', { allowHistoricalRead: true })
   async getVaultItems(
     @CurrentUser() user: any,
     @Query() query: EvidenceVaultQueryDto,
@@ -85,6 +86,7 @@ export class EvidenceController {
   }
 
   @Get(':id')
+  @RequireCapability('EVIDENCE_VAULT', { allowHistoricalRead: true })
   async getEvidence(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -98,6 +100,7 @@ export class EvidenceController {
   }
 
   @Get(':id/download')
+  @RequireCapability('EVIDENCE_VAULT', { allowHistoricalRead: true })
   async downloadEvidence(
     @CurrentUser() user: any,
     @Param('id') id: string,

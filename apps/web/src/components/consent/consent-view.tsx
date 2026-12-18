@@ -129,10 +129,20 @@ function statusVariant(status: string): StatusBadgeVariant {
 }
 
 export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }: ConsentViewProps = {}) {
-  const { user, capabilities } = useAuth();
+  const { user, capabilities, organization } = useAuth();
   const { showToast } = useToast();
-  const canManage = user?.role !== Role.EXTERNAL_AUDITOR;
-  const isAdmin = user?.role === Role.ADMIN || user?.role === Role.MSSP_ADMIN;
+  const [consentLicenseState, setConsentLicenseState] = useState<{
+    state: 'ACTIVE' | 'IN_GRACE' | 'GRACE_EXPIRED' | 'UNLICENSED';
+    graceDays: number;
+    lapsedAt: string | null;
+    graceEndsAt: string | null;
+    reason: string;
+  } | null>(organization?.consentLicenseState || null);
+  const isGraceReadOnly =
+    consentLicenseState?.state === 'IN_GRACE' || consentLicenseState?.state === 'GRACE_EXPIRED';
+  const canManage = user?.role !== Role.EXTERNAL_AUDITOR && !isGraceReadOnly;
+  const isAdmin =
+    (user?.role === Role.ADMIN || user?.role === Role.MSSP_ADMIN) && !isGraceReadOnly;
 
   const [tab, setTab] = useState<ConsentTab>(initialTab || 'purposes');
   const [loading, setLoading] = useState(true);
@@ -200,6 +210,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [dsrDueDays, setDsrDueDays] = useState<number>(30);
   const [legalGuidanceNote, setLegalGuidanceNote] = useState<string>('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [lastErasureSummary, setLastErasureSummary] = useState<string | null>(null);
 
   // API Keys & Outbox state (Settings tab)
   const [apiKeys, setApiKeys] = useState<
@@ -261,7 +272,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         ? `?search=${encodeURIComponent(searchQuery.trim())}`
         : '';
       const fParam = delivFilter && delivFilter !== 'all' ? `?filter=${encodeURIComponent(delivFilter)}` : '';
-      const [pList, nList, sList, kList, oStat, intList, delRes, dsrRows, packRows, settingsRes] = await Promise.all([
+      const [pList, nList, sList, kList, oStat, intList, delRes, dsrRows, packRows, settingsRes, licRes] = await Promise.all([
         apiRequest<PurposeItem[]>('/consent/purposes'),
         apiRequest<NoticeItem[]>('/consent/notices'),
         apiRequest<SubjectSummary[]>(`/consent/subjects${qs}`),
@@ -272,7 +283,11 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         apiRequest<any[]>('/consent/dsr').catch(() => []),
         apiRequest<any[]>('/consent/templates').catch(() => []),
         apiRequest<any>('/consent/settings').catch(() => null),
+        apiRequest<any>('/consent/license-status').catch(() => null),
       ]);
+      if (licRes && licRes.state) {
+        setConsentLicenseState(licRes);
+      }
       setPurposes(Array.isArray(pList) ? pList : []);
       setNotices(Array.isArray(nList) ? nList : []);
       setSubjects(Array.isArray(sList) ? sList : []);
@@ -584,12 +599,15 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
       });
       setDsrCloseTarget(null);
       setDsrCloseNote('');
-      showToast(
-        res.pseudonymised
-          ? 'Erasure DSR closed: subject identifiers pseudonymised while preserving ledger.'
-          : `DSR updated to ${dsrCloseStatus}.`,
-        'success',
-      );
+      if (res.pseudonymised) {
+        const msg =
+          res.erasureSummary ||
+          'What this did: Subject identifiers were pseudonymised in place while retaining the tamper-evident ConsentEvent ledger. What this did NOT do: Downstream client systems and third-party processors were NOT automatically erased.';
+        setLastErasureSummary(msg);
+        showToast(msg, 'success');
+      } else {
+        showToast(`DSR updated to ${dsrCloseStatus}.`, 'success');
+      }
       await loadAll(subjectSearch, deliveryFilter);
     } catch (err: any) {
       showToast(err?.message || 'Failed to update DSR request.', 'error');
@@ -843,6 +861,31 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
 
   return (
     <div className="space-y-6">
+      {consentLicenseState?.state === 'IN_GRACE' && (
+        <div
+          data-testid="consent-grace-banner"
+          className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2.5"
+        >
+          <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">Consent License Grace Period Active</span>{' '}
+            (ends {consentLicenseState.graceEndsAt ? new Date(consentLicenseState.graceEndsAt).toLocaleDateString() : 'soon'}).{' '}
+            Runtime capture, withdrawal, check, ack, and changes continue operating; admin mutations and API key creation/rotation are disabled (403).
+          </div>
+        </div>
+      )}
+      {consentLicenseState?.state === 'GRACE_EXPIRED' && (
+        <div
+          data-testid="consent-grace-banner"
+          className="p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start gap-2.5"
+        >
+          <ShieldAlert className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">Consent License Grace Period Expired.</span>{' '}
+            Runtime check and capture endpoints now return 503 SERVICE_UNAVAILABLE, and admin writes are disabled.
+          </div>
+        </div>
+      )}
       {/* Header with one-line helper text */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -981,6 +1024,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             <button
               key={t.key}
               type="button"
+              data-testid={`consent-tab-${t.key}`}
               onClick={() => setTab(t.key)}
               className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors ${
                 active
@@ -1038,6 +1082,22 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                       <td className="py-3 px-4"><StatusBadge label={p.status} variant={statusVariant(p.status)} /></td>
                       {canManage && (
                         <td className="py-3 px-4 text-right space-x-2">
+                          {p.status === 'DRAFT' && (
+                            <button
+                              type="button"
+                              className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline"
+                              onClick={async () => {
+                                await apiRequest(`/consent/purposes/${p.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ status: 'ACTIVE' }),
+                                });
+                                showToast(`Purpose ${p.code} activated.`, 'success');
+                                await loadAll(subjectSearch);
+                              }}
+                            >
+                              Activate
+                            </button>
+                          )}
                           <button className="text-slate-600 hover:text-teal-700" title="Edit purpose" onClick={() => openEditPurpose(p)}>
                             <Edit3 size={14} />
                           </button>
@@ -1090,6 +1150,22 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                       <td className="py-3 px-4"><StatusBadge label={n.status} variant={statusVariant(n.status)} /></td>
                       {canManage && (
                         <td className="py-3 px-4 text-right space-x-2">
+                          {n.status === 'DRAFT' && (
+                            <button
+                              type="button"
+                              className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline"
+                              onClick={async () => {
+                                await apiRequest(`/consent/notices/${n.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ status: 'ACTIVE' }),
+                                });
+                                showToast(`Notice v${n.version} published ACTIVE.`, 'success');
+                                await loadAll(subjectSearch);
+                              }}
+                            >
+                              Publish
+                            </button>
+                          )}
                           <button
                             className="text-slate-600 hover:text-teal-700"
                             onClick={() => {
@@ -1508,9 +1584,17 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
       {/* TAB 6: DSR QUEUE */}
       {!loading && !error && tab === 'dsr' && (
         <div className="space-y-4">
+          {lastErasureSummary && (
+            <div
+              data-testid="erasure-completion-summary"
+              className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900"
+            >
+              {lastErasureSummary}
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-600">
-              Track Data Principal rights &amp; grievances. Completing an ERASURE request pseudonymises subject identifiers while keeping the consent ledger; client systems handle downstream record deletion separately.
+              Track Data Principal rights &amp; grievances. Completing an ERASURE request pseudonymises subject identifiers and stamps erasedAt while keeping the tamper-evident ledger; it does NOT automatically delete records from downstream client systems.
             </p>
             <div className="flex items-center gap-2">
               <select
@@ -1690,13 +1774,13 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
                 {legalGuidanceNote ||
-                  'Legal counsel sets the retention period for consent ledger records after an erasure request. Completed erasure pseudonymises subject identifiers while keeping the ledger.'}
+                  'Configured by your organization administrator based on applicable statutory retention requirements. Completed erasure pseudonymises subject identifiers while keeping the tamper-evident ledger; downstream client systems must erase external records separately.'}
               </p>
             </div>
             <form onSubmit={handleSaveSettings} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Retention After Erasure (Days, set by counsel)
+                  Retention After Erasure (Days)
                 </label>
                 <input
                   type="number"

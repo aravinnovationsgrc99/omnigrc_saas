@@ -11,7 +11,6 @@ import {
   UseGuards,
   UseInterceptors,
   BadRequestException,
-  ForbiddenException,
   HttpStatus,
 } from '@nestjs/common';
 import { Response } from 'express';
@@ -27,7 +26,9 @@ import {
   BypassConsentApiKey,
 } from './consent-api-key.guard';
 import { verifySubjectToken } from './consent-crypto.util';
-import { EffectiveServiceStateResolver } from '../service-control/effective-service-state-resolver.service';
+import { LicenseVerificationService } from '../license-verification/license-verification.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { assertRuntimeConsentLicenseAllowed } from './consent-license.guard';
 import { TenantContext } from '../tenant/tenant.context';
 import { BypassLicenseCheck } from '../common/decorators/requires-active-license.decorator';
 import {
@@ -50,7 +51,8 @@ export class ConsentV1Controller {
     private readonly integrationsService: ConsentIntegrationsService,
     private readonly governanceService: ConsentGovernanceService,
     private readonly consentPrisma: ConsentPrismaService,
-    private readonly effectiveResolver: EffectiveServiceStateResolver,
+    private readonly licenseVerificationService: LicenseVerificationService,
+    private readonly mainPrisma: PrismaService,
   ) {}
 
   @Options('*')
@@ -193,20 +195,11 @@ export class ConsentV1Controller {
     @Query('lang') lang?: string,
   ) {
     const payload = verifySubjectToken(token);
-    const capState = await TenantContext.run({ organizationId: payload.tenant }, () =>
-      this.effectiveResolver.resolveEffectiveState(
-        payload.tenant,
-        'CONSENT_MANAGEMENT',
-      ),
+    await assertRuntimeConsentLicenseAllowed(
+      this.licenseVerificationService,
+      this.mainPrisma,
+      payload.tenant,
     );
-    if (!capState.isAvailable) {
-      throw new ForbiddenException({
-        statusCode: HttpStatus.FORBIDDEN,
-        code: 'CAPABILITY_DISABLED',
-        capability: 'CONSENT_MANAGEMENT',
-        message: 'Service capability [CONSENT_MANAGEMENT] is not available.',
-      });
-    }
     return TenantContext.run({ organizationId: payload.tenant }, () =>
       this.consentService.getPreferenceCentreData(token, lang),
     );
@@ -224,20 +217,11 @@ export class ConsentV1Controller {
     },
   ) {
     const payload = verifySubjectToken(body?.token);
-    const capState = await TenantContext.run({ organizationId: payload.tenant }, () =>
-      this.effectiveResolver.resolveEffectiveState(
-        payload.tenant,
-        'CONSENT_MANAGEMENT',
-      ),
+    await assertRuntimeConsentLicenseAllowed(
+      this.licenseVerificationService,
+      this.mainPrisma,
+      payload.tenant,
     );
-    if (!capState.isAvailable) {
-      throw new ForbiddenException({
-        statusCode: HttpStatus.FORBIDDEN,
-        code: 'CAPABILITY_DISABLED',
-        capability: 'CONSENT_MANAGEMENT',
-        message: 'Service capability [CONSENT_MANAGEMENT] is not available.',
-      });
-    }
     return TenantContext.run({ organizationId: payload.tenant }, () =>
       this.consentService.submitPreferenceCentre(body.token, body),
     );
@@ -267,20 +251,11 @@ export class ConsentV1Controller {
     },
   ) {
     const payload = verifySubjectToken(body?.token);
-    const capState = await TenantContext.run({ organizationId: payload.tenant }, () =>
-      this.effectiveResolver.resolveEffectiveState(
-        payload.tenant,
-        'CONSENT_MANAGEMENT',
-      ),
+    await assertRuntimeConsentLicenseAllowed(
+      this.licenseVerificationService,
+      this.mainPrisma,
+      payload.tenant,
     );
-    if (!capState.isAvailable) {
-      throw new ForbiddenException({
-        statusCode: HttpStatus.FORBIDDEN,
-        code: 'CAPABILITY_DISABLED',
-        capability: 'CONSENT_MANAGEMENT',
-        message: 'Service capability [CONSENT_MANAGEMENT] is not available.',
-      });
-    }
     return TenantContext.run({ organizationId: payload.tenant }, () =>
       this.governanceService.createDsrRequest(
         payload.tenant,

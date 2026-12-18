@@ -60,6 +60,7 @@ export class VendorsController {
   ) {}
 
   @Get()
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   async findAll(
     @CurrentUser() user: any,
     @Query() query: VendorQueryDto,
@@ -91,6 +92,7 @@ export class VendorsController {
   }
 
   @Get('questionnaires')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   async getQuestionnaires(@CurrentUser() user: any) {
     const authCtx: ResourceAuthContext = {
       userId: user.userId,
@@ -101,6 +103,7 @@ export class VendorsController {
   }
 
   @Get('questionnaires/:questionnaireId')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   async getQuestionnaireById(
     @CurrentUser() user: any,
     @Param('questionnaireId') questionnaireId: string,
@@ -202,6 +205,7 @@ export class VendorsController {
   }
 
   @Get('import/batches')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async getImportBatches(
     @CurrentUser() user: any,
@@ -216,6 +220,7 @@ export class VendorsController {
   }
 
   @Get('import/batches/:batchId')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async getImportBatchById(
     @CurrentUser() user: any,
@@ -230,6 +235,7 @@ export class VendorsController {
   }
 
   @Get(':id')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   async findOne(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -325,6 +331,7 @@ export class VendorsController {
   }
 
   @Get(':id/documents')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   async getDocuments(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -376,6 +383,7 @@ export class VendorsController {
   }
 
   @Get(':id/documents/:evidenceId/download')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   async downloadDocument(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -410,6 +418,7 @@ export class VendorsController {
   }
 
   @Get(':id/questionnaires/submissions')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   async getQuestionnaireSubmissions(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -461,6 +470,7 @@ export class VendorsController {
   }
 
   @Get(':id/assessments/:assessmentId/actions')
+  @RequireCapability('VENDOR_RISK', { allowHistoricalRead: true })
   async getAssessmentActions(
     @CurrentUser() user: any,
     @Param('id') id: string,

@@ -1,13 +1,13 @@
 {
   "code": "generic",
   "name": "SaaS & General Enterprise Consent Pack",
-  "description": "Starter consent pack for web portals and digital products. Review and set legal bases with your legal counsel before publishing.",
+  "description": "Starter consent pack with multi-placeholder notices for web portals and digital products. Configure placeholders and verify purpose definitions before publishing.",
   "purposes": [
     {
       "code": "SERVICE_DELIVERY",
       "name": "Core Service Delivery",
       "description": "User authentication, session management, and core application functionality.",
-      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "legalBasis": "TO_BE_CONFIGURED_BY_ORG_ADMIN",
       "dataCategories": ["account_id", "session_tokens"],
       "retentionDays": 365,
       "required": true
@@ -16,7 +16,7 @@
       "code": "ACCOUNT_SECURITY",
       "name": "Fraud & Security Monitoring",
       "description": "Detecting anomalous logins, abuse, and credential stuffing.",
-      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "legalBasis": "TO_BE_CONFIGURED_BY_ORG_ADMIN",
       "dataCategories": ["ip_hash", "auth_logs"],
       "retentionDays": 365,
       "required": true
@@ -46,7 +46,7 @@
       "language": "en",
       "version": 1,
       "purposeCodes": ["SERVICE_DELIVERY", "ACCOUNT_SECURITY", "ANALYTICS_IMPROVEMENT", "MARKETING_OUTREACH"],
-      "text": "[COMPANY_NAME] collects and processes data strictly for the purposes listed below effective [EFFECTIVE_DATE]. You may grant or withdraw optional consent at any time. Questions or data principal requests may be sent to [PRIVACY_EMAIL]."
+      "text": "[COMPANY_NAME] (effective [EFFECTIVE_DATE]) Notice Header — Data Collected: [DATA_COLLECTED]. Specific Purposes: [PURPOSES]. How to Withdraw Consent: [HOW_TO_WITHDRAW]. How to Exercise Your Rights (Access, Correction, Erasure): [HOW_TO_EXERCISE_RIGHTS]. How to Complain / Grievance Contact: [HOW_TO_COMPLAIN]."
     }
   ]
 }

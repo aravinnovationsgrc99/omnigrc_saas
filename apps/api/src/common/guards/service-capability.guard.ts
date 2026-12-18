@@ -90,6 +90,16 @@ export class ServiceCapabilityGuard implements CanActivate {
           );
         }
 
+        if (requirement.allowHistoricalRead && organizationId) {
+          const hadHistorical = await this.effectiveServiceStateResolver.hasHistoricalCapabilityAccess(
+            organizationId,
+            code,
+          );
+          if (hadHistorical) {
+            continue;
+          }
+        }
+
         this.logger.warn(
           `ServiceCapabilityGuard BLOCKED request for org "${organizationId}" on capability [${code}] (${resolved.source}: ${resolved.reason})`,
         );

@@ -834,12 +834,14 @@ model Deployment {
 }
 
 model SystemLicenseState {
-  id                 String   @id @default(uuid())
-  deploymentId       String
-  organizationId     String   @unique
-  signedArtifactJson Json
-  verifiedAt         DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                       String    @id @default(uuid())
+  deploymentId             String
+  organizationId           String    @unique
+  signedArtifactJson       Json
+  everLicensedCapabilities String[]  @default([])
+  consentLapsedAt          DateTime?
+  verifiedAt               DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 

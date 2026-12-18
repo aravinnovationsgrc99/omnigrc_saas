@@ -68,7 +68,6 @@ describe('Consent Management Phase 3: Events, Acknowledgements & Integrations (e
   beforeAll(async () => {
     clearConsentRateLimitBucketsForTesting();
     process.env.SCHEDULER_ENABLED = 'false';
-    process.env.CONSENT_HMAC_KEY = process.env.CONSENT_HMAC_KEY || 'p3-consent-hmac-key-2026-local-secret';
     process.env.CONSENT_SUBJECT_TOKEN_SECRET =
       process.env.CONSENT_SUBJECT_TOKEN_SECRET || 'p3-consent-subject-secret-2026-local';
 

@@ -194,6 +194,9 @@ export class AuthService {
 
     const tokens = this.generateTokens(user.id, user.email, user.organizationId, effectiveRole);
     const capabilities = await this.effectiveResolver.resolveAllEffectiveStates(user.organizationId);
+    const consentLicenseState = await this.licenseVerificationService.evaluateConsentLicenseAccess?.(
+      user.organizationId,
+    );
 
     return {
       user: {
@@ -217,6 +220,7 @@ export class AuthService {
         createdAt: user.organization.createdAt.toISOString(),
         licenseState: evalLicense.state,
         isReadOnly,
+        ...(consentLicenseState ? { consentLicenseState } : {}),
       } as any,
       tokens,
       capabilities,
@@ -285,6 +289,9 @@ export class AuthService {
     const isReadOnly = evalLicense.state === 'EXPIRED';
     const tokens = this.generateTokens(user.id, user.email, user.organizationId, user.role);
     const capabilities = await this.effectiveResolver.resolveAllEffectiveStates(user.organizationId);
+    const consentLicenseState = await this.licenseVerificationService.evaluateConsentLicenseAccess?.(
+      user.organizationId,
+    );
 
     return {
       user: {
@@ -308,6 +315,7 @@ export class AuthService {
         createdAt: user.organization.createdAt.toISOString(),
         licenseState: evalLicense.state,
         isReadOnly,
+        ...(consentLicenseState ? { consentLicenseState } : {}),
       } as any,
       tokens,
       capabilities,

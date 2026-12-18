@@ -23,10 +23,12 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Role } from '@omnigrc/shared';
 import { RequiresActiveLicense } from '../common/decorators/requires-active-license.decorator';
+import { RequireCapability } from '../common/decorators/require-capability.decorator';
 import { ResourceAuthContext } from '../auth/resource-authorization.service';
 
 @Controller('directory')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@RequireCapability('INTEGRATIONS_HUB')
 export class DirectoryIntegrationController {
   constructor(private readonly directoryService: DirectoryIntegrationService) {}
 

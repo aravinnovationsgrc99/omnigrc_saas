@@ -15,8 +15,8 @@ CLAMAV_HOST=localhost
 CLAMAV_PORT=3310
 DEPLOYMENT_ID=deploy-dev-100
 CONSENT_DATABASE_URL="postgresql://<role>:<password>@localhost:5432/omnigrc?schema=consent"
-CONSENT_HMAC_KEY=<32+ char secret for per-tenant subject/proof HMACs>
-CONSENT_SECRET_ENC_KEY=<32+ char secret for webhook signing secret encryption; must differ from CONSENT_HMAC_KEY>
+CONSENT_HMAC_KEY=<64 hex chars (openssl rand -hex 32) for per-tenant subject/proof HMACs>
+CONSENT_SECRET_ENC_KEY=<64 hex chars (openssl rand -hex 32) for webhook signing secret encryption; must differ from CONSENT_HMAC_KEY>
 CONSENT_SUBJECT_TOKEN_SECRET=<32+ char secret for short-lived capture subjectTokens>
 ```
 

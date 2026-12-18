@@ -134,12 +134,16 @@ export default function MainPage() {
   };
 
   useEffect(() => {
-    if (organization && organization.onboardingCompleted === false) {
+    const isConsentStandalone =
+      hasCapability('CONSENT_MANAGEMENT') &&
+      !hasCapability('FRAMEWORK_LIBRARY') &&
+      !hasCapability('GRC_CORE_CONTROLS');
+    if (organization && organization.onboardingCompleted === false && !isConsentStandalone) {
       setShowWizard(true);
     } else {
       setShowWizard(false);
     }
-  }, [organization]);
+  }, [organization, hasCapability]);
 
   if (loading) {
     return (

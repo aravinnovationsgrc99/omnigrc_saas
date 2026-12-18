@@ -12,7 +12,7 @@ This document explains how to deploy OMNiGRC in **Standalone Consent Management 
 - Minor & Guardian consent support (`actorType: GUARDIAN`, client-asserted verification method & timestamp; client application performs guardian verification).
 - Publishable & Secret API Key management, Check API (`POST /v1/consent/check`), Capture API (`POST /v1/consent/capture`), Hosted Preference Centre (`/consent/preferences`), and static browser SDK (`/sdk/consent.js`).
 - Downstream Integration Registry (`WEBHOOK` / `PULL`), SSRF-safe signed webhook delivery, cursor pull feed, `/v1/consent/events/:id/ack`, and withdrawal SLA tracking.
-- Data Principal Rights / Grievance Queue (`DSR`: `ACCESS`, `CORRECTION`, `ERASURE`, `WITHDRAWAL`, `GRIEVANCE`) with post-erasure pseudonymisation while retaining the consent ledger (`counsel sets the retention period`).
+- Data Principal Rights / Grievance Queue (`DSR`: `ACCESS`, `CORRECTION`, `ERASURE`, `WITHDRAWAL`, `GRIEVANCE`) with post-erasure pseudonymisation while retaining the consent ledger (`organization administrator sets the retention period`).
 - Dashboard (`Consent Health` widget), Audit Log (`ADMIN`), and Settings.
 
 **Explicitly NOT Included in Standalone Consent Mode:**
@@ -38,15 +38,18 @@ Set the following required environment variables (never commit secrets or passwo
 | `OMNIGRC_CONSENT_APP_PASSWORD` | Password set for restricted role `omnigrc_consent_app` by `migrate` job |
 | `JWT_SECRET` | Main API JWT signing secret |
 | `JWT_REFRESH_SECRET` | Main API refresh token secret |
-| `LICENSE_SIGNING_PUBLIC_KEY` | Ed25519/RSA public key (or HMAC key in dev) for signed license verification |
+| `LICENSE_VERIFICATION_PUBLIC_KEY` | Ed25519 public key PEM for signed license verification |
+| `LICENSE_VERIFICATION_KEY_ID` | Signing key identifier (`arav-license-v1-2026` default) |
+| `DEPLOYMENT_ID` | Deployment identity binding for license artifacts |
 | `CONTROL_PLANE_M2M_SECRET` | Internal M2M secret |
 | `CONTROL_PLANE_PROVISIONING_SECRET` | Provisioning guard secret |
 | `ADMIN_EMAIL` | First organization administrator email (for `create-first-admin`) |
 | `ADMIN_PASSWORD` | First organization administrator password (>= 14 chars) |
 | `ORG_NAME` | Organization name created by `create-first-admin` |
-| `CONSENT_HMAC_KEY` | Per-tenant consent identifier & proof HMAC master key (>= 16 chars) |
-| `CONSENT_SECRET_ENC_KEY` | Webhook signing-secret encryption master key (>= 16 chars, **must differ** from `CONSENT_HMAC_KEY`) |
+| `CONSENT_HMAC_KEY` | Per-tenant consent identifier & proof HMAC master key (exact 64 hex chars / 32 random bytes, `openssl rand -hex 32`) |
+| `CONSENT_SECRET_ENC_KEY` | Webhook signing-secret encryption master key (exact 64 hex chars / 32 random bytes, **must differ** from `CONSENT_HMAC_KEY`) |
 | `CONSENT_SUBJECT_TOKEN_SECRET` | Short-lived signed `subjectToken` HMAC secret (>= 16 chars) |
+| `CONSENT_LICENSE_GRACE_DAYS` | Optional grace window after `CONSENT_MANAGEMENT` expiry/revocation (default `30` days) |
 | `AI_ENABLED` | Set to `false` for standalone consent mode |
 | `ENABLE_MALWARE_SCANNER` | Set to `false` for standalone consent mode |
 | `ENFORCE_LICENSE_IN_DEV` | Set to `true` so capability gating is enforced |
@@ -57,8 +60,9 @@ Set the following required environment variables (never commit secrets or passwo
 ## 3. Install & Boot from an Empty Database
 
 ```bash
-# 1. Start PostgreSQL, Redis, run migrations on both databases, and boot api-consent + web-consent (no clamav/AI)
-docker compose -f docker-compose.self-hosted.yml --profile consent-only up -d --build api-consent web-consent
+# 1. Build standalone + tools images, run migrations on both databases, and boot api-consent + web-consent (no clamav/AI)
+docker compose -f docker-compose.self-hosted.yml --profile consent-only --profile tools build
+docker compose -f docker-compose.self-hosted.yml --profile consent-only up -d api-consent web-consent
 
 # 2. Verify services & restricted DB role startup checks
 docker compose -f docker-compose.self-hosted.yml --profile consent-only ps api-consent web-consent postgres redis migrate
@@ -76,10 +80,15 @@ docker compose -f docker-compose.self-hosted.yml --profile tools run --rm \
   -e ADMIN_EMAIL="$ADMIN_EMAIL" \
   -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
   -e ORG_NAME="Standalone Health Corp" \
-  tools sh -c "npx --workspace=apps/api ts-node scripts/create-first-admin.ts"
+  tools npx ts-node -P apps/api/tsconfig.json scripts/create-first-admin.ts
 
-# 2. Mint and apply a CONSENT_MANAGEMENT-only signed license
-# (Include only CONSENT_MANAGEMENT in capabilities and apply the signed artifact in Settings or via license import.)
+# 2. Mint and apply a CONSENT_MANAGEMENT-only signed license (Ed25519 v2.0)
+docker compose -f docker-compose.self-hosted.yml --profile tools run --rm \
+  -e ADMIN_EMAIL="$ADMIN_EMAIL" \
+  -e DEPLOYMENT_ID="$DEPLOYMENT_ID" \
+  -e LICENSE_SIGNING_PRIVATE_KEY="$LICENSE_SIGNING_PRIVATE_KEY" \
+  -e LICENSE_VERIFICATION_KEY_ID="$LICENSE_VERIFICATION_KEY_ID" \
+  tools npx ts-node -P apps/api/tsconfig.json scripts/apply-consent-license.ts
 ```
 
 ---
@@ -87,9 +96,9 @@ docker compose -f docker-compose.self-hosted.yml --profile tools run --rm \
 ## 5. Keys, Integration Steps & SDK Usage
 
 1. Log in as the created `ADMIN` user. Only **Dashboard** (showing the `Consent Health` widget), **Consent**, **Audit Log**, and **Settings** appear in the sidebar.
-2. Open **Consent > Purposes**, select a starter template pack (`healthcare`, `finance`, or `generic`) to import `DRAFT` purposes/notices (legal counsel must review/set legal bases), then activate purposes and publish notices (`ACTIVE`).
+2. Open **Consent > Purposes**, select a starter template pack (`healthcare`, `finance`, or `generic`) to import `DRAFT` purposes/notices (organization administrator must populate placeholders and confirm purpose definitions before activation), then activate purposes and publish notices (`ACTIVE`).
 3. Open **Consent > Settings**:
-   - Configure **Retention of Consent Records After Erasure** (as set by legal counsel) and **Default DSR Due Window**.
+   - Configure **Retention of Consent Records After Erasure** and **Default DSR Due Window**.
    - Create a **Publishable** key (`cmp_pk_live_...`, with strict browser `allowedOrigins`) and a **Secret** key (`cmp_sk_live_...`, server-side only).
 4. In your client backend (server-side, using the Secret key):
    - Mint short-lived single-use capture or preference tokens via `POST /v1/consent/subject-token` (`{ subjectRef, guardianRef?, ttlSeconds, scope }`).

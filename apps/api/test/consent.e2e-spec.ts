@@ -65,7 +65,6 @@ describe('Consent Management Module Phase 1 + Phase 2 (e2e on real Postgres)', (
   beforeAll(async () => {
     clearConsentRateLimitBucketsForTesting();
     process.env.SCHEDULER_ENABLED = 'false';
-    process.env.CONSENT_HMAC_KEY = process.env.CONSENT_HMAC_KEY || 'e2e-test-consent-hmac-key-2026-secret';
     process.env.CONSENT_SUBJECT_TOKEN_SECRET =
       process.env.CONSENT_SUBJECT_TOKEN_SECRET || 'e2e-test-consent-subject-token-secret-2026';
 

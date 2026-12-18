@@ -15,12 +15,14 @@ import {
   SsrfSecurityException,
 } from '../src/regulatory-intelligence/security/ssrf-safe-http-client.service';
 import {
+  getRequiredConsentHmacKey,
   getRequiredConsentSecretEncKey,
   verifySubjectToken,
 } from '../src/consent/consent-crypto.util';
 import { clearConsentRateLimitBucketsForTesting } from '../src/consent/consent-api-key.guard';
 import { EvidenceScannerService } from '../src/evidence/evidence-scanner.service';
-import { Role, EvidenceScanStatus, generateDevSignedLicenseArtifact } from '@omnigrc/shared';
+import { LicenseVerificationService } from '../src/license-verification/license-verification.service';
+import { Role, EvidenceScanStatus, LicenseStatus, generateDevSignedLicenseArtifact } from '@omnigrc/shared';
 import { TenantContext } from '../src/tenant/tenant.context';
 
 function resolveAdminConsentUrl(): string {
@@ -42,6 +44,7 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
   let integrationsService: ConsentIntegrationsService;
   let consentService: ConsentService;
   let ssrfHttpClient: SsrfSafeHttpClientService;
+  let licenseVerificationService: LicenseVerificationService;
   let jwt: JwtService;
 
   const ts = Date.now();
@@ -63,10 +66,6 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
     clearConsentRateLimitBucketsForTesting();
     process.env.SCHEDULER_ENABLED = 'false';
     process.env.ENFORCE_LICENSE_IN_DEV = 'true';
-    process.env.CONSENT_HMAC_KEY =
-      process.env.CONSENT_HMAC_KEY || 'p4-consent-hmac-key-2026-local-secret';
-    process.env.CONSENT_SECRET_ENC_KEY =
-      process.env.CONSENT_SECRET_ENC_KEY || 'p4-consent-enc-key-separate-2026-secret';
     process.env.CONSENT_SUBJECT_TOKEN_SECRET =
       process.env.CONSENT_SUBJECT_TOKEN_SECRET || 'p4-consent-subject-secret-2026-local';
 
@@ -99,6 +98,7 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
     integrationsService = moduleFixture.get(ConsentIntegrationsService);
     consentService = moduleFixture.get(ConsentService);
     ssrfHttpClient = moduleFixture.get(SsrfSafeHttpClientService);
+    licenseVerificationService = moduleFixture.get(LicenseVerificationService);
     jwt = moduleFixture.get(JwtService);
 
     await TenantContext.run({ isSystemContext: true }, async () => {
@@ -357,18 +357,29 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
     }
 
     const prevEnc = process.env.CONSENT_SECRET_ENC_KEY;
+    const prevHmac = process.env.CONSENT_HMAC_KEY;
     try {
       delete process.env.CONSENT_SECRET_ENC_KEY;
       expect(() => getRequiredConsentSecretEncKey()).toThrow(/CONSENT_SECRET_ENC_KEY/);
       expect(() => integrationsService.onModuleInit()).toThrow(/CONSENT_SECRET_ENC_KEY/);
 
+      process.env.CONSENT_SECRET_ENC_KEY = 'not-a-valid-64-hex-key';
+      expect(() => getRequiredConsentSecretEncKey()).toThrow(/64 hex characters/);
+
       process.env.CONSENT_SECRET_ENC_KEY = process.env.CONSENT_HMAC_KEY;
       expect(() => getRequiredConsentSecretEncKey()).toThrow(/separate from CONSENT_HMAC_KEY/);
+
+      process.env.CONSENT_SECRET_ENC_KEY = prevEnc;
+      delete process.env.CONSENT_HMAC_KEY;
+      expect(() => getRequiredConsentHmacKey()).toThrow(/CONSENT_HMAC_KEY/);
+      process.env.CONSENT_HMAC_KEY = 'short-non-hex';
+      expect(() => getRequiredConsentHmacKey()).toThrow(/64 hex characters/);
     } finally {
       process.env.CONSENT_SECRET_ENC_KEY = prevEnc;
+      process.env.CONSENT_HMAC_KEY = prevHmac;
     }
 
-    // Spawn dist bootstrap without CONSENT_SECRET_ENC_KEY from clean cwd (no .env loaded)
+    // Spawn dist bootstrap without CONSENT_SECRET_ENC_KEY and without CONSENT_HMAC_KEY from clean cwd
     const distMain = path.resolve(__dirname, '../dist/src/main.js');
     const cleanEnv = { ...process.env, CONSENT_SECRET_ENC_KEY: '' };
     const proc = spawnSync(process.execPath, [distMain], {
@@ -379,6 +390,16 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
     });
     expect(proc.status).not.toBe(0);
     expect(proc.stderr + proc.stdout).toContain('CONSENT_SECRET_ENC_KEY');
+
+    const badHmacEnv = { ...process.env, CONSENT_HMAC_KEY: 'invalid-non-hex' };
+    const procHmac = spawnSync(process.execPath, [distMain], {
+      cwd: '/tmp',
+      env: badHmacEnv,
+      encoding: 'utf8',
+      timeout: 8000,
+    });
+    expect(procHmac.status).not.toBe(0);
+    expect(procHmac.stderr + procHmac.stdout).toContain('CONSENT_HMAC_KEY');
   });
 
   // ── A.2: SCHEDULER LOCK + SLA IDEMPOTENCY ──────────────────────────────
@@ -690,8 +711,8 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
     expect(apply2.body.noticesSkipped).toBe(1);
   });
 
-  // ── G.1: STANDALONE CONSENT-ONLY LICENCE ENFORCEMENT ──────────────────
-  it('G.1: consent-only licence allows Consent + Core and returns 403 for every unlicensed module', async () => {
+  // ── G.1: STANDALONE CONSENT-ONLY LICENCE & NEVER-LICENSED 403 ENFORCEMENT ──
+  it('G.1: consent-only licence allows Consent + Core, returns 403 for EVERY never-licensed module, and keeps historical read only where previously licensed', async () => {
     await request(app.getHttpServer())
       .get('/consent/metrics')
       .set('Authorization', `Bearer ${standaloneAdminToken}`)
@@ -703,6 +724,13 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
       .expect(200);
 
     const blockedGetPaths = [
+      '/evidence/vault',
+      '/evidence/vault/legacy',
+      '/vendors',
+      '/vulnerabilities',
+      '/api/v1/evidence/00000000-0000-0000-0000-000000000000/analyses',
+      '/regulatory/sources',
+      '/directory/config',
       '/controls',
       '/risks',
       '/assets',
@@ -724,7 +752,6 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
       statuses[`GET ${p}`] = res.status;
     }
 
-    // Evidence, Vendors, Vulnerabilities preserve historical read endpoints per Phase 2 while gating mutations with 403
     for (const mp of ['/evidence/upload', '/vendors', '/vulnerabilities']) {
       const res = await request(app.getHttpServer())
         .post(mp)
@@ -733,7 +760,237 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
       statuses[`POST ${mp}`] = res.status;
     }
 
+    console.log('CONSENT_ONLY_403_TABLE:', JSON.stringify(statuses));
     const non403 = Object.entries(statuses).filter(([, s]) => s !== 403);
     expect(non403).toEqual([]);
+
+    // Historical read verification on orgFullId: EVIDENCE_VAULT was previously licensed; revoke it and verify GET=200, POST=403
+    const depId = process.env.DEPLOYMENT_ID || 'deploy-dev-100';
+    const revokedEvidenceLicense = generateDevSignedLicenseArtifact({
+      licenseId: `lic-revoked-ev-${orgFullId}`,
+      licenseFormatVersion: '2.0',
+      sequence: 50,
+      organizationId: orgFullId,
+      deploymentId: depId,
+      entitlements: [
+        { code: 'service:CONSENT_MANAGEMENT', name: 'Consent', enabled: true },
+        { code: 'service:EVIDENCE_VAULT', name: 'Evidence', enabled: false },
+      ],
+    });
+    await TenantContext.run({ isSystemContext: true }, async () => {
+      // Backfill orgFullId's previous grants before saving revoked artifact (simulate license upgrade/revocation)
+      await prisma.systemLicenseState.update({
+        where: { organizationId: orgFullId },
+        data: { everLicensedCapabilities: ['CONSENT_MANAGEMENT', 'EVIDENCE_VAULT', 'GRC_CORE_CONTROLS'] },
+      });
+      await licenseVerificationService.saveVerifiedStateForOrganization(orgFullId, depId, revokedEvidenceLicense);
+    });
+
+    await request(app.getHttpServer())
+      .get('/evidence/vault')
+      .set('Authorization', `Bearer ${fullAdminToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/evidence/upload')
+      .set('Authorization', `Bearer ${fullAdminToken}`)
+      .send({})
+      .expect(403);
+  });
+
+  // ── G.2: CONSENT LICENSE GRACE PERIOD & 503 AFTER EXPIRY ───────────────
+  it('G.2: supports configurable grace period (runtime continues, admin writes 403) and returns 503 SERVICE_UNAVAILABLE after grace', async () => {
+    const depId = process.env.DEPLOYMENT_ID || 'deploy-dev-100';
+    process.env.CONSENT_LICENSE_GRACE_DAYS = '30';
+
+    // Ensure standalone org has active purpose, notice, and API keys while license is ACTIVE
+    const saPurp = await request(app.getHttpServer())
+      .post('/consent/purposes')
+      .set('Authorization', `Bearer ${standaloneAdminToken}`)
+      .send({
+        code: 'GRACE_TEST_PURPOSE',
+        name: 'Grace Verification Purpose',
+        legalBasis: 'CONSENT',
+        status: 'ACTIVE',
+      })
+      .expect(201);
+
+    const saNotice = await request(app.getHttpServer())
+      .post('/consent/notices')
+      .set('Authorization', `Bearer ${standaloneAdminToken}`)
+      .send({
+        title: 'Grace Test Notice',
+        language: 'en',
+        text: 'Grace period test notice.',
+        purposeIds: [saPurp.body.id],
+        status: 'ACTIVE',
+      })
+      .expect(201);
+
+    const saSk = await request(app.getHttpServer())
+      .post('/consent/api-keys')
+      .set('Authorization', `Bearer ${standaloneAdminToken}`)
+      .send({ name: 'Grace Secret Key', type: 'SECRET' })
+      .expect(201);
+
+    const saPk = await request(app.getHttpServer())
+      .post('/consent/api-keys')
+      .set('Authorization', `Bearer ${standaloneAdminToken}`)
+      .send({
+        name: 'Grace Pub Key',
+        type: 'PUBLISHABLE',
+        allowedOrigins: ['http://localhost:4100'],
+      })
+      .expect(201);
+
+    // Activate standalone license via saveVerifiedStateForOrganization so everLicensedCapabilities includes CONSENT_MANAGEMENT
+    const activeLic = generateDevSignedLicenseArtifact({
+      licenseId: `lic-sa-active-${ts}`,
+      licenseFormatVersion: '2.0',
+      sequence: 100,
+      organizationId: orgStandaloneId,
+      deploymentId: depId,
+      entitlements: [{ code: 'service:CONSENT_MANAGEMENT', name: 'Consent', enabled: true }],
+    });
+    await TenantContext.run({ isSystemContext: true }, () =>
+      licenseVerificationService.saveVerifiedStateForOrganization(orgStandaloneId, depId, activeLic),
+    );
+
+    const subjRef = `grace-subj-${ts}`;
+    const mintActive = await request(app.getHttpServer())
+      .post('/v1/consent/subject-token')
+      .set('Authorization', `Bearer ${saSk.body.plaintextKey}`)
+      .send({ subjectRef: subjRef, scope: 'PREFERENCES' })
+      .expect(201);
+
+    // Case 1: INSIDE GRACE (expired 5 days ago < 30 days)
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86400000);
+    const inGraceLic = generateDevSignedLicenseArtifact({
+      licenseId: `lic-sa-ingrace-${ts}`,
+      licenseFormatVersion: '2.0',
+      sequence: 101,
+      organizationId: orgStandaloneId,
+      deploymentId: depId,
+      startsAt: new Date(Date.now() - 60 * 86400000).toISOString(),
+      expiresAt: fiveDaysAgo.toISOString(),
+      status: LicenseStatus.EXPIRED,
+      entitlements: [{ code: 'service:CONSENT_MANAGEMENT', name: 'Consent', enabled: true }],
+    });
+    await TenantContext.run({ isSystemContext: true }, () =>
+      licenseVerificationService.saveVerifiedStateForOrganization(orgStandaloneId, depId, inGraceLic),
+    );
+
+    const graceStatus = await request(app.getHttpServer())
+      .get('/consent/license-status')
+      .set('Authorization', `Bearer ${standaloneAdminToken}`)
+      .expect(200);
+    expect(graceStatus.body.state).toBe('IN_GRACE');
+
+    // Admin UI writes & new API keys blocked with 403 during grace
+    await request(app.getHttpServer())
+      .post('/consent/api-keys')
+      .set('Authorization', `Bearer ${standaloneAdminToken}`)
+      .send({ name: 'Blocked Grace Key', type: 'SECRET' })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .post('/consent/purposes')
+      .set('Authorization', `Bearer ${standaloneAdminToken}`)
+      .send({ code: 'BLOCKED_IN_GRACE', name: 'Blocked', legalBasis: 'CONSENT' })
+      .expect(403);
+
+    // Runtime capture, withdraw, check, and changes KEEP WORKING during grace
+    await request(app.getHttpServer())
+      .post('/v1/consent/capture')
+      .set('Authorization', `Bearer ${saPk.body.plaintextKey}`)
+      .set('Origin', 'http://localhost:4100')
+      .send({
+        subjectToken: mintActive.body.token,
+        purposes: [{ code: 'GRACE_TEST_PURPOSE', action: 'GRANT' }],
+        noticeVersion: saNotice.body.version,
+        channel: 'WEB',
+      })
+      .expect(201);
+
+    const checkInGrace = await request(app.getHttpServer())
+      .post('/v1/consent/check')
+      .set('Authorization', `Bearer ${saSk.body.plaintextKey}`)
+      .send({ subjectRef: subjRef, purposeCode: 'GRACE_TEST_PURPOSE' })
+      .expect(201);
+    expect(checkInGrace.body.allowed).toBe(true);
+
+    const mintWithdraw = await request(app.getHttpServer())
+      .post('/v1/consent/subject-token')
+      .set('Authorization', `Bearer ${saSk.body.plaintextKey}`)
+      .send({ subjectRef: subjRef, scope: 'PREFERENCES' })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/v1/consent/preferences/submit')
+      .send({
+        token: mintWithdraw.body.token,
+        withdrawAll: true,
+      })
+      .expect(201);
+
+    const checkWithdrawnInGrace = await request(app.getHttpServer())
+      .post('/v1/consent/check')
+      .set('Authorization', `Bearer ${saSk.body.plaintextKey}`)
+      .send({ subjectRef: subjRef, purposeCode: 'GRACE_TEST_PURPOSE' })
+      .expect(201);
+    expect(checkWithdrawnInGrace.body.allowed).toBe(false);
+
+    await request(app.getHttpServer())
+      .get('/v1/consent/changes')
+      .set('Authorization', `Bearer ${saSk.body.plaintextKey}`)
+      .expect(200);
+
+    // Case 2: AFTER GRACE (expired 45 days ago > 30 days)
+    const fortyFiveDaysAgo = new Date(Date.now() - 45 * 86400000);
+    const expiredGraceLic = generateDevSignedLicenseArtifact({
+      licenseId: `lic-sa-expired-${ts}`,
+      licenseFormatVersion: '2.0',
+      sequence: 102,
+      organizationId: orgStandaloneId,
+      deploymentId: depId,
+      startsAt: new Date(Date.now() - 90 * 86400000).toISOString(),
+      expiresAt: fortyFiveDaysAgo.toISOString(),
+      status: LicenseStatus.EXPIRED,
+      entitlements: [{ code: 'service:CONSENT_MANAGEMENT', name: 'Consent', enabled: true }],
+    });
+    await TenantContext.run({ isSystemContext: true }, async () => {
+      await prisma.systemLicenseState.update({
+        where: { organizationId: orgStandaloneId },
+        data: { consentLapsedAt: fortyFiveDaysAgo },
+      });
+      await licenseVerificationService.saveVerifiedStateForOrganization(orgStandaloneId, depId, expiredGraceLic);
+    });
+
+    const postGraceStatus = await request(app.getHttpServer())
+      .get('/consent/license-status')
+      .set('Authorization', `Bearer ${standaloneAdminToken}`)
+      .expect(200);
+    expect(postGraceStatus.body.state).toBe('GRACE_EXPIRED');
+
+    const checkAfterGrace = await request(app.getHttpServer())
+      .post('/v1/consent/check')
+      .set('Authorization', `Bearer ${saSk.body.plaintextKey}`)
+      .send({ subjectRef: subjRef, purposeCode: 'GRACE_TEST_PURPOSE' })
+      .expect(503);
+    expect(checkAfterGrace.body.code).toBe('SERVICE_UNAVAILABLE');
+    expect(checkAfterGrace.body.allowed).not.toBe(true);
+
+    const mintBlocked = await request(app.getHttpServer())
+      .post('/v1/consent/capture')
+      .set('Authorization', `Bearer ${saPk.body.plaintextKey}`)
+      .set('Origin', 'http://localhost:4100')
+      .send({
+        subjectToken: mintActive.body.token,
+        purposes: [{ code: 'GRACE_TEST_PURPOSE', action: 'GRANT' }],
+        noticeVersion: saNotice.body.version,
+        channel: 'WEB',
+      })
+      .expect(503);
+    expect(mintBlocked.body.code).toBe('SERVICE_UNAVAILABLE');
   });
 });

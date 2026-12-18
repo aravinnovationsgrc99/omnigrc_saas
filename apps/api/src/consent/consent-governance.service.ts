@@ -528,7 +528,7 @@ export class ConsentGovernanceService {
       updatedById: existing?.updatedById || null,
       updatedAt: existing?.updatedAt || null,
       legalGuidanceNote:
-        'Legal counsel determines the post-erasure ledger retention period based on applicable statutory limitation rules. Completed erasure requests pseudonymise subject identifiers in place while preserving the tamper-evident consent event ledger.',
+        'Configured by your organization administrator based on applicable statutory retention requirements. Completed erasure requests pseudonymise subject identifiers in place while retaining the tamper-evident consent event ledger; they do not automatically delete records in downstream client systems.',
     };
   }
 
@@ -767,7 +767,11 @@ export class ConsentGovernanceService {
       }),
     );
 
-    return { ...updated, pseudonymised };
+    const erasureSummary = pseudonymised
+      ? 'Erasure completed: subject identifiers were pseudonymised in place and stamped erasedAt, while retaining the tamper-evident consent event ledger. This did NOT automatically delete records from downstream client systems or third-party processors.'
+      : null;
+
+    return { ...updated, pseudonymised, erasureSummary };
   }
 
   // ==========================================
@@ -826,7 +830,7 @@ export class ConsentGovernanceService {
           code,
           name: item.name,
           description: item.description || null,
-          legalBasis: item.legalBasis || 'TO_BE_SET_BY_CLIENT_COUNSEL',
+          legalBasis: item.legalBasis || 'TO_BE_CONFIGURED_BY_ORG_ADMIN',
           dataCategories: Array.isArray(item.dataCategories) ? item.dataCategories : [],
           retentionDays: item.retentionDays || 365,
           required: Boolean(item.required),

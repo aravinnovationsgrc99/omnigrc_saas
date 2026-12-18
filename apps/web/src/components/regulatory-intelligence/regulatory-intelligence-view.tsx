@@ -1263,7 +1263,7 @@ function Modal({ isOpen, onClose, title, subtitle, children, maxWidth = 640 }: {
             <div style={{ fontSize: 14.5, fontWeight: 700, color: '#1B2430', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>{title}</div>
             {subtitle && <div style={{ fontSize: 11.5, color: '#8493A5', marginTop: 2, textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>{subtitle}</div>}
           </div>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#8493A5', cursor: 'pointer', padding: 6, borderRadius: 6, display: 'flex', flexShrink: 0 }}>
+          <button aria-label="Close modal" onClick={onClose} style={{ background: 'none', border: 'none', color: '#8493A5', cursor: 'pointer', padding: 6, borderRadius: 6, display: 'flex', flexShrink: 0 }}>
             <X size={18} />
           </button>
         </div>

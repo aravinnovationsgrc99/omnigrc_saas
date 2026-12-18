@@ -10,6 +10,7 @@ import {
   Body,
   UseGuards,
   BadRequestException,
+  Req,
   Res,
 } from '@nestjs/common';
 import { Response } from 'express';
@@ -17,12 +18,13 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { RequireCapability } from '../common/decorators/require-capability.decorator';
-import { RequiresActiveLicense } from '../common/decorators/requires-active-license.decorator';
+import { BypassLicenseCheck } from '../common/decorators/requires-active-license.decorator';
 import { Role } from '@omnigrc/shared';
 import { ConsentService } from './consent.service';
 import { ConsentIntegrationsService } from './consent-integrations.service';
 import { ConsentGovernanceService } from './consent-governance.service';
+import { ConsentLicenseGuard } from './consent-license.guard';
+import { LicenseVerificationService } from '../license-verification/license-verification.service';
 import {
   CreatePurposeDto,
   UpdatePurposeDto,
@@ -39,15 +41,24 @@ import {
 } from './dto/consent.dto';
 
 @Controller('consent')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@RequiresActiveLicense()
-@RequireCapability('CONSENT_MANAGEMENT')
+@BypassLicenseCheck()
+@UseGuards(JwtAuthGuard, RolesGuard, ConsentLicenseGuard)
 export class ConsentController {
   constructor(
     private readonly consentService: ConsentService,
     private readonly integrationsService: ConsentIntegrationsService,
     private readonly governanceService: ConsentGovernanceService,
+    private readonly licenseVerificationService: LicenseVerificationService,
   ) {}
+
+  @Get('license-status')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async getConsentLicenseStatus(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.licenseVerificationService.evaluateConsentLicenseAccess(organizationId);
+  }
 
   // ==========================================
   // 1. PURPOSES
@@ -450,11 +461,15 @@ export class ConsentController {
 
   @Get('metrics')
   @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
-  async getMetrics(@CurrentUser('organizationId') organizationId: string) {
+  async getMetrics(@CurrentUser('organizationId') organizationId: string, @Req() req: any) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
     }
-    return this.governanceService.getConsentMetrics(organizationId);
+    const metrics = await this.governanceService.getConsentMetrics(organizationId);
+    const consentLicenseState =
+      req?.consentLicenseState ||
+      (await this.licenseVerificationService.evaluateConsentLicenseAccess(organizationId));
+    return { ...metrics, consentLicenseState };
   }
 
   @Post('controls/:controlId/attach-evidence')

@@ -289,7 +289,9 @@ describe('Dashboard Visual Enhancement & Chart-Type Restoration', () => {
 
       expect(screen.getByText('Entitled Framework Coverage')).toBeInTheDocument();
       expect(screen.getByText(/ISO27001/i)).toBeInTheDocument();
-      expect(screen.getByText('75/93 Covered')).toBeInTheDocument();
+      expect(
+        screen.getByText((_, el) => el?.textContent?.replace(/\s+/g, ' ').trim() === '75 of 93 clauses covered'),
+      ).toBeInTheDocument();
     });
   });
 });

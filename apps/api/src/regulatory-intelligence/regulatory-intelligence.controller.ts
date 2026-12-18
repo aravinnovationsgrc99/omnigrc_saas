@@ -61,6 +61,7 @@ import {
 } from './dto/control-gap.dto';
 import { RegulatoryRemediationService } from './remediation/regulatory-remediation.service';
 import { RegulatoryImpactAnalysisService } from './ai/regulatory-impact-analysis.service';
+import { RequireCapability } from '../common/decorators/require-capability.decorator';
 import {
   TriggerImpactAnalysisDto,
   ReviewImpactAnalysisFindingDto,
@@ -78,6 +79,7 @@ import {
 
 @Controller('regulatory')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@RequireCapability('REGULATORY_INTELLIGENCE')
 export class RegulatoryIntelligenceController {
   constructor(
     private readonly prisma: PrismaService,

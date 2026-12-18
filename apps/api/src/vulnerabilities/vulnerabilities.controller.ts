@@ -29,6 +29,7 @@ export class VulnerabilitiesController {
   constructor(private readonly vulnerabilitiesService: VulnerabilitiesService) {}
 
   @Get()
+  @RequireCapability('VULNERABILITY_MGMT', { allowHistoricalRead: true })
   async findAll(
     @CurrentUser() user: any,
     @Query() query: VulnerabilityQueryDto,
@@ -42,6 +43,7 @@ export class VulnerabilitiesController {
   }
 
   @Get(':id')
+  @RequireCapability('VULNERABILITY_MGMT', { allowHistoricalRead: true })
   async findOne(
     @CurrentUser() user: any,
     @Param('id') id: string,

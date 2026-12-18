@@ -1,7 +1,7 @@
 {
   "code": "finance",
   "name": "Banking & Financial Services Consent Pack",
-  "description": "Draft purposes for retail banking, credit bureau sharing, cross-sell, and analytics. Legal basis must be verified by client counsel.",
+  "description": "Draft purposes and multi-placeholder notices for retail banking, credit bureau sharing, cross-sell, and analytics. Organization administrators must configure placeholders and verify purpose definitions before activation.",
   "purposes": [
     {
       "code": "MARKETING_OUTREACH",
@@ -25,7 +25,7 @@
       "code": "CREDIT_BUREAU_SHARING",
       "name": "Credit Bureau Inquiry & Reporting",
       "description": "Querying and reporting creditworthiness records with licensed credit information companies.",
-      "legalBasis": "TO_BE_SET_BY_CLIENT_COUNSEL",
+      "legalBasis": "TO_BE_CONFIGURED_BY_ORG_ADMIN",
       "dataCategories": ["credit_identifiers", "repayment_history"],
       "retentionDays": 2555,
       "required": false
@@ -46,7 +46,7 @@
       "language": "en",
       "version": 1,
       "purposeCodes": ["MARKETING_OUTREACH", "CROSS_SELL_OFFERS", "CREDIT_BUREAU_SHARING", "PRODUCT_ANALYTICS"],
-      "text": "[INSTITUTION_NAME] requests your specific consent before using your profile for promotional outreach, cross-sell offers, or analytics effective [EFFECTIVE_DATE]. Mandatory regulatory reporting and core account servicing are governed by applicable banking statutes and your account agreement. Reach our DPO at [DPO_EMAIL]."
+      "text": "[INSTITUTION_NAME] (effective [EFFECTIVE_DATE]) Notice Header — Data Collected: [DATA_COLLECTED]. Specific Purposes: [PURPOSES]. How to Withdraw Consent: [HOW_TO_WITHDRAW]. How to Exercise Your Rights (Access, Correction, Erasure): [HOW_TO_EXERCISE_RIGHTS]. How to Complain / Grievance Contact: [HOW_TO_COMPLAIN]."
     }
   ]
 }

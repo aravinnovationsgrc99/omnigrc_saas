@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { ServiceControlModule } from '../service-control/service-control.module';
+import { LicenseVerificationModule } from '../license-verification/license-verification.module';
 import { ComplianceTasksModule } from '../compliance-tasks/compliance-tasks.module';
 import { RisksModule } from '../risks/risks.module';
 import { RegulatoryIntelligenceModule } from '../regulatory-intelligence/regulatory-intelligence.module';
@@ -17,11 +18,13 @@ import {
   ConsentApiKeyGuard,
   ConsentApiKeyTenantInterceptor,
 } from './consent-api-key.guard';
+import { ConsentLicenseGuard } from './consent-license.guard';
 
 @Module({
   imports: [
     AuditLogsModule,
     ServiceControlModule,
+    LicenseVerificationModule,
     ComplianceTasksModule,
     RisksModule,
     RegulatoryIntelligenceModule,
@@ -37,6 +40,7 @@ import {
     ConsentGovernanceService,
     ConsentApiKeyGuard,
     ConsentApiKeyTenantInterceptor,
+    ConsentLicenseGuard,
   ],
   exports: [
     ConsentPrismaService,

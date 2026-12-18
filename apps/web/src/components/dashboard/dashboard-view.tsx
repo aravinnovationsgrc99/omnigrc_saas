@@ -33,9 +33,33 @@ interface DashboardViewProps {
   onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
+const WIDGET_CAPABILITY_MAP: Record<string, string | undefined> = {
+  risk_overview: 'GRC_CORE_RISKS',
+  risk_heatmap: 'GRC_CORE_RISKS',
+  entitled_framework_coverage: 'FRAMEWORK_COVERAGE',
+  open_findings_by_severity: 'BUSINESS_AUDITS',
+  compliance_obligations: 'GRC_CORE_TASKS',
+  audit_readiness: 'BUSINESS_AUDITS',
+  vulnerability_posture: 'VULNERABILITY_MGMT',
+  policy_governance: 'POLICIES_MODULE',
+  vendor_risk: 'VENDOR_RISK',
+  asset_inventory: 'GRC_CORE_ASSETS',
+};
+
 export function DashboardView({ onNavigateToView }: DashboardViewProps) {
-  const { user, hasCapability } = useAuth();
-  const canConsent = hasCapability('CONSENT_MANAGEMENT');
+  const { user, organization, capabilities, hasCapability } = useAuth();
+  const canConsent =
+    hasCapability('CONSENT_MANAGEMENT') ||
+    organization?.consentLicenseState?.state === 'IN_GRACE' ||
+    organization?.consentLicenseState?.state === 'GRACE_EXPIRED';
+  const isConsentStandalone = Boolean(
+    capabilities &&
+      canConsent &&
+      !hasCapability('GRC_CORE_CONTROLS') &&
+      !hasCapability('GRC_CORE_RISKS') &&
+      !hasCapability('FRAMEWORK_LIBRARY') &&
+      !hasCapability('EVIDENCE_VAULT'),
+  );
   const firstName = user?.name?.split(' ')[0] || 'User';
 
   const [metrics, setMetrics] = useState<OverviewMetricsDto | null>(null);
@@ -51,6 +75,12 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
       if (isManualRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
+
+      if (isConsentStandalone) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
 
       const [metricsData, prefData] = await Promise.all([
         apiRequest<OverviewMetricsDto>('/metrics/overview', { timeoutMs: 45000 }),
@@ -105,7 +135,12 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
   };
 
   const visibleWidgets = layout
-    .filter((item) => item.visible)
+    .filter((item) => {
+      if (!item.visible) return false;
+      if (!capabilities) return true;
+      const reqCap = WIDGET_CAPABILITY_MAP[item.id];
+      return !reqCap || hasCapability(reqCap);
+    })
     .sort((a, b) => a.position - b.position);
 
   const renderWidget = (id: string) => {
@@ -149,6 +184,58 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
         <div className="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 border border-slate-200 rounded-full text-xs font-semibold text-slate-700 animate-pulse">
           <RefreshCw size={14} className="animate-spin text-teal-700" /> Loading Executive Metrics...
         </div>
+      </div>
+    );
+  }
+
+  if (isConsentStandalone) {
+    const consentGrace = organization?.consentLicenseState;
+    return (
+      <div
+        data-testid="standalone-consent-dashboard"
+        className="omni-fade-in w-full max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-8 overflow-x-hidden space-y-6"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Consent Dashboard</h1>
+              <span className="px-2.5 py-0.5 bg-teal-50 text-teal-800 border border-teal-200 text-[11px] font-bold rounded-full uppercase tracking-wider">
+                Standalone Mode
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 mt-1">
+              Welcome back, {firstName}. Live consent ledger health, subject preferences, and webhook delivery posture.
+            </p>
+          </div>
+          <button
+            onClick={() => fetchDashboardData(true)}
+            disabled={refreshing}
+            className="px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors flex items-center gap-1.5 shadow-2xs"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin text-teal-700' : 'text-slate-600'} />
+            Refresh
+          </button>
+        </div>
+
+        {(consentGrace?.state === 'IN_GRACE' || consentGrace?.state === 'GRACE_EXPIRED') && (
+          <div
+            data-testid="consent-grace-banner"
+            className={`p-4 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+              consentGrace.state === 'GRACE_EXPIRED'
+                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                : 'bg-amber-50 border-amber-300 text-amber-900'
+            }`}
+          >
+            <AlertCircle size={16} className="shrink-0" />
+            <span>
+              {consentGrace.state === 'IN_GRACE'
+                ? `Consent license grace period active until ${consentGrace.graceEndsAt ? new Date(consentGrace.graceEndsAt).toLocaleDateString() : 'N/A'}: runtime consent capture/check continues, while admin changes and new API keys are blocked (403).`
+                : 'Consent license grace period has expired: runtime consent check/capture returns 503 SERVICE_UNAVAILABLE and admin writes are disabled.'}
+            </span>
+          </div>
+        )}
+
+        <ConsentHealthWidget onNavigateToView={onNavigateToView} />
       </div>
     );
   }

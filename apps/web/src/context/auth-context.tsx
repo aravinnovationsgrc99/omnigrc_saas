@@ -19,9 +19,18 @@ import {
   API_BASE_URL,
 } from '@/lib/api-client';
 
+export interface ConsentLicenseStateDto {
+  state: 'ACTIVE' | 'IN_GRACE' | 'GRACE_EXPIRED' | 'UNLICENSED';
+  graceDays: number;
+  lapsedAt: string | null;
+  graceEndsAt: string | null;
+  reason: string;
+}
+
 interface ExtendedOrganizationDto extends OrganizationDto {
   licenseState?: string;
   isReadOnly?: boolean;
+  consentLicenseState?: ConsentLicenseStateDto;
 }
 
 export type CapabilityStatus = 'loading' | 'available' | 'error';

@@ -35,6 +35,7 @@ export class DocumentIntelligenceController {
   }
 
   @Get('evidence/:id/analyses')
+  @RequireCapability('AI_DOC_INTELLIGENCE', { allowHistoricalRead: true })
   async getEvidenceAnalyses(
     @CurrentUser() user: ResourceAuthContext,
     @Param('id') evidenceId: string,
@@ -43,6 +44,7 @@ export class DocumentIntelligenceController {
   }
 
   @Get('analyses/:id')
+  @RequireCapability('AI_DOC_INTELLIGENCE', { allowHistoricalRead: true })
   async getAnalysisById(
     @CurrentUser() user: ResourceAuthContext,
     @Param('id') analysisId: string,

@@ -101,10 +101,13 @@ async function main() {
       )) as Array<{ privilege_type: string }>;
       const privs = privRows.map((p) => p.privilege_type);
       const consentRole = roleRows.find((r) => r.rolname === 'omnigrc_consent_app');
+      const hex64 = /^[0-9a-fA-F]{64}$/;
+      const hmacKeyValid = Boolean(process.env.CONSENT_HMAC_KEY && hex64.test(process.env.CONSENT_HMAC_KEY));
       const encKeyValid = Boolean(
         process.env.CONSENT_SECRET_ENC_KEY &&
-        process.env.CONSENT_SECRET_ENC_KEY.length >= 16 &&
-        process.env.CONSENT_SECRET_ENC_KEY !== process.env.CONSENT_HMAC_KEY,
+        hex64.test(process.env.CONSENT_SECRET_ENC_KEY) &&
+        hmacKeyValid &&
+        process.env.CONSENT_SECRET_ENC_KEY.toLowerCase() !== process.env.CONSENT_HMAC_KEY!.toLowerCase(),
       );
       const roleSafe =
         Boolean(consentRole) &&
@@ -115,7 +118,8 @@ async function main() {
         privs.includes('SELECT') &&
         !privs.includes('UPDATE') &&
         !privs.includes('DELETE') &&
-        encKeyValid;
+        encKeyValid &&
+        hmacKeyValid;
       const cur = currentRows[0];
       const runtimeRestricted = cur ? !cur.rolsuper && !cur.rolbypassrls : false;
       allOk =

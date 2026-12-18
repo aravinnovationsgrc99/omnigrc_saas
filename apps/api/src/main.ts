@@ -4,7 +4,10 @@ import { AppModule } from './app.module';
 import helmet from 'helmet';
 import { getRequiredSecret } from '@omnigrc/shared';
 import { assertFrameworkOperatorSecretsConfigured } from './frameworks/guards/platform-operator.guard';
-import { getRequiredConsentSecretEncKey } from './consent/consent-crypto.util';
+import {
+  getRequiredConsentHmacKey,
+  getRequiredConsentSecretEncKey,
+} from './consent/consent-crypto.util';
 
 const logger = new Logger('DataPlaneBootstrap');
 
@@ -76,6 +79,7 @@ async function bootstrap() {
   getRequiredSecret('JWT_SECRET');
   getRequiredSecret('JWT_REFRESH_SECRET');
   getRequiredSecret('CONTROL_PLANE_PROVISIONING_SECRET', 'CONTROL_PLANE_M2M_SECRET');
+  getRequiredConsentHmacKey();
   getRequiredConsentSecretEncKey();
 
   const port = process.env.PORT || 3001;

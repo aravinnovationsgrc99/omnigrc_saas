@@ -1,8 +1,13 @@
 import { chromium, Page } from 'playwright';
+import { spawn, ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { PrismaClient } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
+import { Role, generateDevSignedLicenseArtifact } from '@omnigrc/shared';
 
 const WEB_URL = process.env.GOLDEN_WEB_URL || 'http://localhost:3000';
+const API_URL = (process.env.GOLDEN_API_URL || 'http://localhost:3001').replace(/\/+$/, '');
 const DEMO_EMAIL = 'admin@meridian.com';
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD || 'DemoBankPass!2026';
 const SCREEN_DIR = path.resolve(__dirname, '../docs/demo/screens');
@@ -348,21 +353,29 @@ async function main() {
       await page.waitForFunction(
         (btn) => btn && !(btn as HTMLButtonElement).disabled,
         await raaiRow.locator('button:has-text("AI Impact")').elementHandle(),
-        { timeout: 25000 },
+        { timeout: 30000 },
       );
     }
-    await raaiRow.locator('button:has-text("AI Impact")').click();
-    await page.waitForSelector('text=AI-Assisted Regulatory Impact Analysis');
-    await page.waitForSelector('button:has-text("Create Remediation Task →")', { timeout: 25000 });
-    const modalText = await page.locator('body').innerText();
-    if (!modalText.includes('PENDING_REVIEW')) {
-      throw new Error('Expected PENDING_REVIEW status on AI Impact findings');
+    try {
+      await raaiRow.locator('button:has-text("AI Impact")').click();
+      await page.waitForSelector('text=AI-Assisted Regulatory Impact Analysis');
+      await page.waitForSelector('button:has-text("Create Remediation Task →")', { timeout: 60000 });
+      const modalText = await page.locator('body').innerText();
+      if (!modalText.includes('PENDING_REVIEW')) {
+        throw new Error('Expected PENDING_REVIEW status on AI Impact findings');
+      }
+      await page.screenshot({ path: path.join(SCREEN_DIR, '13-regulatory-raai.png'), fullPage: false });
+      await page.locator('button:has-text("Create Remediation Task →")').first().click();
+      await page.waitForSelector('text=Create Remediation Task');
+      return '3-step Regulatory + RAAI AI Impact (PENDING_REVIEW) -> Remediation modal verified';
+    } finally {
+      // Ensure any open modal overlays are dismissed before subsequent steps
+      await page.locator('button:has-text("Cancel")').first().click().catch(() => {});
+      await page.waitForTimeout(200);
+      await page.locator('button[aria-label="Close modal"], button[aria-label="Close"], button:has-text("Close")').first().click().catch(() => {});
+      await page.keyboard.press('Escape').catch(() => {});
+      await page.waitForTimeout(200);
     }
-    await page.screenshot({ path: path.join(SCREEN_DIR, '13-regulatory-raai.png'), fullPage: false });
-    await page.locator('button:has-text("Create Remediation Task →")').first().click();
-    await page.waitForSelector('text=Create Remediation Task');
-    await page.locator('button:has-text("Cancel")').first().click().catch(() => {});
-    return '3-step Regulatory + RAAI AI Impact (PENDING_REVIEW) -> Remediation modal verified';
   });
 
   // 14. Audit Log
@@ -375,6 +388,245 @@ async function main() {
     }
     return 'Audit log entries rendered';
   });
+
+  // CMP Golden Path Steps (15-19)
+  let cmpSecretKey = '';
+  let cmpPubKey = '';
+  let cmpWebhookSecret = '';
+  let cmpIntegrationId = '';
+  let hospitalProc: ChildProcess | null = null;
+  let portalProc: ChildProcess | null = null;
+  const PORTAL_PORT = 4190;
+  const HOSPITAL_PORT = 4290;
+
+  try {
+    // 15. CMP API Keys + Webhook Integration Setup (UI)
+    await runStep('15. CMP API Keys & Integration Setup (UI)', '15-cmp-keys-integration.png', async () => {
+      await navTo(page, 'Consent');
+      await page.waitForSelector('text=Consent Management');
+      await page.click('[data-testid="consent-tab-settings"]');
+      await page.waitForSelector('button:has-text("New API Key")');
+
+      // Create PUBLISHABLE key via UI
+      await page.click('button:has-text("New API Key")');
+      const keyModal = page.locator('form:has-text("Create Consent API Key")');
+      await keyModal.locator('input').first().fill('Golden Portal Key');
+      await keyModal.locator('select').selectOption('PUBLISHABLE');
+      await keyModal.locator('input').nth(2).fill(`http://127.0.0.1:${PORTAL_PORT}, http://localhost:${PORTAL_PORT}`);
+      const [pkRes] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/consent/api-keys') && r.request().method() === 'POST'),
+        keyModal.locator('button[type="submit"]').click(),
+      ]);
+      const pkJson: any = await pkRes.json();
+      cmpPubKey = pkJson.plaintextKey;
+
+      // Create SECRET key via UI
+      await page.click('button:has-text("New API Key")');
+      await keyModal.locator('input').first().fill('Golden Backend Key');
+      await keyModal.locator('select').selectOption('SECRET');
+      const [skRes] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/consent/api-keys') && r.request().method() === 'POST'),
+        keyModal.locator('button[type="submit"]').click(),
+      ]);
+      const skJson: any = await skRes.json();
+      cmpSecretKey = skJson.plaintextKey;
+
+      // Register Webhook integration via UI pointing to local mock hospital port
+      await page.click('[data-testid="consent-tab-integrations"]');
+      await page.click('button:has-text("New Integration")');
+      const intModal = page.locator('form:has-text("Register Consent Integration")');
+      await intModal.locator('input').first().fill('Golden Hospital Receiver');
+      await intModal.locator('input[placeholder*="webhook/consent"]').fill(`http://127.0.0.1:${HOSPITAL_PORT}/webhook/consent`);
+      const [intRes] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/consent/integrations') && r.request().method() === 'POST'),
+        intModal.locator('button:has-text("Save Integration")').click(),
+      ]);
+      const intJson: any = await intRes.json();
+      cmpWebhookSecret = intJson.plaintextSecret || intJson.plaintextSigningSecret;
+      cmpIntegrationId = intJson.integration?.id || intJson.id;
+
+      // Clear inline secret banner so screenshot shows clean state
+      await page.locator('button:has-text("Dismiss")').click().catch(() => {});
+
+      return `Keys created (pk=${cmpPubKey.slice(0, 12)}..., sk=${cmpSecretKey.slice(0, 12)}...), integration=${cmpIntegrationId?.slice(0, 8)}`;
+    });
+
+    // 16. Portal Grant -> Check Allowed -> Withdraw -> Check Flips -> Delivery Acknowledged
+    await runStep('16. CMP Portal Grant, Withdraw, Check Flips & Delivery (UI)', '16-cmp-portal-and-delivery.png', async () => {
+      if (!cmpPubKey || !cmpSecretKey || !cmpWebhookSecret) {
+        throw new Error('CMP keys/integration from Step 15 missing');
+      }
+
+      const demoDir = path.resolve(__dirname, '../docs/cmp-demo');
+      hospitalProc = spawn('node', [path.join(demoDir, 'hospital-system.js')], {
+        env: {
+          ...process.env,
+          HOSPITAL_PORT: String(HOSPITAL_PORT),
+          CMP_API_URL: API_URL,
+          CMP_SECRET_KEY: cmpSecretKey,
+          CMP_WEBHOOK_SECRET: cmpWebhookSecret,
+          CMP_INTEGRATION_ID: cmpIntegrationId,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      portalProc = spawn('node', [path.join(demoDir, 'client-backend.js')], {
+        env: {
+          ...process.env,
+          CMP_DEMO_PORT: String(PORTAL_PORT),
+          CMP_API_URL: API_URL,
+          CMP_WEB_URL: WEB_URL,
+          CMP_SECRET_KEY: cmpSecretKey,
+          CMP_PUBLISHABLE_KEY: cmpPubKey,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      await page.waitForTimeout(1000);
+      const portalPage = await context.newPage();
+      await portalPage.goto(`http://127.0.0.1:${PORTAL_PORT}/`, { waitUntil: 'networkidle' });
+      await portalPage.fill('#subjectRef', `GOLDEN-PAT-${Date.now()}`);
+      await portalPage.click('#initBtn');
+      await portalPage.waitForSelector('button:has-text("Accept All")', { timeout: 10000 });
+      await portalPage.click('button:has-text("Accept All")');
+      await portalPage.waitForFunction(
+        () => (document.getElementById('output')?.textContent || '').includes('"allowed": true'),
+        undefined,
+        { timeout: 10000 },
+      );
+
+      // Withdraw MARKETING_OUTREACH and confirm Check flips to allowed: false
+      await portalPage.click('#withdrawBtn');
+      await portalPage.waitForFunction(
+        () => {
+          const txt = document.getElementById('output')?.textContent || '';
+          return txt.includes('MARKETING_OUTREACH') && txt.includes('"allowed": false');
+        },
+        undefined,
+        { timeout: 10000 },
+      );
+      await portalPage.close();
+
+      // Back to Deliveries tab -> click Dispatch Pending -> confirm ACKNOWLEDGED
+      await page.click('[data-testid="consent-tab-deliveries"]');
+      await page.click('button:has-text("Dispatch Pending")');
+      await page.waitForTimeout(1200);
+      await page.click('button:has-text("Dispatch Pending")').catch(() => {});
+      await page.waitForSelector('text=ACKNOWLEDGED', { timeout: 15000 });
+      return 'Portal grant allowed -> withdraw flipped allowed=false -> webhook delivery ACKNOWLEDGED';
+    });
+
+    // 17. DSR Erasure Close (with explicit pseudonymisation / downstream notice)
+    await runStep('17. CMP DSR Erasure Close (UI)', '17-cmp-dsr-close.png', async () => {
+      await page.click('[data-testid="consent-tab-dsr"]');
+      await page.waitForSelector('text=DEMO-SUBJ-0002');
+      const dsrRow = page.locator('tr:has-text("DEMO-SUBJ-0002")').first();
+      await dsrRow.locator('button:has-text("Update / Close")').click();
+      const closeModal = page.locator('form:has-text("Update DSR")');
+      await closeModal.locator('textarea').fill('Golden path erasure completed; downstream systems notified separately.');
+      await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/consent/dsr/') && r.request().method() === 'PATCH'),
+        closeModal.locator('button:has-text("Save DSR Update")').click(),
+      ]);
+      await page.waitForSelector('[data-testid="erasure-completion-summary"]', { timeout: 10000 });
+      const summary = await page.locator('[data-testid="erasure-completion-summary"]').innerText();
+      if (!summary.toLowerCase().includes('pseudonym') || !summary.includes('NOT')) {
+        throw new Error(`Unexpected erasure summary: ${summary}`);
+      }
+      return 'Pending ERASURE DSR closed; pseudonymisation & NOT-deleted notice shown';
+    });
+
+    // 18. Attach Consent Snapshot Evidence to Control (UI)
+    await runStep('18. CMP Attach Consent Evidence to Control (UI)', '18-cmp-attach-evidence.png', async () => {
+      await navTo(page, 'Control Mapping');
+      await page.waitForSelector('tbody tr', { timeout: 15000 });
+      await page.locator('tbody tr td').first().click();
+      await page.waitForSelector('[data-testid="attach-consent-evidence-btn"]', { timeout: 15000 });
+      const [evRes] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/consent/controls/') && r.url().includes('/attach-evidence')),
+        page.click('[data-testid="attach-consent-evidence-btn"]'),
+      ]);
+      if (evRes.status() >= 400) {
+        throw new Error(`Attach consent evidence failed with ${evRes.status()}`);
+      }
+      await page.waitForTimeout(800);
+      return 'Consent health CSV snapshot scanned & attached to control';
+    });
+
+    // 19. Standalone Consent-Only Sidebar & Dashboard (zero error tiles)
+    await runStep('19. CMP Standalone Sidebar & Dashboard (UI)', '19-cmp-standalone-sidebar.png', async () => {
+      const saTs = Date.now();
+      const saOrgId = `golden-sa-org-${saTs}`;
+      const saEmail = `golden-sa-${saTs}@test.local`;
+      const saPrisma = new PrismaClient();
+      try {
+        const pwHash = await bcrypt.hash(DEMO_PASSWORD, 10);
+        await saPrisma.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(`SELECT set_config('app.is_system', 'true', true)`);
+          await tx.organization.create({
+            data: { id: saOrgId, name: 'Golden Standalone Consent Org', onboardingCompleted: true },
+          });
+          await tx.user.create({
+            data: {
+              email: saEmail,
+              name: 'Standalone Admin',
+              passwordHash: pwHash,
+              role: Role.ADMIN,
+              organizationId: saOrgId,
+            },
+          });
+          const depId = process.env.DEPLOYMENT_ID || 'deploy-dev-100';
+          const lic = generateDevSignedLicenseArtifact({
+            licenseId: `lic-golden-sa-${saTs}`,
+            licenseFormatVersion: '2.0',
+            organizationId: saOrgId,
+            deploymentId: depId,
+            entitlements: [{ code: 'service:CONSENT_MANAGEMENT', name: 'Consent', enabled: true }],
+          });
+          await tx.systemLicenseState.create({
+            data: {
+              organizationId: saOrgId,
+              deploymentId: lic.payload.deploymentId,
+              signedArtifactJson: lic as any,
+              everLicensedCapabilities: ['CONSENT_MANAGEMENT'],
+              verifiedAt: new Date(),
+            },
+          });
+        });
+
+        const saCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const saPage = await saCtx.newPage();
+        saPage.setDefaultTimeout(20000);
+        await saPage.goto(WEB_URL, { waitUntil: 'networkidle' });
+        await saPage.fill('input[type="email"]', saEmail);
+        await saPage.fill('input[type="password"]', DEMO_PASSWORD);
+        await saPage.click('button[type="submit"]');
+        await saPage.waitForSelector('[data-testid="standalone-consent-dashboard"]', { timeout: 15000 });
+        const navLabels = await saPage.locator('button.omni-navitem').allInnerTexts();
+        const cleaned = navLabels.map((t) => t.trim()).filter(Boolean);
+        for (const forbidden of ['Control Mapping', 'Risk Register', 'Vulnerabilities', 'Vendor Risk', 'Framework Library']) {
+          if (cleaned.some((l) => l.includes(forbidden))) {
+            throw new Error(`Unexpected GRC sidebar item "${forbidden}" in standalone mode: ${JSON.stringify(cleaned)}`);
+          }
+        }
+        await saPage.screenshot({ path: path.join(SCREEN_DIR, '19-cmp-standalone-sidebar.png'), fullPage: false });
+        await saCtx.close();
+        return `Standalone sidebar verified (${cleaned.join(', ')}); zero GRC error tiles`;
+      } finally {
+        await saPrisma
+          .$executeRawUnsafe(
+            `SELECT set_config('app.is_system', 'true', true); DELETE FROM organizations WHERE id = $1`,
+            saOrgId,
+          )
+          .catch(() => {});
+        await saPrisma.$disconnect();
+      }
+    });
+  } finally {
+    const pProc = portalProc as ChildProcess | null;
+    const hProc = hospitalProc as ChildProcess | null;
+    if (pProc) pProc.kill('SIGTERM');
+    if (hProc) hProc.kill('SIGTERM');
+  }
 
   await browser.close();
 

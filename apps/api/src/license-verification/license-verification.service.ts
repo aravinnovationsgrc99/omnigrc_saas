@@ -19,6 +19,71 @@ import { FrameworkEntitlementsService } from '../frameworks/framework-entitlemen
 
 const DEFAULT_KEY_ID = 'arav-license-v1-2026';
 
+export const LEGACY_1_0_GRANDFATHERED_CAPABILITIES = [
+  'GRC_CORE_ASSETS',
+  'GRC_CORE_RISKS',
+  'GRC_CORE_CONTROLS',
+  'GRC_CORE_TASKS',
+  'POLICIES_MODULE',
+  'EVIDENCE_VAULT',
+  'APPROVAL_ENGINE',
+  'REPORTING_MODULE',
+  'NOTIFICATIONS_EMAIL',
+] as const;
+
+export interface ConsentLicenseAccessEvaluation {
+  state: 'ACTIVE' | 'IN_GRACE' | 'GRACE_EXPIRED' | 'UNLICENSED';
+  graceDays: number;
+  lapsedAt: string | null;
+  graceEndsAt: string | null;
+  reason: string;
+}
+
+export function getConsentLicenseGraceDays(): number {
+  const raw = process.env.CONSENT_LICENSE_GRACE_DAYS;
+  if (raw === undefined || raw === null || raw.trim() === '') return 30;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (Number.isNaN(parsed) || parsed < 0) return 30;
+  return parsed;
+}
+
+function extractEnabledCapabilitiesFromPayload(payload: SignedLicensePayload): string[] {
+  const entitlements = Array.isArray(payload?.entitlements) ? payload.entitlements : [];
+  const enabled = new Set<string>();
+  const explicitlyDisabled = new Set<string>();
+
+  for (const e of entitlements) {
+    if (typeof e?.code === 'string' && e.code.startsWith('service:')) {
+      const code = e.code.slice('service:'.length);
+      if (e.enabled === false) {
+        explicitlyDisabled.add(code);
+      } else {
+        enabled.add(code);
+      }
+    }
+  }
+
+  const version = String((payload as any)?.licenseFormatVersion || '1.0');
+  const isV2 = version === '2.0' || version === 'v2' || Number(version) >= 2;
+  const licStatus = evaluateLicenseStatus(payload, new Date()).state;
+  if (licStatus === 'VALID' || licStatus === 'EXPIRED') {
+    if (!isV2) {
+      for (const legacyCode of LEGACY_1_0_GRANDFATHERED_CAPABILITIES) {
+        if (!explicitlyDisabled.has(legacyCode)) {
+          enabled.add(legacyCode);
+        }
+      }
+    } else if (!explicitlyDisabled.has('GRC_CORE_ASSETS')) {
+      const isConsentOnly = enabled.size === 1 && enabled.has('CONSENT_MANAGEMENT');
+      if (!isConsentOnly) {
+        enabled.add('GRC_CORE_ASSETS');
+      }
+    }
+  }
+
+  return Array.from(enabled);
+}
+
 @Injectable()
 export class LicenseVerificationService {
   private readonly logger = new Logger(LicenseVerificationService.name);
@@ -160,18 +225,39 @@ export class LicenseVerificationService {
       where: { organizationId },
     });
 
-    if (existingRecord && existingRecord.signedArtifactJson) {
-      const existingArtifact = existingRecord.signedArtifactJson as unknown as SignedLicenseArtifact;
-      const existingSeq = existingArtifact.payload?.sequence ?? 0;
-      const incomingSeq = payload.sequence ?? 0;
+    const incomingCaps = extractEnabledCapabilitiesFromPayload(payload);
+    const prevCaps = existingRecord?.everLicensedCapabilities ?? [];
+    const mergedEverLicensed = Array.from(new Set([...prevCaps, ...incomingCaps]));
+    const consentClaim = (payload.entitlements || []).find((e) => e.code === 'service:CONSENT_MANAGEMENT');
+    const consentEnabled = consentClaim ? consentClaim.enabled !== false : false;
+    const licState = evaluateLicenseStatus(payload, new Date()).state;
+    let nextConsentLapsedAt: Date | null = existingRecord?.consentLapsedAt ?? null;
+    if (consentEnabled && licState === 'VALID') {
+      nextConsentLapsedAt = null;
+    } else if (mergedEverLicensed.includes('CONSENT_MANAGEMENT')) {
+      if (licState === 'EXPIRED' && payload.expiresAt) {
+        const expDate = new Date(payload.expiresAt);
+        nextConsentLapsedAt =
+          nextConsentLapsedAt && nextConsentLapsedAt < expDate ? nextConsentLapsedAt : expDate;
+      } else {
+        nextConsentLapsedAt = nextConsentLapsedAt ?? new Date();
+      }
+    }
 
-      if (incomingSeq > 0 && existingSeq > 0 && incomingSeq <= existingSeq) {
-        this.logger.warn(
-          `Rejected stale signed license artifact (Incoming Seq ${incomingSeq} <= Current Seq ${existingSeq}) for Org "${organizationId}"`,
-        );
-        throw new ConflictException(
-          `Stale license artifact rejected: incoming sequence (${incomingSeq}) is older or equal to current projected sequence (${existingSeq}).`,
-        );
+    if (existingRecord) {
+      if (existingRecord.signedArtifactJson) {
+        const existingArtifact = existingRecord.signedArtifactJson as unknown as SignedLicenseArtifact;
+        const existingSeq = existingArtifact.payload?.sequence ?? 0;
+        const incomingSeq = payload.sequence ?? 0;
+
+        if (incomingSeq > 0 && existingSeq > 0 && incomingSeq <= existingSeq) {
+          this.logger.warn(
+            `Rejected stale signed license artifact (Incoming Seq ${incomingSeq} <= Current Seq ${existingSeq}) for Org "${organizationId}"`,
+          );
+          throw new ConflictException(
+            `Stale license artifact rejected: incoming sequence (${incomingSeq}) is older or equal to current projected sequence (${existingSeq}).`,
+          );
+        }
       }
 
       await this.prisma.systemLicenseState.update({
@@ -180,6 +266,8 @@ export class LicenseVerificationService {
           organizationId,
           deploymentId: payload.deploymentId,
           signedArtifactJson: artifact as any,
+          everLicensedCapabilities: mergedEverLicensed,
+          consentLapsedAt: nextConsentLapsedAt,
           verifiedAt: new Date(),
         },
       });
@@ -189,6 +277,8 @@ export class LicenseVerificationService {
           organizationId,
           deploymentId: payload.deploymentId,
           signedArtifactJson: artifact as any,
+          everLicensedCapabilities: mergedEverLicensed,
+          consentLapsedAt: nextConsentLapsedAt,
           verifiedAt: new Date(),
         },
       });
@@ -337,5 +427,160 @@ export class LicenseVerificationService {
     }
     const entitlement = artifact.payload.entitlements.find((e) => e.code === entitlementCode);
     return entitlement ? entitlement.enabled === true : false;
+  }
+
+  /**
+   * Evaluates Consent Management license & grace period status (CONSENT_LICENSE_GRACE_DAYS, default 30).
+   */
+  public async evaluateConsentLicenseAccess(
+    organizationId: string,
+    now: Date = new Date(),
+  ): Promise<ConsentLicenseAccessEvaluation> {
+    const graceDays = getConsentLicenseGraceDays();
+    if (!organizationId) {
+      return {
+        state: 'UNLICENSED',
+        graceDays,
+        lapsedAt: null,
+        graceEndsAt: null,
+        reason: 'Organization ID missing',
+      };
+    }
+
+    const devNoEnforcement =
+      (process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development' || !process.env.NODE_ENV) &&
+      process.env.ENFORCE_LICENSE_IN_TEST !== 'true' &&
+      process.env.ENFORCE_LICENSE_IN_DEV !== 'true';
+
+    let record = await this.prisma.systemLicenseState.findUnique({
+      where: { organizationId },
+    });
+    if (!record) {
+      record = await this.prisma.systemLicenseState.findUnique({
+        where: { id: 'current' },
+      });
+    }
+
+    if (!record || !record.signedArtifactJson) {
+      if (devNoEnforcement) {
+        const deployment = await this.prisma.deployment.findFirst({ where: { organizationId } });
+        if (!deployment) {
+          return {
+            state: 'ACTIVE',
+            graceDays,
+            lapsedAt: null,
+            graceEndsAt: null,
+            reason: 'Development/Test environment unactivated fallback',
+          };
+        }
+      }
+      return {
+        state: 'UNLICENSED',
+        graceDays,
+        lapsedAt: null,
+        graceEndsAt: null,
+        reason: `No verified license record found for organization "${organizationId}".`,
+      };
+    }
+
+    const artifact = record.signedArtifactJson as unknown as SignedLicenseArtifact;
+    const payload = artifact?.payload;
+    if (payload?.organizationId && payload.organizationId !== organizationId) {
+      if (devNoEnforcement) {
+        const deployment = await this.prisma.deployment.findFirst({ where: { organizationId } });
+        if (!deployment) {
+          return {
+            state: 'ACTIVE',
+            graceDays,
+            lapsedAt: null,
+            graceEndsAt: null,
+            reason: 'Development/Test environment unactivated fallback',
+          };
+        }
+      }
+      return {
+        state: 'UNLICENSED',
+        graceDays,
+        lapsedAt: null,
+        graceEndsAt: null,
+        reason: 'Cross-tenant license identity mismatch.',
+      };
+    }
+
+    const entitlements = Array.isArray(payload?.entitlements) ? payload.entitlements : [];
+    const consentClaim = entitlements.find((e: any) => e?.code === 'service:CONSENT_MANAGEMENT');
+    const hasConsentEnabled = consentClaim ? consentClaim.enabled !== false : false;
+    const everHadConsent =
+      (Array.isArray(record.everLicensedCapabilities) &&
+        record.everLicensedCapabilities.includes('CONSENT_MANAGEMENT')) ||
+      Boolean(record.consentLapsedAt);
+
+    if (!hasConsentEnabled && !everHadConsent) {
+      return {
+        state: 'UNLICENSED',
+        graceDays,
+        lapsedAt: null,
+        graceEndsAt: null,
+        reason: 'CONSENT_MANAGEMENT has never been licensed for this organization.',
+      };
+    }
+
+    const licEval = evaluateLicenseStatus(payload, now);
+    const orgOverride = await this.prisma.organizationServiceOverrideProjection.findUnique({
+      where: {
+        organizationId_capabilityCode: {
+          organizationId,
+          capabilityCode: 'CONSENT_MANAGEMENT',
+        },
+      },
+    });
+    const overrideDisabled = Boolean(
+      orgOverride &&
+        (orgOverride.overrideState === 'DISABLED' || orgOverride.overrideState === 'COMMERCIAL_DISABLED'),
+    );
+
+    if (hasConsentEnabled && licEval.state === 'VALID' && !overrideDisabled) {
+      return {
+        state: 'ACTIVE',
+        graceDays,
+        lapsedAt: null,
+        graceEndsAt: null,
+        reason: 'CONSENT_MANAGEMENT license is active.',
+      };
+    }
+
+    let lapsedAt: Date;
+    if (licEval.state === 'EXPIRED' && payload?.expiresAt) {
+      const exp = new Date(payload.expiresAt);
+      lapsedAt = record.consentLapsedAt && record.consentLapsedAt < exp ? record.consentLapsedAt : exp;
+    } else {
+      const payloadRevokedAt = (payload as any)?.revokedAt ? new Date((payload as any).revokedAt) : null;
+      lapsedAt =
+        record.consentLapsedAt ||
+        payloadRevokedAt ||
+        orgOverride?.updatedAt ||
+        record.updatedAt ||
+        record.verifiedAt ||
+        now;
+    }
+
+    const graceEndsAt = new Date(lapsedAt.getTime() + graceDays * 24 * 60 * 60 * 1000);
+    if (graceDays > 0 && now.getTime() <= graceEndsAt.getTime()) {
+      return {
+        state: 'IN_GRACE',
+        graceDays,
+        lapsedAt: lapsedAt.toISOString(),
+        graceEndsAt: graceEndsAt.toISOString(),
+        reason: `CONSENT_MANAGEMENT license lapsed; grace period active until ${graceEndsAt.toISOString()}.`,
+      };
+    }
+
+    return {
+      state: 'GRACE_EXPIRED',
+      graceDays,
+      lapsedAt: lapsedAt.toISOString(),
+      graceEndsAt: graceEndsAt.toISOString(),
+      reason: `CONSENT_MANAGEMENT grace period (${graceDays} days) expired on ${graceEndsAt.toISOString()}.`,
+    };
   }
 }

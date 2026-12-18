@@ -146,9 +146,18 @@ export class EffectiveServiceStateResolver {
             }
           } else {
             // Omitted capability claim in signed artifact
-            if (capabilityCode === 'GRC_CORE_ASSETS') {
-              // Base module is always allowed under valid commercial license
-            } else if (version === '2.0' || version === 'v2' || Number(version) >= 2) {
+            const isV2 = version === '2.0' || version === 'v2' || Number(version) >= 2;
+            const enabledServices = entitlements.filter(
+              (e: any) => typeof e?.code === 'string' && e.code.startsWith('service:') && e.enabled !== false,
+            );
+            const isConsentOnlyV2 =
+              isV2 &&
+              enabledServices.length === 1 &&
+              enabledServices[0].code === 'service:CONSENT_MANAGEMENT';
+
+            if (capabilityCode === 'GRC_CORE_ASSETS' && !isConsentOnlyV2) {
+              // Base module is always allowed under valid non-standalone commercial license
+            } else if (isV2) {
               // Version 2.0+ Artifact: Granular entitlement model requires explicit capability claim
               return {
                 capabilityCode,
@@ -266,6 +275,62 @@ export class EffectiveServiceStateResolver {
         source: 'FAIL_SAFE_ERROR',
       };
     }
+  }
+
+  /**
+   * Returns true ONLY if the capability was historically licensed for this organization
+   * before later being revoked/disabled (never-licensed capabilities return false -> 403).
+   */
+  async hasHistoricalCapabilityAccess(organizationId: string, capabilityCode: string): Promise<boolean> {
+    if (!organizationId || !capabilityCode || !KNOWN_CAPABILITY_CODES.has(capabilityCode)) {
+      return false;
+    }
+
+    const orgControlProj = await this.prisma.organizationControlStateProjection.findUnique({
+      where: { organizationId },
+    });
+    if (orgControlProj && (orgControlProj.state === 'DISABLED' || orgControlProj.state === 'DECOMMISSIONED')) {
+      return false;
+    }
+
+    const sysLicense = await this.prisma.systemLicenseState.findFirst({
+      where: { OR: [{ organizationId }, { id: 'current' }] },
+    });
+    if (!sysLicense) {
+      return false;
+    }
+
+    const everLicensed: string[] = Array.isArray((sysLicense as any).everLicensedCapabilities)
+      ? (sysLicense as any).everLicensedCapabilities
+      : [];
+    if (everLicensed.includes(capabilityCode)) {
+      return true;
+    }
+
+    // Legacy v1.0 artifacts that explicitly disabled a grandfathered capability (revocation without backfill)
+    const artifact = sysLicense.signedArtifactJson as any;
+    const version = artifact?.payload?.licenseFormatVersion || artifact?.formatVersion || '1.0';
+    const isV2 = version === '2.0' || version === 'v2' || Number(version) >= 2;
+    if (!isV2) {
+      const legacyGrandfathered = new Set([
+        'GRC_CORE_ASSETS',
+        'GRC_CORE_RISKS',
+        'GRC_CORE_CONTROLS',
+        'GRC_CORE_TASKS',
+        'POLICIES_MODULE',
+        'EVIDENCE_VAULT',
+        'APPROVAL_ENGINE',
+        'REPORTING_MODULE',
+        'NOTIFICATIONS_EMAIL',
+      ]);
+      const entitlements: any[] = artifact?.payload?.entitlements || [];
+      const explicitEntry = entitlements.find((e: any) => e.code === `service:${capabilityCode}`);
+      if (legacyGrandfathered.has(capabilityCode) || (explicitEntry && explicitEntry.enabled === false)) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**

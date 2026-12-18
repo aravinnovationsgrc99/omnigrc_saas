@@ -14,8 +14,8 @@ RUN npm ci
 COPY packages/shared ./packages/shared
 COPY apps/web ./apps/web
 
-# Set relative same-origin API URL at build time so Web image is immutable across customer domains
-ENV NEXT_PUBLIC_API_URL=""
+# Proxy browser API calls via Next.js /api rewrite (INTERNAL_API_URL) so Web works both behind nginx and standalone
+ENV NEXT_PUBLIC_API_URL="/api"
 
 # Build shared package and Next.js standalone web application
 RUN npm run build --workspace=packages/shared

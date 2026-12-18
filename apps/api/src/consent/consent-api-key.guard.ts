@@ -14,8 +14,10 @@ import { Reflector } from '@nestjs/core';
 import { Observable } from 'rxjs';
 import { ConsentPrismaService } from './consent-prisma.service';
 import { hashApiKey } from './consent-crypto.util';
-import { EffectiveServiceStateResolver } from '../service-control/effective-service-state-resolver.service';
+import { LicenseVerificationService } from '../license-verification/license-verification.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { TenantContext } from '../tenant/tenant.context';
+import { assertRuntimeConsentLicenseAllowed } from './consent-license.guard';
 
 export const CONSENT_KEY_TYPE_METADATA = 'consent_required_key_type';
 export const RequireConsentKeyType = (type: 'PUBLISHABLE' | 'SECRET' | 'ANY') =>
@@ -36,7 +38,8 @@ export class ConsentApiKeyGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly consentPrisma: ConsentPrismaService,
-    private readonly effectiveResolver: EffectiveServiceStateResolver,
+    private readonly licenseVerificationService: LicenseVerificationService,
+    private readonly mainPrisma: PrismaService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -67,25 +70,12 @@ export class ConsentApiKeyGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or revoked Consent API key.');
     }
 
-    // 1. Check license/capability state for resolved organization (with explicit TenantContext for RLS/SystemLicenseState)
-    const capState = await TenantContext.run(
-      { organizationId: resolvedKey.organizationId },
-      () =>
-        this.effectiveResolver.resolveEffectiveState(
-          resolvedKey.organizationId,
-          'CONSENT_MANAGEMENT',
-        ),
+    // 1. Check license/capability & grace state for resolved organization (503 if grace expired)
+    await assertRuntimeConsentLicenseAllowed(
+      this.licenseVerificationService,
+      this.mainPrisma,
+      resolvedKey.organizationId,
     );
-    if (!capState.isAvailable) {
-      throw new ForbiddenException({
-        statusCode: HttpStatus.FORBIDDEN,
-        error: 'Forbidden',
-        message: 'Service capability [CONSENT_MANAGEMENT] is not available.',
-        code: 'CAPABILITY_DISABLED',
-        capability: 'CONSENT_MANAGEMENT',
-        reason: capState.reason,
-      });
-    }
 
     // 2. Enforce required key type (PUBLISHABLE cannot call SECRET endpoints)
     const requiredType =

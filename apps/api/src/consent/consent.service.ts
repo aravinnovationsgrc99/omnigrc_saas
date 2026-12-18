@@ -7,6 +7,7 @@ import {
   UnauthorizedException,
   UnprocessableEntityException,
   Optional,
+  OnModuleInit,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import * as crypto from 'crypto';
@@ -21,6 +22,8 @@ import {
 import { TenantContext } from '../tenant/tenant.context';
 import {
   computeConsentEventHash,
+  getRequiredConsentHmacKey,
+  getRequiredConsentSecretEncKey,
   hmacTenantValue,
   hmacTaggedIdentifier,
   generateApiKeyPair,
@@ -64,7 +67,7 @@ function isRetryableSeqConflict(err: any): boolean {
 }
 
 @Injectable()
-export class ConsentService {
+export class ConsentService implements OnModuleInit {
   private readonly logger = new Logger(ConsentService.name);
 
   constructor(
@@ -74,6 +77,11 @@ export class ConsentService {
     @Optional() private readonly integrationsService?: ConsentIntegrationsService,
     @Optional() private readonly schedulerLock?: SchedulerLockService,
   ) {}
+
+  onModuleInit() {
+    getRequiredConsentHmacKey();
+    getRequiredConsentSecretEncKey();
+  }
 
   private async runPostEventIntegrationHooks(
     organizationId: string,
