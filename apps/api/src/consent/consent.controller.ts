@@ -281,7 +281,7 @@ export class ConsentController {
   }
 
   @Post('api-keys')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
   async createApiKey(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -294,7 +294,7 @@ export class ConsentController {
   }
 
   @Post('api-keys/:id/rotate')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
   async rotateApiKey(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -307,7 +307,7 @@ export class ConsentController {
   }
 
   @Post('api-keys/:id/revoke')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
   async revokeApiKey(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,

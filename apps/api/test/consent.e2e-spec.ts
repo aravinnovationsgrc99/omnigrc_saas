@@ -45,6 +45,7 @@ describe('Consent Management Module Phase 1 + Phase 2 (e2e on real Postgres)', (
   const orgCId = `consent-e2e-org-c-${ts}`;
 
   let orgAAdminToken: string;
+  let orgAAnalystToken: string;
   let orgAAuditorToken: string;
   let orgBAdminToken: string;
   let orgCAdminToken: string;
@@ -168,6 +169,12 @@ describe('Consent Management Module Phase 1 + Phase 2 (e2e on real Postgres)', (
       };
 
       orgAAdminToken = await makeUser(`u-a-adm-${ts}`, `a-adm-${ts}@test.local`, orgAId, Role.ADMIN);
+      orgAAnalystToken = await makeUser(
+        `u-a-ana-${ts}`,
+        `a-ana-${ts}@test.local`,
+        orgAId,
+        Role.ANALYST,
+      );
       orgAAuditorToken = await makeUser(
         `u-a-aud-${ts}`,
         `a-aud-${ts}@test.local`,
@@ -614,6 +621,43 @@ describe('Consent Management Module Phase 1 + Phase 2 (e2e on real Postgres)', (
       .set('X-API-Key', rotRes.body.plaintextKey)
       .send({ subjectRef, purposeCode: 'MARKETING_TEST' })
       .expect(401);
+  });
+
+  it('8b. API key create, rotate, and revoke are restricted to ADMIN only (ANALYST and EXTERNAL_AUDITOR receive 403)', async () => {
+    for (const [label, tok] of [
+      ['ANALYST', orgAAnalystToken],
+      ['EXTERNAL_AUDITOR', orgAAuditorToken],
+    ] as const) {
+      await request(app.getHttpServer())
+        .get('/consent/api-keys')
+        .set('Authorization', `Bearer ${tok}`)
+        .expect(200);
+
+      const createRes = await request(app.getHttpServer())
+        .post('/consent/api-keys')
+        .set('Authorization', `Bearer ${tok}`)
+        .send({ name: `${label} Should Fail`, type: 'PUBLISHABLE', allowedOrigins: ['https://x.test'] });
+      expect(createRes.status).toBe(403);
+
+      const rotateRes = await request(app.getHttpServer())
+        .post(`/consent/api-keys/${publishableKeyId}/rotate`)
+        .set('Authorization', `Bearer ${tok}`);
+      expect(rotateRes.status).toBe(403);
+
+      const revokeRes = await request(app.getHttpServer())
+        .post(`/consent/api-keys/${publishableKeyId}/revoke`)
+        .set('Authorization', `Bearer ${tok}`);
+      expect(revokeRes.status).toBe(403);
+    }
+
+    // Confirm existing publishable key was NOT rotated or revoked
+    const listRes = await request(app.getHttpServer())
+      .get('/consent/api-keys')
+      .set('Authorization', `Bearer ${orgAAdminToken}`)
+      .expect(200);
+    const activeKey = (listRes.body || []).find((k: any) => k.id === publishableKeyId);
+    expect(activeKey).toBeDefined();
+    expect(activeKey.status).toBe('ACTIVE');
   });
 
   it('9. Check API single + bulk (NOT_REQUIRED + default deny) & 1,000 sequential checks p95 benchmark', async () => {

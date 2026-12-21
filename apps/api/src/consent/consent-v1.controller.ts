@@ -24,6 +24,8 @@ import {
   ConsentApiKeyTenantInterceptor,
   RequireConsentKeyType,
   BypassConsentApiKey,
+  enforceSubjectTokenIpRateLimit,
+  enforceSubjectTokenRateLimit,
 } from './consent-api-key.guard';
 import { verifySubjectToken } from './consent-crypto.util';
 import { LicenseVerificationService } from '../license-verification/license-verification.service';
@@ -191,10 +193,14 @@ export class ConsentV1Controller {
   @Get('preferences')
   @BypassConsentApiKey()
   async getPreferences(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
     @Query('token') token: string,
     @Query('lang') lang?: string,
   ) {
+    enforceSubjectTokenIpRateLimit(req, res);
     const payload = verifySubjectToken(token);
+    enforceSubjectTokenRateLimit(token, res);
     await assertRuntimeConsentLicenseAllowed(
       this.licenseVerificationService,
       this.mainPrisma,
@@ -208,6 +214,8 @@ export class ConsentV1Controller {
   @Post('preferences/submit')
   @BypassConsentApiKey()
   async submitPreferences(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
     @Body()
     body: {
       token: string;
@@ -216,7 +224,9 @@ export class ConsentV1Controller {
       channel?: string;
     },
   ) {
+    enforceSubjectTokenIpRateLimit(req, res);
     const payload = verifySubjectToken(body?.token);
+    enforceSubjectTokenRateLimit(body.token, res);
     await assertRuntimeConsentLicenseAllowed(
       this.licenseVerificationService,
       this.mainPrisma,
@@ -243,6 +253,8 @@ export class ConsentV1Controller {
   @Post('preferences/dsr')
   @BypassConsentApiKey()
   async createDsrFromPreferenceCentre(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
     @Body()
     body: {
       token: string;
@@ -250,7 +262,9 @@ export class ConsentV1Controller {
       details?: string;
     },
   ) {
+    enforceSubjectTokenIpRateLimit(req, res);
     const payload = verifySubjectToken(body?.token);
+    enforceSubjectTokenRateLimit(body.token, res);
     await assertRuntimeConsentLicenseAllowed(
       this.licenseVerificationService,
       this.mainPrisma,

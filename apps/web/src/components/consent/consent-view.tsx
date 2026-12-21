@@ -1647,7 +1647,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Due Date</th>
                     <th className="py-3 px-4">Resolution Note</th>
-                    {canManage && <th className="py-3 px-4 text-right">Actions</th>}
+                    {isAdmin && <th className="py-3 px-4 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -1829,7 +1829,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                   Keys are stored as SHA-256 hashes, scoped to this tenant, rate-limited per key, and support instant rotation or revocation.
                 </p>
               </div>
-              {canManage && (
+              {isAdmin && (
                 <button
                   type="button"
                   className="omni-btn-primary text-xs px-3 py-2 flex items-center gap-1"
@@ -1850,8 +1850,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                 icon={KeyRound}
                 title="No consent API keys issued"
                 description="Next step: create a Publishable key for browser capture and a Secret key for server-side Check API calls."
-                actionLabel={canManage ? 'Create API Key' : undefined}
-                onAction={canManage ? () => setKeyModalOpen(true) : undefined}
+                actionLabel={isAdmin ? 'Create API Key' : undefined}
+                onAction={isAdmin ? () => setKeyModalOpen(true) : undefined}
               />
             ) : (
               <table className="w-full text-left border-collapse">
@@ -1862,7 +1862,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                     <th className="py-3 px-4">Allowed Origins</th>
                     <th className="py-3 px-4">Rate Limit</th>
                     <th className="py-3 px-4">Status</th>
-                    {canManage && <th className="py-3 px-4 text-right">Actions</th>}
+                    {isAdmin && <th className="py-3 px-4 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -1878,7 +1878,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                       <td className="py-3 px-4">
                         <StatusBadge label={k.status} variant={k.status === 'ACTIVE' ? 'teal' : 'rose'} />
                       </td>
-                      {canManage && (
+                      {isAdmin && (
                         <td className="py-3 px-4 text-right space-x-2">
                           {k.status === 'ACTIVE' && (
                             <>

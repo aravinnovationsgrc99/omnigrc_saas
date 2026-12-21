@@ -45,8 +45,8 @@ All consent cryptographic keys are injected from environment variables; no maste
 ## 4. Roles, Tenant Isolation & API Key Scopes
 
 - **Dashboard/Admin RBAC (`apps/api/src/consent/consent.controller.ts`, `apps/api/src/auth/guards/roles.guard.ts`)**:
-  - `ADMIN`: Full consent configuration including integration creation/updates/secret rotation/deletion (`POST`/`PATCH`/`DELETE /consent/integrations`, `POST /consent/integrations/:id/rotate-secret`) and `PUT /consent/settings`.
-  - `ANALYST`: Operational management (purposes, notices, record events, API keys create/rotate/revoke, DSR management, integration test-send/dispatch/replay).
+  - `ADMIN`: Full consent configuration including API keys create/rotate/revoke (`POST /consent/api-keys`, `POST /consent/api-keys/:id/rotate`, `POST /consent/api-keys/:id/revoke`), integration creation/updates/secret rotation/deletion (`POST`/`PATCH`/`DELETE /consent/integrations`, `POST /consent/integrations/:id/rotate-secret`), and `PUT /consent/settings`.
+  - `ANALYST`: Operational management (purposes, notices, record events, DSR management, integration test-send/dispatch/replay). Denied (`403`) from API key create/rotate/revoke, integration config changes, and settings updates.
   - `EXTERNAL_AUDITOR`: Strictly read-only across Consent records (`GET /consent/subjects`, `GET /consent/subjects/:ref/state`, `GET /consent/subjects/:ref/verify`, `GET /consent/subjects/:ref/export`), DSR requests (`GET /consent/dsr`), deliveries/integrations/API keys/metrics/settings `GET` routes, and `GET /audit-log` (`apps/api/src/audit-logs/audit-logs.controller.ts`).
 - **API Key Separation (`apps/api/src/consent/consent-api-key.guard.ts`, `apps/api/src/consent/consent-v1.controller.ts`)**:
   - `PUBLISHABLE` keys (`cmp_pk_live_*`): Permitted on `POST /v1/consent/dsr` (`@RequireConsentKeyType('PUBLISHABLE')`) and `ANY`-key endpoints (`POST /v1/consent/capture`, `GET /v1/consent/state` with `subjectToken`, `GET /v1/consent/notices/active`), and strictly enforced against the key's `allowedOrigins` CORS allow-list (`403` on unlisted origin). Blocked (`403`) from `SECRET` endpoints. Static SDK script `/sdk/consent.js` is served from `apps/web/public/sdk/consent.js`, and Preference Centre endpoints (`GET /v1/consent/preferences`, `POST /v1/consent/preferences/submit`, `POST /v1/consent/preferences/dsr`) use `@BypassConsentApiKey()` with signed single-use `subjectToken` validation (`verifySubjectToken`).
@@ -61,7 +61,7 @@ All consent cryptographic keys are injected from environment variables; no maste
 ## 5. Webhook Signing & SSRF Protections
 
 - **Endpoint Validation (`apps/api/src/regulatory-intelligence/security/ssrf-safe-http-client.service.ts`, `apps/api/src/consent/consent-integrations.service.ts`)**:
-  - `WEBHOOK` URLs require `HTTPS` (`NODE_ENV=production` ignores `CONSENT_DEMO_WEBHOOK_ALLOWLIST`).
+  - `WEBHOOK` URLs require `HTTPS` (`NODE_ENV=production` ignores `CONSENT_DEMO_WEBHOOK_ALLOWLIST`). Delivery to a **public HTTPS endpoint** is `NOT PROVEN` until tested against a real external receiver; local verification covers allowlisted loopback/container-host demo delivery and bad-certificate TLS rejection against `self-signed.badssl.com`.
   - Rejects private, loopback, link-local, cloud metadata, carrier-grade NAT, multicast, and reserved CIDR ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254`, etc.) both on hostname/DNS resolution and across redirects (`SsrfSecurityException`).
 - **Signed Delivery (`apps/api/src/consent/consent-integrations.service.ts`, `apps/api/src/consent/consent-crypto.util.ts`)**:
   - Outbox payloads omit personal contact data (`eventId`, `tenant`, `subjectRef`, `purposeCode`, `action`, `occurredAt`, `noticeVersion`, `subjectSeq`).
@@ -74,6 +74,7 @@ All consent cryptographic keys are injected from environment variables; no maste
 ## 6. Rate Limiting
 
 - **API Key Sliding Window (`apps/api/src/consent/consent-api-key.guard.ts`)**: Each `ConsentApiKey` enforces `rateLimitPerMin` (default `120` requests per 60 seconds) in memory and responds with `429 Too Many Requests` + `Retry-After: 60`.
+- **Subject Token Endpoint Limits (`apps/api/src/consent/consent-api-key.guard.ts`, `apps/api/src/consent/consent-v1.controller.ts`)**: Public `subjectToken` endpoints (`GET /v1/consent/preferences`, `POST /v1/consent/preferences/submit`, `POST /v1/consent/preferences/dsr`) enforce sliding-window per-IP limits (default `60` / 60s via `CONSENT_TOKEN_RATE_LIMIT_PER_IP_PER_MIN`, evaluated using Express `req.ip` honoring `TRUST_PROXY_HOPS`) before token verification and per-token limits (default `30` / 60s via `CONSENT_TOKEN_RATE_LIMIT_PER_TOKEN_PER_MIN`, keyed by SHA-256 digest of the token) after signature verification. Window size defaults to `60000` ms (`CONSENT_TOKEN_RATE_LIMIT_WINDOW_MS`). Limit breaches return `429 Too Many Requests` with a computed `Retry-After` header.
 - **Global, Auth & Client IP Throttling (`apps/api/src/app.module.ts`, `apps/api/src/auth/auth.controller.ts`, `apps/api/src/main.ts`, `apps/api/src/common/proxy-config.ts`)**: Nest `ThrottlerModule` limits general IP-throttled routes to `500` req / `60s` per IP; `/auth/login`, `/auth/register`, `/auth/refresh`, and `/auth/invitations/accept` enforce `@Throttle` limits (`10` req / `60s`). `ConsentV1Controller` uses `@SkipThrottle()` so external consent API calls remain governed by per-key `rateLimitPerMin`. API trusts proxy forwarding headers strictly up to `TRUST_PROXY_HOPS` (`0`/disabled by default unless configured, `1` in `docker-compose.self-hosted.yml`).
 
 ---
@@ -116,3 +117,4 @@ All consent cryptographic keys are injected from environment variables; no maste
 - **No external penetration test**: No independent third-party penetration test report exists for this deployment.
 - **No ABDM integration**: Does not implement Ayushman Bharat Digital Mission (ABDM) / ABHA / HIU-HIP consent artefact protocols.
 - **No automated downstream erasure**: Completing a `CONSENT` erasure DSR pseudonymises OMNiGRC's consent ledger subject reference only; downstream EHR/CRM/billing deletion depends on client acknowledgement via webhooks/pull feeds and `/v1/consent/events/:id/ack`.
+- **Public HTTPS webhook delivery NOT PROVEN**: End-to-end delivery and acknowledgement against a real public CA-signed HTTPS receiver is `NOT PROVEN` until tested with a real receiver.

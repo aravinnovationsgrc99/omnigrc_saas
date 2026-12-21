@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Observable } from 'rxjs';
+import * as crypto from 'crypto';
 import { ConsentPrismaService } from './consent-prisma.service';
 import { hashApiKey } from './consent-crypto.util';
 import { LicenseVerificationService } from '../license-verification/license-verification.service';
@@ -28,9 +29,92 @@ export const BypassConsentApiKey = () => SetMetadata(CONSENT_KEY_BYPASS_METADATA
 
 // Sliding 60s window counters per API key ID
 const keyRateBuckets = new Map<string, number[]>();
+// Sliding window counters for public subjectToken endpoints (per-IP and per-token hash)
+const tokenIpRateBuckets = new Map<string, number[]>();
+const tokenRateBuckets = new Map<string, number[]>();
 
 export function clearConsentRateLimitBucketsForTesting() {
   keyRateBuckets.clear();
+}
+
+export function clearSubjectTokenRateLimitBucketsForTesting() {
+  tokenIpRateBuckets.clear();
+  tokenRateBuckets.clear();
+}
+
+function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function checkSlidingWindow(
+  buckets: Map<string, number[]>,
+  bucketKey: string,
+  limit: number,
+  windowMs: number,
+): { allowed: true } | { allowed: false; retryAfterSec: number } {
+  const now = Date.now();
+  const windowStart = now - windowMs;
+
+  if (buckets.size > 5000) {
+    for (const [k, tsList] of buckets.entries()) {
+      const pruned = tsList.filter((t) => t > windowStart);
+      if (pruned.length === 0) buckets.delete(k);
+      else buckets.set(k, pruned);
+    }
+  }
+
+  const timestamps = (buckets.get(bucketKey) || []).filter((t) => t > windowStart);
+  if (timestamps.length >= limit) {
+    buckets.set(bucketKey, timestamps);
+    const oldest = timestamps[0];
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+
+  timestamps.push(now);
+  buckets.set(bucketKey, timestamps);
+  return { allowed: true };
+}
+
+export function enforceSubjectTokenIpRateLimit(req: any, res: any): void {
+  const windowMs = parsePositiveIntEnv(process.env.CONSENT_TOKEN_RATE_LIMIT_WINDOW_MS, 60_000);
+  const ipLimit = parsePositiveIntEnv(process.env.CONSENT_TOKEN_RATE_LIMIT_PER_IP_PER_MIN, 60);
+  const rawIp: string = req?.ip || req?.socket?.remoteAddress || 'unknown';
+  const normalizedIp = rawIp.startsWith('::ffff:') ? rawIp.slice(7) : rawIp;
+
+  const result = checkSlidingWindow(tokenIpRateBuckets, normalizedIp, ipLimit, windowMs);
+  if (!result.allowed) {
+    res.setHeader('Retry-After', String(result.retryAfterSec));
+    throw new HttpException(
+      {
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        error: 'Too Many Requests',
+        message: `Per-IP rate limit (${ipLimit} req/${Math.round(windowMs / 1000)}s) exceeded.`,
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+}
+
+export function enforceSubjectTokenRateLimit(rawToken: string, res: any): void {
+  const windowMs = parsePositiveIntEnv(process.env.CONSENT_TOKEN_RATE_LIMIT_WINDOW_MS, 60_000);
+  const tokenLimit = parsePositiveIntEnv(process.env.CONSENT_TOKEN_RATE_LIMIT_PER_TOKEN_PER_MIN, 30);
+  const tokenHash = crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
+
+  const result = checkSlidingWindow(tokenRateBuckets, tokenHash, tokenLimit, windowMs);
+  if (!result.allowed) {
+    res.setHeader('Retry-After', String(result.retryAfterSec));
+    throw new HttpException(
+      {
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        error: 'Too Many Requests',
+        message: `Per-token rate limit (${tokenLimit} req/${Math.round(windowMs / 1000)}s) exceeded.`,
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
 }
 
 @Injectable()
