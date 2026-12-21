@@ -11,7 +11,10 @@ This document explains how to deploy OMNiGRC in **Standalone Consent Management 
 - Append-only Subject Consent Ledger (`CONSENT_DATABASE_URL`, isolated `@prisma/consent-client`, Postgres RLS, restricted DB role `omnigrc_consent_app`, per-tenant HMAC-SHA256 subject identifier & proof hashing, hash chain + daily main-DB chain-head checkpoint).
 - Minor & Guardian consent support (`actorType: GUARDIAN`, client-asserted verification method & timestamp; client application performs guardian verification).
 - Publishable & Secret API Key management, Check API (`POST /v1/consent/check`), Capture API (`POST /v1/consent/capture`), Hosted Preference Centre (`/consent/preferences`), and static browser SDK (`/sdk/consent.js`).
-- Downstream Integration Registry (`WEBHOOK` / `PULL`), SSRF-safe signed webhook delivery, cursor pull feed, `/v1/consent/events/:id/ack`, and withdrawal SLA tracking.
+- **Two coexisting operating modes (no org-level switch required):**
+  - **Connected mode (API / Webhook):** API keys, browser SDK, `POST /v1/consent/check`, `WEBHOOK` delivery, cursor `PULL` feed, and `/v1/consent/events/:id/ack`.
+  - **Standalone mode (no API):** CSV subject import (no PII columns accepted), signed expiring revocable preference links with CSV export and printable QR codes (OMNiGRC sends no SMS/email to subjects), staff-assisted capture (`IN_PERSON`, `PAPER`, `PHONE`, `actorType: STAFF`, optional scanned form via Evidence Vault), legacy event CSV import (`source: IMPORTED`, `batchId`, hash binds both `occurredAt` and `recordedAt`), `MANUAL` integrations with `PENDING_ACTION` / `"My actions"` workflow (in-app notifications; email only if enabled), and audited `do-not-process` / `changes since` exports with SHA-256 and expiring download links (files never emailed).
+- Downstream Integration Registry (`WEBHOOK` / `PULL` / `MANUAL`), SSRF-safe signed webhook delivery, cursor pull feed, `/v1/consent/events/:id/ack`, and withdrawal SLA tracking.
 - Data Principal Rights / Grievance Queue (`DSR`: `ACCESS`, `CORRECTION`, `ERASURE`, `WITHDRAWAL`, `GRIEVANCE`) with post-erasure pseudonymisation while retaining the consent ledger (`organization administrator sets the retention period`).
 - Dashboard (`Consent Health` widget), Audit Log (`ADMIN`), and Settings.
 

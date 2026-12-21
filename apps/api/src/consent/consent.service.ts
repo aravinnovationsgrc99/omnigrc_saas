@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   UnauthorizedException,
   UnprocessableEntityException,
   Optional,
@@ -116,6 +117,13 @@ export class ConsentService implements OnModuleInit {
           });
         } catch (err: any) {
           this.logger.warn(`Processor withdrawal task creation warning: ${err?.message}`);
+        }
+      }
+      if ((item.action === 'WITHDRAW' || item.action === 'EXPIRE') && item.eventId) {
+        try {
+          await this.integrationsService.notifyManualAssignees(organizationId, item.eventId);
+        } catch (err: any) {
+          this.logger.warn(`Manual integration notification warning: ${err?.message}`);
         }
       }
     }
@@ -593,8 +601,14 @@ export class ConsentService implements OnModuleInit {
           : null;
 
       const effectiveGuardianSubjectId = guardianSubjectId || subject.guardianSubjectId || null;
-      const actorType: 'SUBJECT' | 'GUARDIAN' | 'SYSTEM' =
+      const actorType: 'SUBJECT' | 'GUARDIAN' | 'SYSTEM' | 'STAFF' =
         (dto.actorType as any) || (guardianSubjectId ? 'GUARDIAN' : 'SUBJECT');
+      const source: 'API' | 'PORTAL' | 'STAFF' | 'IMPORTED' =
+        (dto.source as any) || (actorType === 'STAFF' ? 'STAFF' : 'API');
+      const actorUserId = dto.actorUserId || (actorType === 'STAFF' ? actorId : null);
+      const batchId = dto.batchId || null;
+      const proofEvidenceId = dto.proofEvidenceId || null;
+      const proofEvidenceHash = dto.proofEvidenceHash || null;
       const guardianVerificationMethod =
         dto.guardianVerificationMethod?.trim() ||
         (actorType === 'GUARDIAN' ? 'CLIENT_ASSERTED' : null);
@@ -614,10 +628,16 @@ export class ConsentService implements OnModuleInit {
         action: dto.action,
         channel: dto.channel.trim(),
         actorType,
+        actorUserId,
+        source,
+        batchId,
+        proofEvidenceId,
+        proofEvidenceHash,
         guardianSubjectId: eventGuardianSubjectId,
         guardianVerificationMethod,
         guardianAssertedAtIso: guardianAssertedAt ? guardianAssertedAt.toISOString() : null,
         occurredAtIso: occurredAt.toISOString(),
+        recordedAtIso: recordedAt.toISOString(),
         proofTextHash,
         proofPayloadHash,
         prevHash,
@@ -635,6 +655,11 @@ export class ConsentService implements OnModuleInit {
           action: dto.action,
           channel: dto.channel.trim(),
           actorType,
+          actorUserId,
+          source,
+          batchId,
+          proofEvidenceId,
+          proofEvidenceHash,
           guardianSubjectId: eventGuardianSubjectId,
           guardianVerificationMethod,
           guardianAssertedAt,
@@ -819,12 +844,18 @@ export class ConsentService implements OnModuleInit {
         action: ev.action,
         channel: ev.channel,
         actorType: ev.actorType,
+        actorUserId: (ev as any).actorUserId,
+        source: (ev as any).source,
+        batchId: (ev as any).batchId,
+        proofEvidenceId: (ev as any).proofEvidenceId,
+        proofEvidenceHash: (ev as any).proofEvidenceHash,
         guardianSubjectId: ev.guardianSubjectId,
         guardianVerificationMethod: ev.guardianVerificationMethod,
         guardianAssertedAtIso: ev.guardianAssertedAt
           ? new Date(ev.guardianAssertedAt).toISOString()
           : null,
         occurredAtIso: new Date(ev.occurredAt).toISOString(),
+        recordedAtIso: new Date(ev.recordedAt).toISOString(),
         proofTextHash: ev.proofTextHash,
         proofPayloadHash: ev.proofPayloadHash,
         prevHash: ev.prevHash,
@@ -1528,8 +1559,34 @@ export class ConsentService implements OnModuleInit {
     });
   }
 
+  async assertSubjectTokenNotRevoked(
+    organizationId: string,
+    payload: { subjectRef: string; iat: number; ver?: number },
+  ) {
+    const subject = await this.consentPrisma.subject.findFirst({
+      where: { organizationId, externalRef: payload.subjectRef },
+      select: { id: true, linkTokenVersion: true, linksRevokedBefore: true },
+    });
+    if (!subject) {
+      return;
+    }
+    if (payload.ver !== undefined && payload.ver < subject.linkTokenVersion) {
+      throw new UnauthorizedException('Preference link has been revoked.');
+    }
+    if (
+      subject.linksRevokedBefore &&
+      payload.iat * 1000 <= new Date(subject.linksRevokedBefore).getTime()
+    ) {
+      throw new UnauthorizedException('Preference link has been revoked.');
+    }
+  }
+
   async captureConsent(organizationId: string, actorId: string, dto: CaptureConsentDto) {
     const payload = verifySubjectToken(dto.subjectToken, organizationId);
+    if (dto.subjectRef && dto.subjectRef.trim() !== payload.subjectRef) {
+      throw new ForbiddenException('Subject token does not match requested subjectRef.');
+    }
+    await this.assertSubjectTokenNotRevoked(organizationId, payload);
     if (!dto.purposes || dto.purposes.length === 0) {
       throw new BadRequestException('At least one purpose action is required.');
     }
@@ -1643,6 +1700,7 @@ export class ConsentService implements OnModuleInit {
 
   async getOwnStateByToken(organizationId: string, token: string) {
     const payload = verifySubjectToken(token, organizationId);
+    await this.assertSubjectTokenNotRevoked(organizationId, payload);
     const subject = await this.consentPrisma.subject.findFirst({
       where: { organizationId, externalRef: payload.subjectRef },
     });
@@ -1678,6 +1736,7 @@ export class ConsentService implements OnModuleInit {
   async getPreferenceCentreData(token: string, lang?: string) {
     const payload = verifySubjectToken(token);
     const organizationId = payload.tenant;
+    await this.assertSubjectTokenNotRevoked(organizationId, payload);
 
     const [{ activeNotice, notices, purposes }, subject] = await Promise.all([
       this.getActiveNoticesAndPurposes(organizationId, lang),
@@ -1732,6 +1791,7 @@ export class ConsentService implements OnModuleInit {
   async submitPreferenceCentre(
     token: string,
     body: {
+      subjectRef?: string;
       purposes?: Array<{ code: string; action: 'GRANT' | 'DENY' | 'WITHDRAW' }>;
       withdrawAll?: boolean;
       channel?: string;
@@ -1740,6 +1800,10 @@ export class ConsentService implements OnModuleInit {
   ) {
     const payload = verifySubjectToken(token);
     const organizationId = payload.tenant;
+    if (body.subjectRef && body.subjectRef.trim() !== payload.subjectRef) {
+      throw new ForbiddenException('Subject token does not match requested subjectRef.');
+    }
+    await this.assertSubjectTokenNotRevoked(organizationId, payload);
 
     const [{ activeNotice, purposes }, existingSubject] = await Promise.all([
       this.getActiveNoticesAndPurposes(organizationId),
@@ -1783,6 +1847,22 @@ export class ConsentService implements OnModuleInit {
     const recorded: any[] = [];
     const hookItems: any[] = [];
     await this.consentPrisma.$transaction(async (tx: any) => {
+      if (payload.singleUse || payload.scope === 'CAPTURE') {
+        const existingNonce = await tx.consentTokenNonce.findFirst({
+          where: { organizationId, nonce: payload.nonce },
+        });
+        if (existingNonce) {
+          throw new UnauthorizedException('Subject token replay detected.');
+        }
+        await tx.consentTokenNonce.create({
+          data: {
+            organizationId,
+            nonce: payload.nonce,
+            subjectRef: payload.subjectRef,
+            expiresAt: new Date(payload.exp * 1000),
+          },
+        });
+      }
       for (const item of items) {
         const code = item.code.trim().toUpperCase();
         const purpose = purposeByCode.get(code);
@@ -1797,6 +1877,7 @@ export class ConsentService implements OnModuleInit {
             isMinor: Boolean(isGuardianSession || existingSubject?.isMinor),
             guardianSubjectExternalRef: payload.guardianRef || guardianSubject?.externalRef,
             actorType: isGuardianSession ? ('GUARDIAN' as any) : undefined,
+            source: 'PORTAL',
             guardianVerificationMethod: isGuardianSession
               ? body.guardianVerificationMethod || 'CLIENT_ASSERTED_TOKEN'
               : undefined,

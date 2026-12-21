@@ -25,6 +25,7 @@ export const CONSENT_TENANT_MODELS = [
   'ConsentAcknowledgement',
   'ConsentDsrRequest',
   'ConsentOrgSettings',
+  'ConsentExport',
 ];
 
 const CONSENT_DELEGATE_NAMES = new Set(

@@ -23,6 +23,7 @@ import {
   Webhook,
   Send,
   Activity,
+  Upload,
 } from 'lucide-react';
 import { apiRequest, getStoredTokens, API_BASE_URL } from '@/lib/api-client';
 import { useAuth } from '@/context/auth-context';
@@ -32,8 +33,18 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { InlineErrorState } from '@/components/ui/inline-error-state';
 import { StatusBadge, StatusBadgeVariant } from '@/components/ui/status-badge';
 import { SkeletonTable } from '@/components/ui/skeleton';
+import { StandaloneOperationsPanel, ConsentExportsPanel } from './consent-standalone-panels';
 
-type ConsentTab = 'purposes' | 'notices' | 'records' | 'integrations' | 'deliveries' | 'dsr' | 'settings';
+type ConsentTab =
+  | 'purposes'
+  | 'notices'
+  | 'records'
+  | 'standalone'
+  | 'integrations'
+  | 'deliveries'
+  | 'exports'
+  | 'dsr'
+  | 'settings';
 
 interface ConsentViewProps {
   initialTab?: ConsentTab;
@@ -240,6 +251,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [deliveries, setDeliveries] = useState<any[]>([]);
   const [deliveryCounts, setDeliveryCounts] = useState<{
     pending: number;
+    pendingAction?: number;
+    myActions?: number;
     delivered: number;
     acknowledged: number;
     failed: number;
@@ -251,7 +264,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [integrationModalOpen, setIntegrationModalOpen] = useState(false);
   const [editingIntegration, setEditingIntegration] = useState<any | null>(null);
   const [iName, setIName] = useState('');
-  const [iType, setIType] = useState<'WEBHOOK' | 'PULL'>('WEBHOOK');
+  const [iType, setIType] = useState<'WEBHOOK' | 'PULL' | 'MANUAL'>('WEBHOOK');
   const [iEndpoint, setIEndpoint] = useState('');
   const [iPurposes, setIPurposes] = useState('');
   const [iEvents, setIEvents] = useState<string[]>([
@@ -262,17 +275,25 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   ]);
   const [iSlaHours, setISlaHours] = useState(24);
   const [iStatus, setIStatus] = useState<'ACTIVE' | 'PAUSED' | 'DISABLED'>('ACTIVE');
+  const [iAssigneeUserId, setIAssigneeUserId] = useState('');
+  const [iAssigneeRole, setIAssigneeRole] = useState('');
+  const [iNotifyEmail, setINotifyEmail] = useState(false);
+  const [assignees, setAssignees] = useState<Array<{ id: string; name: string; email: string; role: string }>>([]);
+  const [manualActionTarget, setManualActionTarget] = useState<any | null>(null);
+  const [manualActionStatus, setManualActionStatus] = useState<'APPLIED' | 'NOT_APPLICABLE' | 'FAILED'>('APPLIED');
+  const [manualActionNote, setManualActionNote] = useState('');
+  const [manualActionDate, setManualActionDate] = useState(() => new Date().toISOString().slice(0, 16));
   const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null);
 
-  const loadAll = useCallback(async (searchQuery?: string, delivFilter?: string) => {
-    setLoading(true);
+  const loadAll = useCallback(async (searchQuery?: string, delivFilter?: string, silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const qs = searchQuery && searchQuery.trim()
         ? `?search=${encodeURIComponent(searchQuery.trim())}`
         : '';
       const fParam = delivFilter && delivFilter !== 'all' ? `?filter=${encodeURIComponent(delivFilter)}` : '';
-      const [pList, nList, sList, kList, oStat, intList, delRes, dsrRows, packRows, settingsRes, licRes] = await Promise.all([
+      const [pList, nList, sList, kList, oStat, intList, delRes, dsrRows, packRows, settingsRes, licRes, assigneeRows] = await Promise.all([
         apiRequest<PurposeItem[]>('/consent/purposes'),
         apiRequest<NoticeItem[]>('/consent/notices'),
         apiRequest<SubjectSummary[]>(`/consent/subjects${qs}`),
@@ -284,10 +305,12 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         apiRequest<any[]>('/consent/templates').catch(() => []),
         apiRequest<any>('/consent/settings').catch(() => null),
         apiRequest<any>('/consent/license-status').catch(() => null),
+        apiRequest<any[]>('/consent/assignees').catch(() => []),
       ]);
       if (licRes && licRes.state) {
         setConsentLicenseState(licRes);
       }
+      setAssignees(Array.isArray(assigneeRows) ? assigneeRows : []);
       setPurposes(Array.isArray(pList) ? pList : []);
       setNotices(Array.isArray(nList) ? nList : []);
       setSubjects(Array.isArray(sList) ? sList : []);
@@ -308,7 +331,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     } catch (err: any) {
       setError(err?.message || 'Unable to load Consent Management data.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -700,6 +723,9 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     setIEvents(['consent.granted', 'consent.withdrawn', 'consent.expired', 'notice.updated']);
     setISlaHours(24);
     setIStatus('ACTIVE');
+    setIAssigneeUserId('');
+    setIAssigneeRole('ADMIN');
+    setINotifyEmail(false);
     setIntegrationModalOpen(true);
   };
 
@@ -712,6 +738,9 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     setIEvents(item.subscribedEvents || []);
     setISlaHours(item.slaHours || 24);
     setIStatus(item.status || 'ACTIVE');
+    setIAssigneeUserId(item.assigneeUserId || '');
+    setIAssigneeRole(item.assigneeRole || '');
+    setINotifyEmail(Boolean(item.notifyEmail));
     setIntegrationModalOpen(true);
   };
 
@@ -726,6 +755,9 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         name: iName,
         type: iType,
         endpointUrl: iType === 'WEBHOOK' ? iEndpoint.trim() : undefined,
+        assigneeUserId: iType === 'MANUAL' && iAssigneeUserId ? iAssigneeUserId : undefined,
+        assigneeRole: iType === 'MANUAL' && iAssigneeRole ? iAssigneeRole : undefined,
+        notifyEmail: iType === 'MANUAL' ? iNotifyEmail : false,
         subscribedPurposes,
         subscribedEvents: iEvents,
         slaHours: Number(iSlaHours) || 24,
@@ -809,6 +841,27 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
       await loadAll(subjectSearch, deliveryFilter);
     } catch (err: any) {
       showToast(err?.message || 'Replay failed.', 'error');
+    }
+  };
+
+  const handleRecordManualAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualActionTarget) return;
+    try {
+      await apiRequest(`/consent/deliveries/${manualActionTarget.id}/action`, {
+        method: 'POST',
+        body: JSON.stringify({
+          status: manualActionStatus,
+          reason: manualActionNote.trim() || undefined,
+          appliedAt: manualActionDate ? new Date(manualActionDate).toISOString() : undefined,
+        }),
+      });
+      showToast(`Recorded manual action: ${manualActionStatus}.`, 'success');
+      setManualActionTarget(null);
+      setManualActionNote('');
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to record manual action.', 'error');
     }
   };
 
@@ -1008,12 +1061,16 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             { key: 'purposes', label: `Purposes (${purposes.length})`, icon: ShieldCheck },
             { key: 'notices', label: `Notices (${notices.length})`, icon: FileText },
             { key: 'records', label: `Records (${subjects.length})`, icon: History },
+            { key: 'standalone', label: 'Standalone Ops', icon: Upload },
             { key: 'integrations', label: `Integrations (${integrations.length})`, icon: Webhook },
             {
               key: 'deliveries',
-              label: `Deliveries (${(deliveryCounts?.pending ?? 0) + (deliveryCounts?.delivered ?? 0) + (deliveryCounts?.acknowledged ?? 0) + (deliveryCounts?.failed ?? 0)})`,
+              label: `Deliveries (${(deliveryCounts?.pending ?? 0) + (deliveryCounts?.pendingAction ?? 0) + (deliveryCounts?.delivered ?? 0) + (deliveryCounts?.acknowledged ?? 0) + (deliveryCounts?.failed ?? 0)})`,
               icon: Activity,
             },
+            ...(user?.role !== Role.EXTERNAL_AUDITOR
+              ? [{ key: 'exports' as const, label: 'Exports', icon: Download }]
+              : []),
             { key: 'dsr', label: `DSR (${dsrList.length})`, icon: ShieldAlert },
             { key: 'settings', label: 'Settings', icon: Settings },
           ] as const
@@ -1358,11 +1415,15 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                       <td className="py-3 px-4 font-mono text-slate-700">{item.type}</td>
                       <td className="py-3 px-4">
                         <div className="font-mono text-[11px] text-slate-700 truncate max-w-[260px]">
-                          {item.endpointUrl || 'Pull API (/v1/consent/changes)'}
+                          {item.type === 'MANUAL'
+                            ? `Manual action (${item.assigneeUserId ? `user ${item.assigneeUserId.slice(0, 8)}` : `role ${item.assigneeRole || 'ADMIN'}`})`
+                            : item.endpointUrl || 'Pull API (/v1/consent/changes)'}
                         </div>
-                        <div className="font-mono text-[10px] text-slate-400">
-                          secret: {item.signingSecretPrefix}...
-                        </div>
+                        {item.type !== 'MANUAL' && (
+                          <div className="font-mono text-[10px] text-slate-400">
+                            secret: {item.signingSecretPrefix}...
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-slate-600">
                         <div>Purposes: {item.subscribedPurposes?.length ? item.subscribedPurposes.join(', ') : 'All (*)'}</div>
@@ -1425,8 +1486,9 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
           </p>
 
           {/* Counts Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
             {[
+              { label: 'My Actions', value: deliveryCounts?.myActions ?? 0, filterKey: 'my_actions' },
               { label: 'Pending', value: deliveryCounts?.pending ?? 0, filterKey: 'pending' },
               { label: 'Delivered (Unacked)', value: deliveryCounts?.delivered ?? 0, filterKey: 'delivered' },
               { label: 'Acknowledged', value: deliveryCounts?.acknowledged ?? 0, filterKey: 'acknowledged' },
@@ -1459,6 +1521,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
           <div className="flex flex-wrap items-center gap-2">
             {[
               { key: 'all', label: 'All' },
+              { key: 'my_actions', label: 'My Actions' },
+              { key: 'pending_action', label: 'Pending Action' },
               { key: 'pending', label: 'Pending' },
               { key: 'delivered', label: 'Delivered' },
               { key: 'acknowledged', label: 'Acknowledged' },
@@ -1537,7 +1601,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                                 ? 'teal'
                                 : d.status === 'DELIVERED'
                                   ? 'slate'
-                                  : d.status === 'PENDING'
+                                  : d.status === 'PENDING' || d.status === 'PENDING_ACTION'
                                     ? 'amber'
                                     : 'rose'
                             }
@@ -1555,14 +1619,27 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                             <span className="text-slate-400">N/A</span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right space-x-1.5">
+                        <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                           <button
                             className="omni-btn-secondary text-[11px] px-2.5 py-1"
                             onClick={() => openDeliveryDetail(d.id)}
                           >
                             Details
                           </button>
-                          {canManage && (
+                          {canManage && d.integration?.type === 'MANUAL' && d.status !== 'ACKNOWLEDGED' && (
+                            <button
+                              className="omni-btn-primary text-[11px] px-2.5 py-1"
+                              onClick={() => {
+                                setManualActionTarget(d);
+                                setManualActionStatus('APPLIED');
+                                setManualActionNote('');
+                                setManualActionDate(new Date().toISOString().slice(0, 16));
+                              }}
+                            >
+                              Act
+                            </button>
+                          )}
+                          {canManage && d.integration?.type !== 'MANUAL' && (
                             <button
                               className="omni-btn-secondary text-[11px] px-2.5 py-1"
                               onClick={() => handleReplayDelivery(d.id)}
@@ -1579,6 +1656,23 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB: STANDALONE OPERATIONS (PHASE B) */}
+      {!loading && !error && tab === 'standalone' && (
+        <StandaloneOperationsPanel
+          isAdmin={isAdmin}
+          canManage={canManage}
+          purposes={purposes}
+          notices={notices}
+          subjects={subjects}
+          onDataChanged={() => loadAll(subjectSearch, deliveryFilter, true)}
+        />
+      )}
+
+      {/* TAB: EXPORTS (PHASE B7) */}
+      {!loading && !error && tab === 'exports' && (
+        <ConsentExportsPanel canManage={canManage} purposes={purposes} />
       )}
 
       {/* TAB 6: DSR QUEUE */}
@@ -1740,6 +1834,26 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
               </div>
             </div>
           )}
+
+          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2" data-testid="consent-modes-card">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Operating Modes (Coexist — No Switch Required)
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 text-xs text-slate-700">
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-bold text-slate-900">Connected Mode (API / Webhook)</div>
+                <p>
+                  Integrate live applications using Publishable/Secret API keys, the browser SDK (<code>/sdk/consent.js</code>), <code>POST /v1/consent/check</code>, signed <code>WEBHOOK</code> delivery, or cursor-based <code>PULL</code> feeds with <code>/ack</code>.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-bold text-slate-900">Standalone Mode (No API Required)</div>
+                <p>
+                  Operate without engineering integration using CSV subject import (no PII), signed expiring preference links &amp; printable QR codes, staff-assisted capture (in-person, paper, phone), legacy event import, <code>MANUAL</code> action integrations, and suppression/changes exports.
+                </p>
+              </div>
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
@@ -2259,6 +2373,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                 >
                   <option value="WEBHOOK">WEBHOOK</option>
                   <option value="PULL">PULL</option>
+                  <option value="MANUAL">MANUAL (No API)</option>
                 </select>
               </div>
               <div>
@@ -2297,6 +2412,47 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                   placeholder="https://hospital.example.com/webhook/consent"
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
                 />
+              </div>
+            )}
+            {iType === 'MANUAL' && (
+              <div className="space-y-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Assignee User (optional)</label>
+                    <select
+                      value={iAssigneeUserId}
+                      onChange={(e) => setIAssigneeUserId(e.target.value)}
+                      className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="">— Use Role —</option>
+                      {assignees.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.role})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Or Assignee Role</label>
+                    <select
+                      value={iAssigneeRole}
+                      onChange={(e) => setIAssigneeRole(e.target.value)}
+                      className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="">— None —</option>
+                      <option value="ADMIN">ADMIN</option>
+                      <option value="ANALYST">ANALYST</option>
+                    </select>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={iNotifyEmail}
+                    onChange={(e) => setINotifyEmail(e.target.checked)}
+                  />
+                  Also send email notifications (in-app notifications are always sent)
+                </label>
               </div>
             )}
             <div>
@@ -2506,6 +2662,59 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setDsrModalOpen(false)}>Cancel</button>
               <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Create DSR</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manual Action Modal (Phase B6) */}
+      {manualActionTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={handleRecordManualAction} className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Record Manual Action</h3>
+              <button type="button" onClick={() => setManualActionTarget(null)}><X size={18} /></button>
+            </div>
+            <p className="text-xs text-slate-600">
+              {manualActionTarget.integration?.name} · <span className="font-mono">{manualActionTarget.eventType}</span> for{' '}
+              <span className="font-mono font-semibold">{manualActionTarget.outboxEvent?.subjectRef || manualActionTarget.subjectId}</span>
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Outcome</label>
+                <select
+                  value={manualActionStatus}
+                  onChange={(e) => setManualActionStatus(e.target.value as any)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="APPLIED">Mark Applied</option>
+                  <option value="NOT_APPLICABLE">Not Applicable</option>
+                  <option value="FAILED">Failed</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Applied Date</label>
+                <input
+                  type="datetime-local"
+                  value={manualActionDate}
+                  onChange={(e) => setManualActionDate(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Note</label>
+              <textarea
+                rows={3}
+                value={manualActionNote}
+                onChange={(e) => setManualActionNote(e.target.value)}
+                placeholder="Describe action taken (no personal data)"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setManualActionTarget(null)}>Cancel</button>
+              <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Save Action</button>
             </div>
           </form>
         </div>

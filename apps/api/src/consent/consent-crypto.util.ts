@@ -9,6 +9,8 @@ export interface SubjectTokenPayload {
   subjectRef: string;
   guardianRef?: string;
   scope: 'CAPTURE' | 'PREFERENCES';
+  ver?: number;
+  singleUse?: boolean;
 }
 
 const CONSENT_HEX_64_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
@@ -122,10 +124,16 @@ export function computeConsentEventHash(input: {
   action: string;
   channel: string;
   actorType?: string;
+  actorUserId?: string | null;
+  source?: string | null;
+  batchId?: string | null;
+  proofEvidenceId?: string | null;
+  proofEvidenceHash?: string | null;
   guardianSubjectId?: string | null;
   guardianVerificationMethod?: string | null;
   guardianAssertedAtIso?: string | null;
   occurredAtIso: string;
+  recordedAtIso?: string | null;
   proofTextHash?: string | null;
   proofPayloadHash?: string | null;
   prevHash: string;
@@ -148,6 +156,22 @@ export function computeConsentEventHash(input: {
     baseObj.guardianSubjectId = input.guardianSubjectId || null;
     baseObj.guardianVerificationMethod = input.guardianVerificationMethod || null;
     baseObj.guardianAssertedAtIso = input.guardianAssertedAtIso || null;
+  }
+  // Phase B fields included only when present/non-default so pre-Phase-B chain hashes stay valid
+  if (
+    (input.source && input.source !== 'API') ||
+    input.actorType === 'STAFF' ||
+    input.batchId ||
+    input.proofEvidenceId
+  ) {
+    baseObj.source = input.source || 'API';
+    baseObj.actorUserId = input.actorUserId || null;
+    baseObj.batchId = input.batchId || null;
+    baseObj.proofEvidenceId = input.proofEvidenceId || null;
+    baseObj.proofEvidenceHash = input.proofEvidenceHash || null;
+    if (input.source === 'IMPORTED' && input.recordedAtIso) {
+      baseObj.recordedAtIso = input.recordedAtIso;
+    }
   }
   const canonical = JSON.stringify(baseObj);
   return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
@@ -175,10 +199,14 @@ export function signSubjectToken(params: {
   subjectRef: string;
   guardianRef?: string;
   ttlSeconds?: number;
+  maxTtlSeconds?: number;
   scope?: 'CAPTURE' | 'PREFERENCES';
-}): { token: string; expiresAt: string; nonce: string; scope: 'CAPTURE' | 'PREFERENCES' } {
+  tokenVersion?: number;
+  singleUse?: boolean;
+}): { token: string; expiresAt: string; nonce: string; scope: 'CAPTURE' | 'PREFERENCES'; tokenVersion?: number } {
   const iat = Math.floor(Date.now() / 1000);
-  const ttl = Math.min(3600, Math.max(30, params.ttlSeconds ?? 900));
+  const maxTtl = params.maxTtlSeconds ?? 3600;
+  const ttl = Math.min(maxTtl, Math.max(30, params.ttlSeconds ?? 900));
   const exp = iat + ttl;
   const nonce = crypto.randomBytes(16).toString('hex');
   const scope = params.scope || 'CAPTURE';
@@ -191,6 +219,8 @@ export function signSubjectToken(params: {
     subjectRef: params.subjectRef,
     ...(params.guardianRef ? { guardianRef: params.guardianRef } : {}),
     scope,
+    ...(params.tokenVersion !== undefined ? { ver: params.tokenVersion } : {}),
+    ...(params.singleUse !== undefined ? { singleUse: params.singleUse } : {}),
   };
 
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -204,7 +234,58 @@ export function signSubjectToken(params: {
     expiresAt: new Date(exp * 1000).toISOString(),
     nonce,
     scope,
+    ...(params.tokenVersion !== undefined ? { tokenVersion: params.tokenVersion } : {}),
   };
+}
+
+export function signExportDownloadToken(params: {
+  organizationId: string;
+  exportId: string;
+  expiresAt: Date;
+}): string {
+  const payload = {
+    org: params.organizationId,
+    eid: params.exportId,
+    exp: Math.floor(params.expiresAt.getTime() / 1000),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', deriveTenantHmacKey(params.organizationId))
+    .update(`consent-export:${encoded}`, 'utf8')
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyExportDownloadToken(
+  token: string,
+  expectedOrgId: string,
+  expectedExportId: string,
+): { ok: boolean; reason?: string } {
+  if (!token || !token.includes('.')) {
+    return { ok: false, reason: 'Malformed export download token.' };
+  }
+  const [encoded, sig] = token.split('.', 2);
+  const expectedSig = crypto
+    .createHmac('sha256', deriveTenantHmacKey(expectedOrgId))
+    .update(`consent-export:${encoded}`, 'utf8')
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { ok: false, reason: 'Invalid export download token signature.' };
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (payload.org !== expectedOrgId || payload.eid !== expectedExportId) {
+      return { ok: false, reason: 'Export download token does not match requested export.' };
+    }
+    if (!payload.exp || Math.floor(Date.now() / 1000) >= payload.exp) {
+      return { ok: false, reason: 'Export download link has expired.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: 'Corrupt export download token.' };
+  }
 }
 
 export function verifySubjectToken(

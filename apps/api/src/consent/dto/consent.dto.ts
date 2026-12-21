@@ -173,6 +173,7 @@ export enum ConsentActorTypeDto {
   SUBJECT = 'SUBJECT',
   GUARDIAN = 'GUARDIAN',
   SYSTEM = 'SYSTEM',
+  STAFF = 'STAFF',
 }
 
 export class RecordConsentEventDto {
@@ -255,6 +256,26 @@ export class RecordConsentEventDto {
   @IsOptional()
   @IsString()
   proofText?: string;
+
+  @IsOptional()
+  @IsString()
+  actorUserId?: string;
+
+  @IsOptional()
+  @IsEnum(['API', 'PORTAL', 'STAFF', 'IMPORTED'])
+  source?: 'API' | 'PORTAL' | 'STAFF' | 'IMPORTED';
+
+  @IsOptional()
+  @IsString()
+  batchId?: string;
+
+  @IsOptional()
+  @IsString()
+  proofEvidenceId?: string;
+
+  @IsOptional()
+  @IsString()
+  proofEvidenceHash?: string;
 }
 
 export class CreateConsentApiKeyDto {
@@ -354,6 +375,10 @@ export class CaptureConsentDto {
   guardianVerificationMethod?: string;
 
   @IsOptional()
+  @IsString()
+  subjectRef?: string;
+
+  @IsOptional()
   @IsDateString()
   guardianAssertedAt?: string;
 }
@@ -361,6 +386,7 @@ export class CaptureConsentDto {
 export enum IntegrationTypeDto {
   WEBHOOK = 'WEBHOOK',
   PULL = 'PULL',
+  MANUAL = 'MANUAL',
 }
 
 export enum IntegrationStatusDto {
@@ -404,6 +430,18 @@ export class CreateConsentIntegrationDto {
   @IsOptional()
   @IsEnum(IntegrationStatusDto)
   status?: IntegrationStatusDto;
+
+  @IsOptional()
+  @IsString()
+  assigneeUserId?: string;
+
+  @IsOptional()
+  @IsString()
+  assigneeRole?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyEmail?: boolean;
 }
 
 export class UpdateConsentIntegrationDto {
@@ -438,6 +476,18 @@ export class UpdateConsentIntegrationDto {
   @IsOptional()
   @IsEnum(IntegrationStatusDto)
   status?: IntegrationStatusDto;
+
+  @IsOptional()
+  @IsString()
+  assigneeUserId?: string;
+
+  @IsOptional()
+  @IsString()
+  assigneeRole?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyEmail?: boolean;
 }
 
 export class AckConsentEventDto {
@@ -539,4 +589,73 @@ export class ReportViolationIncidentDto {
   @IsOptional()
   @IsEnum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
   severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+}
+
+export class ImportCsvDto {
+  @IsOptional()
+  @IsString()
+  csv?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+}
+
+export class GeneratePreferenceLinksDto {
+  @IsArray()
+  @IsString({ each: true })
+  subjectRefs: string[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(60)
+  ttlSeconds?: number;
+
+  @IsOptional()
+  @IsString()
+  guardianRef?: string;
+
+  @IsOptional()
+  @IsEnum(['json', 'csv'])
+  format?: 'json' | 'csv';
+
+  @IsOptional()
+  @IsBoolean()
+  singleUse?: boolean;
+}
+
+export class ManualDeliveryActionDto {
+  @IsEnum(AckStatusDto)
+  status: AckStatusDto;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+
+  @IsOptional()
+  @IsDateString()
+  appliedAt?: string;
+}
+
+export class CreateConsentExportDto {
+  @IsEnum(['DO_NOT_PROCESS', 'CHANGES_SINCE'])
+  exportType: 'DO_NOT_PROCESS' | 'CHANGES_SINCE';
+
+  @IsEnum(['CSV', 'JSON'])
+  format: 'CSV' | 'JSON';
+
+  @IsOptional()
+  @IsString()
+  purposeCode?: string;
+
+  @IsOptional()
+  @IsDateString()
+  since?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  cursor?: number;
 }

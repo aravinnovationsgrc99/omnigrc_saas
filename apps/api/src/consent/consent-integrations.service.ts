@@ -2,13 +2,15 @@ import {
   Injectable,
   Logger,
   BadRequestException,
+  ConflictException,
   NotFoundException,
   Optional,
   OnModuleInit,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { SchedulerLockService } from '../notifications/cron/scheduler-lock.service';
-import { ObligationCadence, RiskStatus, Role, TaskStatus } from '@omnigrc/shared';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType, ObligationCadence, RiskStatus, Role, TaskStatus } from '@omnigrc/shared';
 import { ConsentPrismaService } from './consent-prisma.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -30,6 +32,7 @@ import {
   AckStatusDto,
   CreateConsentIntegrationDto,
   IntegrationTypeDto,
+  ManualDeliveryActionDto,
   UpdateConsentIntegrationDto,
 } from './dto/consent.dto';
 
@@ -67,6 +70,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
     private readonly risksService: RisksService,
     private readonly ssrfHttpClient: SsrfSafeHttpClientService,
     @Optional() private readonly schedulerLock?: SchedulerLockService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   onModuleInit() {
@@ -125,6 +129,8 @@ export class ConsentIntegrationsService implements OnModuleInit {
     dto: CreateConsentIntegrationDto,
   ) {
     let normalizedEndpoint: string | null = null;
+    let assigneeUserId: string | null = null;
+    let assigneeRole: string | null = null;
     if (dto.type === IntegrationTypeDto.WEBHOOK) {
       if (!dto.endpointUrl || !dto.endpointUrl.trim()) {
         throw new BadRequestException('endpointUrl is required for WEBHOOK integrations.');
@@ -133,6 +139,25 @@ export class ConsentIntegrationsService implements OnModuleInit {
         allowLocalDemo: true,
       });
       normalizedEndpoint = dto.endpointUrl.trim();
+    } else if (dto.type === IntegrationTypeDto.MANUAL) {
+      assigneeUserId = dto.assigneeUserId?.trim() || null;
+      assigneeRole = dto.assigneeRole?.trim().toUpperCase() || null;
+      if (!assigneeUserId && !assigneeRole) {
+        throw new BadRequestException(
+          'MANUAL integrations require assigneeUserId or assigneeRole.',
+        );
+      }
+      if (assigneeUserId) {
+        const userExists = await TenantContext.run({ isSystemContext: true }, () =>
+          this.mainPrisma.user.findFirst({
+            where: { id: assigneeUserId!, organizationId },
+            select: { id: true },
+          }),
+        );
+        if (!userExists) {
+          throw new BadRequestException(`Assignee user "${assigneeUserId}" not found in organization.`);
+        }
+      }
     }
 
     const { plaintextSecret, prefix } = generateWebhookSigningSecret();
@@ -143,7 +168,9 @@ export class ConsentIntegrationsService implements OnModuleInit {
     const subscribedEvents =
       dto.subscribedEvents && dto.subscribedEvents.length > 0
         ? dto.subscribedEvents
-        : ['consent.granted', 'consent.withdrawn', 'consent.expired', 'notice.updated'];
+        : dto.type === IntegrationTypeDto.MANUAL
+          ? ['consent.withdrawn', 'consent.expired']
+          : ['consent.granted', 'consent.withdrawn', 'consent.expired', 'notice.updated'];
 
     const created = await this.consentPrisma.consentIntegration.create({
       data: {
@@ -157,6 +184,9 @@ export class ConsentIntegrationsService implements OnModuleInit {
         subscribedEvents,
         slaHours: dto.slaHours || 24,
         status: dto.status || 'ACTIVE',
+        assigneeUserId,
+        assigneeRole,
+        notifyEmail: Boolean(dto.notifyEmail),
         createdById: actorId,
       },
     });
@@ -209,12 +239,31 @@ export class ConsentIntegrationsService implements OnModuleInit {
       nextEndpoint = null;
     }
 
+    const nextAssigneeUserId =
+      nextType === 'MANUAL'
+        ? dto.assigneeUserId !== undefined
+          ? dto.assigneeUserId?.trim() || null
+          : existing.assigneeUserId
+        : null;
+    const nextAssigneeRole =
+      nextType === 'MANUAL'
+        ? dto.assigneeRole !== undefined
+          ? dto.assigneeRole?.trim().toUpperCase() || null
+          : existing.assigneeRole
+        : null;
+    if (nextType === 'MANUAL' && !nextAssigneeUserId && !nextAssigneeRole) {
+      throw new BadRequestException('MANUAL integrations require assigneeUserId or assigneeRole.');
+    }
+
     const updated = await this.consentPrisma.consentIntegration.update({
       where: { id: existing.id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.type !== undefined ? { type: dto.type } : {}),
         endpointUrl: nextEndpoint,
+        assigneeUserId: nextAssigneeUserId,
+        assigneeRole: nextAssigneeRole,
+        ...(dto.notifyEmail !== undefined ? { notifyEmail: Boolean(dto.notifyEmail) } : {}),
         ...(dto.subscribedPurposes !== undefined
           ? {
               subscribedPurposes: dto.subscribedPurposes
@@ -424,6 +473,15 @@ export class ConsentIntegrationsService implements OnModuleInit {
     });
 
     for (const integration of integrations) {
+      // MANUAL integrations only create action items for withdrawals and expiries
+      if (
+        integration.type === 'MANUAL' &&
+        params.eventType !== 'consent.withdrawn' &&
+        params.eventType !== 'consent.expired'
+      ) {
+        continue;
+      }
+
       const eventsList: string[] = integration.subscribedEvents || [];
       if (eventsList.length > 0 && !eventsList.includes(params.eventType)) {
         continue;
@@ -446,6 +504,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
           ? new Date(params.occurredAt.getTime() + (integration.slaHours || 24) * 3600_000)
           : null;
 
+      const isManual = integration.type === 'MANUAL';
       await tx.consentDelivery.create({
         data: {
           organizationId: params.organizationId,
@@ -454,13 +513,71 @@ export class ConsentIntegrationsService implements OnModuleInit {
           subjectId: params.subjectId || null,
           subjectSeq: params.subjectSeq ?? null,
           eventType: params.eventType,
-          status: 'PENDING',
+          status: isManual ? 'PENDING_ACTION' : 'PENDING',
+          assignedToUserId: isManual ? integration.assigneeUserId || null : null,
+          assignedToRole: isManual ? integration.assigneeRole || null : null,
           slaDueAt,
         },
       });
     }
 
     return updatedEvent;
+  }
+
+  async notifyManualAssignees(organizationId: string, consentEventId?: string | null) {
+    if (!this.notificationsService || !consentEventId) {
+      return;
+    }
+
+    const manualDeliveries = await TenantContext.run({ organizationId }, () =>
+      this.consentPrisma.consentDelivery.findMany({
+        where: {
+          organizationId,
+          status: 'PENDING_ACTION',
+          outboxEvent: { consentEventId },
+        },
+        include: { integration: true, outboxEvent: true },
+      }),
+    );
+
+    for (const del of manualDeliveries) {
+      const msg = `Manual consent action required (${del.integration.name}): ${del.eventType} for subject ref "${del.outboxEvent.subjectRef || del.subjectId}" (${del.outboxEvent.purposeCode || 'CONSENT'}).`;
+      const skipEmail = !del.integration.notifyEmail;
+
+      if (del.assignedToUserId) {
+        await TenantContext.run({ organizationId }, () =>
+          this.notificationsService!.notify({
+            organizationId,
+            userId: del.assignedToUserId!,
+            type: NotificationType.TASK_ASSIGNED,
+            message: msg,
+            entityType: 'CONSENT_DELIVERY',
+            entityId: del.id,
+            skipEmail,
+          }),
+        );
+      } else if (del.assignedToRole) {
+        const users = await TenantContext.run({ isSystemContext: true }, () =>
+          this.mainPrisma.user.findMany({
+            where: { organizationId, role: del.assignedToRole as any },
+            select: { id: true },
+          }),
+        );
+        for (const u of users) {
+          await TenantContext.run({ organizationId }, () =>
+            this.notificationsService!.notify({
+              organizationId,
+              userId: u.id,
+              type: NotificationType.TASK_ASSIGNED,
+              message: msg,
+              entityType: 'CONSENT_DELIVERY',
+              entityId: del.id,
+              skipEmail,
+            }),
+          );
+        }
+      }
+    }
   }
 
   async handlePostWithdrawProcessorTasks(
@@ -704,12 +821,34 @@ export class ConsentIntegrationsService implements OnModuleInit {
   // 4. DELIVERIES VIEW, DETAIL & REPLAY
   // ==========================================
 
-  async listDeliveries(organizationId: string, filter?: string) {
+  async listDeliveries(
+    organizationId: string,
+    filter?: string,
+    currentUser?: { userId?: string; role?: string },
+  ) {
     const now = new Date();
     const baseWhere: any = { organizationId };
 
     if (filter === 'pending') {
       baseWhere.status = 'PENDING';
+    } else if (filter === 'pending_action') {
+      baseWhere.status = 'PENDING_ACTION';
+    } else if (filter === 'my_actions') {
+      baseWhere.status = 'PENDING_ACTION';
+      const orConds: any[] = [];
+      if (currentUser?.userId) {
+        orConds.push({ assignedToUserId: currentUser.userId });
+      }
+      if (currentUser?.role) {
+        orConds.push({ assignedToRole: String(currentUser.role).toUpperCase() });
+      }
+      // Admins also see unassigned manual items in their org
+      if (currentUser?.role === Role.ADMIN || currentUser?.role === Role.MSSP_ADMIN) {
+        orConds.push({ status: 'PENDING_ACTION' });
+      }
+      if (orConds.length > 0) {
+        baseWhere.OR = orConds;
+      }
     } else if (filter === 'delivered') {
       baseWhere.status = 'DELIVERED';
     } else if (filter === 'acknowledged') {
@@ -721,12 +860,28 @@ export class ConsentIntegrationsService implements OnModuleInit {
       baseWhere.status = { not: 'ACKNOWLEDGED' };
     }
 
-    const [items, pending, delivered, acknowledged, failed, deadLettered, overdue] =
+    const myActionsOr: any[] = [];
+    if (currentUser?.userId) myActionsOr.push({ assignedToUserId: currentUser.userId });
+    if (currentUser?.role) myActionsOr.push({ assignedToRole: String(currentUser.role).toUpperCase() });
+    if (currentUser?.role === Role.ADMIN || currentUser?.role === Role.MSSP_ADMIN) {
+      myActionsOr.push({ status: 'PENDING_ACTION' });
+    }
+
+    const [items, pending, pendingAction, myActions, delivered, acknowledged, failed, deadLettered, overdue] =
       await Promise.all([
         this.consentPrisma.consentDelivery.findMany({
           where: baseWhere,
           include: {
-            integration: { select: { id: true, name: true, type: true, slaHours: true } },
+            integration: {
+              select: {
+                id: true,
+                name: true,
+                type: true,
+                slaHours: true,
+                assigneeUserId: true,
+                assigneeRole: true,
+              },
+            },
             outboxEvent: {
               select: {
                 id: true,
@@ -746,6 +901,14 @@ export class ConsentIntegrationsService implements OnModuleInit {
           take: 100,
         }),
         this.consentPrisma.consentDelivery.count({ where: { organizationId, status: 'PENDING' } }),
+        this.consentPrisma.consentDelivery.count({
+          where: { organizationId, status: 'PENDING_ACTION' },
+        }),
+        myActionsOr.length > 0
+          ? this.consentPrisma.consentDelivery.count({
+              where: { organizationId, status: 'PENDING_ACTION', OR: myActionsOr },
+            })
+          : Promise.resolve(0),
         this.consentPrisma.consentDelivery.count({ where: { organizationId, status: 'DELIVERED' } }),
         this.consentPrisma.consentDelivery.count({ where: { organizationId, status: 'ACKNOWLEDGED' } }),
         this.consentPrisma.consentDelivery.count({ where: { organizationId, status: 'FAILED' } }),
@@ -760,6 +923,8 @@ export class ConsentIntegrationsService implements OnModuleInit {
     return {
       counts: {
         pending,
+        pendingAction,
+        myActions,
         delivered,
         acknowledged,
         failed: failed + deadLettered,
@@ -767,6 +932,93 @@ export class ConsentIntegrationsService implements OnModuleInit {
         overdue,
       },
       items,
+    };
+  }
+
+  async recordManualAction(
+    organizationId: string,
+    actorId: string,
+    deliveryId: string,
+    dto: ManualDeliveryActionDto,
+  ) {
+    const delivery = await this.consentPrisma.consentDelivery.findFirst({
+      where: { id: deliveryId, organizationId },
+      include: { integration: true, outboxEvent: true },
+    });
+    if (!delivery) {
+      throw new NotFoundException(`Consent delivery "${deliveryId}" not found.`);
+    }
+    if (delivery.integration.type !== 'MANUAL') {
+      throw new BadRequestException('Manual action recording is only valid for MANUAL integrations.');
+    }
+
+    // Strict per-subject ordering: earlier seq must be ACKNOWLEDGED or DEAD_LETTERED first
+    if (delivery.subjectId && delivery.subjectSeq != null && delivery.subjectSeq > 1) {
+      const blocker = await this.consentPrisma.consentDelivery.findFirst({
+        where: {
+          organizationId,
+          integrationId: delivery.integrationId,
+          subjectId: delivery.subjectId,
+          subjectSeq: { lt: delivery.subjectSeq },
+          status: { notIn: ['ACKNOWLEDGED', 'DEAD_LETTERED'] },
+        },
+        select: { id: true, subjectSeq: true, status: true },
+      });
+      if (blocker) {
+        throw new ConflictException(
+          `Cannot complete seq ${delivery.subjectSeq} before earlier event seq ${blocker.subjectSeq} is acknowledged or dead-lettered (current status: ${blocker.status}).`,
+        );
+      }
+    }
+
+    const appliedAt = dto.appliedAt ? new Date(dto.appliedAt) : new Date();
+    const nextStatus = dto.status === AckStatusDto.FAILED ? 'FAILED' : 'ACKNOWLEDGED';
+
+    const receipt = await this.consentPrisma.$transaction(async (tx: any) => {
+      const ack = await tx.consentAcknowledgement.create({
+        data: {
+          organizationId,
+          deliveryId: delivery.id,
+          integrationId: delivery.integrationId,
+          outboxEventId: delivery.outboxEventId,
+          status: dto.status,
+          reason: dto.reason?.trim() || null,
+          appliedAt,
+        },
+      });
+      await tx.consentDelivery.update({
+        where: { id: delivery.id },
+        data: {
+          ackStatus: dto.status,
+          status: nextStatus,
+          ...(nextStatus === 'ACKNOWLEDGED'
+            ? { acknowledgedAt: new Date(), lastError: null }
+            : { lastError: dto.reason?.trim() || 'Manual action marked FAILED' }),
+        },
+      });
+      return ack;
+    });
+
+    await TenantContext.run({ organizationId }, async () => {
+      await this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'CONSENT_MANUAL_ACTION_RECORDED',
+        entityType: 'CONSENT_DELIVERY',
+        entityId: delivery.id,
+        metadata: {
+          integrationId: delivery.integrationId,
+          outboxEventId: delivery.outboxEventId,
+          ackStatus: dto.status,
+          nextStatus,
+        },
+      });
+    });
+
+    return {
+      deliveryId: delivery.id,
+      status: nextStatus,
+      receipt,
     };
   }
 

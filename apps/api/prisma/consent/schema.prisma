@@ -46,6 +46,7 @@ enum ConsentApiKeyStatus {
 enum IntegrationType {
   WEBHOOK
   PULL
+  MANUAL
 }
 
 enum IntegrationStatus {
@@ -56,6 +57,7 @@ enum IntegrationStatus {
 
 enum DeliveryStatus {
   PENDING
+  PENDING_ACTION
   DELIVERED
   ACKNOWLEDGED
   FAILED
@@ -72,6 +74,14 @@ enum ConsentActorType {
   SUBJECT
   GUARDIAN
   SYSTEM
+  STAFF
+}
+
+enum ConsentEventSource {
+  API
+  PORTAL
+  STAFF
+  IMPORTED
 }
 
 enum DsrType {
@@ -138,6 +148,8 @@ model Subject {
   language          String    @default("en")
   isMinor           Boolean   @default(false)
   guardianSubjectId String?
+  linkTokenVersion  Int       @default(1)
+  linksRevokedBefore DateTime?
   erasedAt          DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -162,12 +174,17 @@ model ConsentEvent {
   noticeVersion              Int
   action                     ConsentAction
   channel                    String
-  actorType                  ConsentActorType @default(SUBJECT)
+  actorType                  ConsentActorType   @default(SUBJECT)
+  actorUserId                String?
+  source                     ConsentEventSource @default(API)
+  batchId                    String?
+  proofEvidenceId            String?
+  proofEvidenceHash          String?
   guardianSubjectId          String?
   guardianVerificationMethod String?
   guardianAssertedAt         DateTime?
-  occurredAt                 DateTime         @default(now())
-  recordedAt                 DateTime         @default(now())
+  occurredAt                 DateTime           @default(now())
+  recordedAt                 DateTime           @default(now())
   idempotencyKey   String?
   proofTextHash    String?
   proofPayloadHash String?
@@ -183,6 +200,7 @@ model ConsentEvent {
   @@index([organizationId, subjectId, seq])
   @@index([organizationId, subjectId, recordedAt])
   @@index([organizationId, purposeId])
+  @@index([organizationId, batchId])
   @@map("consent_events")
 }
 
@@ -272,6 +290,9 @@ model ConsentIntegration {
   subscribedEvents       String[]
   slaHours               Int               @default(24)
   status                 IntegrationStatus @default(ACTIVE)
+  assigneeUserId         String?
+  assigneeRole           String?
+  notifyEmail            Boolean           @default(false)
   createdById            String?
   createdAt              DateTime          @default(now())
   updatedAt              DateTime          @updatedAt
@@ -327,6 +348,8 @@ model ConsentDelivery {
   slaDueAt              DateTime?
   slaTaskId             String?
   slaRiskId             String?
+  assignedToUserId      String?
+  assignedToRole        String?
   processorTasksCreated Boolean        @default(false)
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
@@ -339,6 +362,7 @@ model ConsentDelivery {
   @@index([organizationId, status, nextAttemptAt])
   @@index([organizationId, integrationId, subjectId, subjectSeq])
   @@index([organizationId, slaDueAt])
+  @@index([organizationId, status, assignedToUserId])
   @@map("consent_deliveries")
 }
 
@@ -391,4 +415,22 @@ model ConsentOrgSettings {
   updatedAt                DateTime @updatedAt
 
   @@map("consent_org_settings")
+}
+
+model ConsentExport {
+  id             String   @id @default(uuid())
+  organizationId String
+  exportedById   String
+  exportType     String
+  format         String
+  filtersJson    Json
+  rowCount       Int
+  sha256         String
+  filename       String
+  contentText    String
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@map("consent_exports")
 }

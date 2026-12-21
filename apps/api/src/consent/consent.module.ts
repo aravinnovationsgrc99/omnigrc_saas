@@ -12,6 +12,7 @@ import { ConsentPrismaService } from './consent-prisma.service';
 import { ConsentService } from './consent.service';
 import { ConsentIntegrationsService } from './consent-integrations.service';
 import { ConsentGovernanceService } from './consent-governance.service';
+import { ConsentStandaloneService } from './consent-standalone.service';
 import { ConsentController } from './consent.controller';
 import { ConsentV1Controller } from './consent-v1.controller';
 import {
@@ -38,6 +39,7 @@ import { ConsentLicenseGuard } from './consent-license.guard';
     ConsentService,
     ConsentIntegrationsService,
     ConsentGovernanceService,
+    ConsentStandaloneService,
     ConsentApiKeyGuard,
     ConsentApiKeyTenantInterceptor,
     ConsentLicenseGuard,
@@ -47,6 +49,7 @@ import { ConsentLicenseGuard } from './consent-license.guard';
     ConsentService,
     ConsentIntegrationsService,
     ConsentGovernanceService,
+    ConsentStandaloneService,
   ],
 })
 export class ConsentModule {}

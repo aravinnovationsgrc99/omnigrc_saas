@@ -9,10 +9,13 @@ import {
   Query,
   Body,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
   BadRequestException,
   Req,
   Res,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -23,6 +26,7 @@ import { Role } from '@omnigrc/shared';
 import { ConsentService } from './consent.service';
 import { ConsentIntegrationsService } from './consent-integrations.service';
 import { ConsentGovernanceService } from './consent-governance.service';
+import { ConsentStandaloneService } from './consent-standalone.service';
 import { ConsentLicenseGuard } from './consent-license.guard';
 import { LicenseVerificationService } from '../license-verification/license-verification.service';
 import {
@@ -38,6 +42,10 @@ import {
   UpdateDsrRequestDto,
   UpdateConsentOrgSettingsDto,
   ReportViolationIncidentDto,
+  ImportCsvDto,
+  GeneratePreferenceLinksDto,
+  ManualDeliveryActionDto,
+  CreateConsentExportDto,
 } from './dto/consent.dto';
 
 @Controller('consent')
@@ -48,6 +56,7 @@ export class ConsentController {
     private readonly consentService: ConsentService,
     private readonly integrationsService: ConsentIntegrationsService,
     private readonly governanceService: ConsentGovernanceService,
+    private readonly standaloneService: ConsentStandaloneService,
     private readonly licenseVerificationService: LicenseVerificationService,
   ) {}
 
@@ -169,6 +178,176 @@ export class ConsentController {
   // ==========================================
   // 3. SUBJECTS, EVENTS, CHECKPOINT & OUTBOX
   // ==========================================
+
+  @Get('subjects/import/template')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  getSubjectImportTemplate(@Res() res: Response) {
+    const csv = this.standaloneService.getSubjectImportTemplateCsv();
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="consent-subjects-template.csv"');
+    return res.send(csv);
+  }
+
+  @Post('subjects/import')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024 } }))
+  async importSubjects(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: ImportCsvDto,
+    @UploadedFile() file?: any,
+    @Query('dryRun') dryRunQuery?: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    const csvText = file?.buffer ? file.buffer.toString('utf8') : dto?.csv || '';
+    const dryRun =
+      dryRunQuery !== undefined
+        ? dryRunQuery === 'true' || dryRunQuery === '1'
+        : dto?.dryRun !== undefined
+          ? Boolean(dto.dryRun)
+          : true;
+    return this.standaloneService.importSubjectsCsv(organizationId, actorId, csvText, dryRun);
+  }
+
+  @Get('events/import/template')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  getLegacyEventsImportTemplate(@Res() res: Response) {
+    const csv = this.standaloneService.getLegacyEventsImportTemplateCsv();
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="consent-legacy-events-template.csv"');
+    return res.send(csv);
+  }
+
+  @Post('events/import')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024 } }))
+  async importLegacyEvents(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: ImportCsvDto,
+    @UploadedFile() file?: any,
+    @Query('dryRun') dryRunQuery?: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    const csvText = file?.buffer ? file.buffer.toString('utf8') : dto?.csv || '';
+    const dryRun =
+      dryRunQuery !== undefined
+        ? dryRunQuery === 'true' || dryRunQuery === '1'
+        : dto?.dryRun !== undefined
+          ? Boolean(dto.dryRun)
+          : true;
+    return this.standaloneService.importLegacyEventsCsv(organizationId, actorId, csvText, dryRun);
+  }
+
+  @Post('links/generate')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async generatePreferenceLinks(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: GeneratePreferenceLinksDto,
+    @Req() req: any,
+    @Res() res: Response,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    const originHeader = req.headers?.origin;
+    const baseUrl =
+      process.env.CONSENT_PREFERENCE_BASE_URL ||
+      process.env.PUBLIC_WEB_URL ||
+      (typeof originHeader === 'string' && originHeader.startsWith('http')
+        ? originHeader
+        : 'http://localhost:3000');
+    const result = await this.standaloneService.generatePreferenceLinks(
+      organizationId,
+      actorId,
+      dto,
+      baseUrl,
+    );
+    if (result.format === 'csv' && 'csv' in result) {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+      return res.send(result.csv);
+    }
+    return res.json(result);
+  }
+
+  @Post('subjects/:ref/revoke-links')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  async revokeSubjectLinks(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('ref') ref: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.standaloneService.revokeSubjectLinks(organizationId, actorId, ref);
+  }
+
+  @Post('staff-capture')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
+  async staffCapture(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: Role,
+    @Body() body: any,
+    @UploadedFile() file?: any,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    let parsedPurposes: any = body?.purposes;
+    if (typeof parsedPurposes === 'string') {
+      try {
+        parsedPurposes = JSON.parse(parsedPurposes);
+      } catch {
+        throw new BadRequestException('purposes must be a valid JSON array.');
+      }
+    }
+    const confirmedNoticeShown =
+      body?.confirmedNoticeShown === true || body?.confirmedNoticeShown === 'true';
+    const noticeVersion =
+      body?.noticeVersion !== undefined && body?.noticeVersion !== ''
+        ? Number(body.noticeVersion)
+        : undefined;
+    return this.standaloneService.staffAssistedCapture(
+      organizationId,
+      { userId, organizationId, role },
+      {
+        subjectExternalRef: body?.subjectExternalRef,
+        channel: body?.channel,
+        language: body?.language,
+        noticeId: body?.noticeId,
+        noticeVersion,
+        purposes: parsedPurposes,
+        confirmedNoticeShown,
+        occurredAt: body?.occurredAt,
+        note: body?.note,
+      },
+      file
+        ? {
+            originalname: file.originalname,
+            buffer: file.buffer,
+            mimetype: file.mimetype,
+          }
+        : undefined,
+    );
+  }
+
+  @Get('assignees')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listAssignees(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.standaloneService.listAssignees(organizationId);
+  }
 
   @Get('subjects')
   @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
@@ -422,12 +601,28 @@ export class ConsentController {
   @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listDeliveries(
     @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: Role,
     @Query('filter') filter?: string,
   ) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
     }
-    return this.integrationsService.listDeliveries(organizationId, filter);
+    return this.integrationsService.listDeliveries(organizationId, filter, { userId, role });
+  }
+
+  @Post('deliveries/:id/action')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async recordManualDeliveryAction(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Body() dto: ManualDeliveryActionDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.integrationsService.recordManualAction(organizationId, actorId, id, dto);
   }
 
   @Get('deliveries/:id')
@@ -588,5 +783,49 @@ export class ConsentController {
       throw new BadRequestException('Organization context required.');
     }
     return this.governanceService.applyTemplatePack(organizationId, actorId, pack);
+  }
+
+  // ==========================================
+  // 7. EXPORTS (PHASE B7 — ADMIN/ANALYST ONLY)
+  // ==========================================
+
+  @Get('exports')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listExports(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.standaloneService.listExports(organizationId);
+  }
+
+  @Post('exports')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async createExport(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: CreateConsentExportDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.standaloneService.createExport(organizationId, actorId, dto);
+  }
+
+  @Get('exports/:id/download')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async downloadExport(
+    @CurrentUser('organizationId') organizationId: string,
+    @Param('id') id: string,
+    @Query('token') token: string | undefined,
+    @Res() res: Response,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    const result = await this.standaloneService.downloadExport(organizationId, id, token);
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.setHeader('X-Content-SHA256', result.sha256);
+    return res.send(result.contentText);
   }
 }

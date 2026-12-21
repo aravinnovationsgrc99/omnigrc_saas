@@ -12,6 +12,7 @@ export interface NotifyParams {
   message: string;
   entityType: string;
   entityId: string;
+  skipEmail?: boolean;
 }
 
 @Injectable()
@@ -117,8 +118,10 @@ export class NotificationsService {
       };
       const priority = priorityMap[type] || PriorityLevel.P0;
 
-      // 3. Fan-out to Resend Email for users with emailNotifications enabled
-      const emailRecipients = targetUsers.filter((u) => u.emailNotifications !== false);
+      // 3. Fan-out to Resend Email for users with emailNotifications enabled (unless skipEmail)
+      const emailRecipients = params.skipEmail
+        ? []
+        : targetUsers.filter((u) => u.emailNotifications !== false);
       for (const u of emailRecipients) {
         const notifRecord = notificationRecords.find((n) => n.userId === u.id);
         if (notifRecord?.emailSentAt) {

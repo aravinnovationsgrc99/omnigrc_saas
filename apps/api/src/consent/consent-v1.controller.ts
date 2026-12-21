@@ -219,6 +219,7 @@ export class ConsentV1Controller {
     @Body()
     body: {
       token: string;
+      subjectRef?: string;
       purposes?: Array<{ code: string; action: 'GRANT' | 'DENY' | 'WITHDRAW' }>;
       withdrawAll?: boolean;
       channel?: string;
@@ -270,8 +271,9 @@ export class ConsentV1Controller {
       this.mainPrisma,
       payload.tenant,
     );
-    return TenantContext.run({ organizationId: payload.tenant }, () =>
-      this.governanceService.createDsrRequest(
+    return TenantContext.run({ organizationId: payload.tenant }, async () => {
+      await this.consentService.assertSubjectTokenNotRevoked(payload.tenant, payload);
+      return this.governanceService.createDsrRequest(
         payload.tenant,
         'SUBJECT_PREFERENCE_CENTRE',
         {
@@ -279,7 +281,7 @@ export class ConsentV1Controller {
           subjectRef: payload.subjectRef,
           details: body.details,
         },
-      ),
-    );
+      );
+    });
   }
 }
