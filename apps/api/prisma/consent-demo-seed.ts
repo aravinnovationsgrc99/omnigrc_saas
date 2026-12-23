@@ -2,6 +2,7 @@ import {
   PrismaClient as ConsentPrismaClient,
   ConsentAction,
   ConsentActorType,
+  ConsentEventSource,
   DeliveryStatus,
   DsrStatus,
   DsrType,
@@ -10,6 +11,7 @@ import {
   NoticeStatus,
   PurposeStatus,
 } from '@prisma/consent-client';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -19,7 +21,7 @@ import {
   hmacTenantValue,
 } from '../src/consent/consent-crypto.util';
 
-export async function seedConsentDemoSample(organizationId: string) {
+export async function seedConsentDemoSample(organizationId: string, adminUserId?: string) {
   const consentUrl =
     process.env.CONSENT_DATABASE_URL ||
     (process.env.DATABASE_URL
@@ -32,6 +34,7 @@ export async function seedConsentDemoSample(organizationId: string) {
 
   try {
     // Idempotent reset for demo org consent records (child tables first)
+    await consentPrisma.consentExport.deleteMany({ where: { organizationId } });
     await consentPrisma.consentAcknowledgement.deleteMany({ where: { organizationId } });
     await consentPrisma.consentDelivery.deleteMany({ where: { organizationId } });
     await consentPrisma.consentOutboxEvent.deleteMany({ where: { organizationId } });
@@ -339,6 +342,10 @@ export async function seedConsentDemoSample(organizationId: string) {
       noticeVersion: activeNotice.version,
       action: ConsentAction.GRANT,
       channel: 'PORTAL',
+      actorType: ConsentActorType.GUARDIAN,
+      guardianSubjectId: guardianSubject.id,
+      guardianVerificationMethod: 'DIGILOCKER_EKYC_ASSERTED',
+      guardianAssertedAtIso: minorOccurredAt.toISOString(),
       occurredAtIso: minorOccurredAt.toISOString(),
       proofTextHash: noticeHmac,
       proofPayloadHash: minorPayloadHmac,
@@ -465,8 +472,296 @@ export async function seedConsentDemoSample(organizationId: string) {
       });
     }
 
+    // Phase C: Imported subjects + IMPORTED legacy consent events (batchId)
+    const marketingPurpose =
+      createdPurposes.find((p) => p.code === 'MARKETING_OUTREACH') || createdPurposes[0];
+    const importedBatchId = 'imp_demo_batch_001';
+    const importedRefs = ['DEMO-IMP-0001', 'DEMO-IMP-0002'];
+    const importedWithdrawEvents: Array<{
+      id: string;
+      subjectId: string;
+      externalRef: string;
+      seq: number;
+      occurredAt: Date;
+    }> = [];
+    for (let idx = 0; idx < importedRefs.length; idx++) {
+      const extRef = importedRefs[idx];
+      const impSubj = await consentPrisma.subject.create({
+        data: {
+          organizationId,
+          externalRef: extRef,
+          identifierHashes: [],
+          language: 'en',
+        },
+      });
+      const impOccurredAt = new Date(Date.now() - 86400000 * (15 + idx));
+      const impRecordedAt = new Date(Date.now() - 86400000 * 2 + idx * 1000);
+      const impAction = idx === 0 ? ConsentAction.WITHDRAW : ConsentAction.GRANT;
+      const impPayloadHash = hmacTenantValue(
+        organizationId,
+        JSON.stringify({ externalRef: extRef, batchId: importedBatchId, action: impAction }),
+      );
+      const impHash = computeConsentEventHash({
+        organizationId,
+        subjectId: impSubj.id,
+        purposeId: marketingPurpose.id,
+        seq: 1,
+        noticeVersion: activeNotice.version,
+        action: impAction,
+        channel: 'IMPORT:LegacyClinicBinder',
+        actorType: ConsentActorType.SYSTEM,
+        actorUserId: adminUserId || null,
+        source: ConsentEventSource.IMPORTED,
+        batchId: importedBatchId,
+        occurredAtIso: impOccurredAt.toISOString(),
+        recordedAtIso: impRecordedAt.toISOString(),
+        proofTextHash: noticeHmac,
+        proofPayloadHash: impPayloadHash,
+        prevHash: 'GENESIS',
+      });
+      const impEv = await consentPrisma.consentEvent.create({
+        data: {
+          organizationId,
+          subjectId: impSubj.id,
+          purposeId: marketingPurpose.id,
+          seq: 1,
+          noticeId: activeNotice.id,
+          noticeVersion: activeNotice.version,
+          action: impAction,
+          channel: 'IMPORT:LegacyClinicBinder',
+          actorType: ConsentActorType.SYSTEM,
+          actorUserId: adminUserId || null,
+          source: ConsentEventSource.IMPORTED,
+          batchId: importedBatchId,
+          occurredAt: impOccurredAt,
+          recordedAt: impRecordedAt,
+          idempotencyKey: `seed-${extRef}-IMPORTED`,
+          proofTextHash: noticeHmac,
+          proofPayloadHash: impPayloadHash,
+          proofMetadata: { synthetic: true, sourceLabel: 'LegacyClinicBinder', batchId: importedBatchId },
+          prevHash: 'GENESIS',
+          hash: impHash,
+        },
+      });
+      await consentPrisma.consentState.create({
+        data: {
+          organizationId,
+          subjectId: impSubj.id,
+          purposeId: marketingPurpose.id,
+          status: impAction,
+          noticeVersion: activeNotice.version,
+          lastEventId: impEv.id,
+          lastEventHash: impHash,
+          channel: 'IMPORT:LegacyClinicBinder',
+        },
+      });
+      eventTotal++;
+      if (impAction === ConsentAction.WITHDRAW) {
+        importedWithdrawEvents.push({
+          id: impEv.id,
+          subjectId: impSubj.id,
+          externalRef: extRef,
+          seq: 1,
+          occurredAt: impOccurredAt,
+        });
+      }
+    }
+
+    // Phase C: Staff-assisted event (IN_PERSON, actorType STAFF)
+    const staffSubj = await consentPrisma.subject.create({
+      data: {
+        organizationId,
+        externalRef: 'DEMO-STAFF-0001',
+        identifierHashes: [],
+        language: 'en',
+      },
+    });
+    const staffOccurredAt = new Date(Date.now() - 86400000);
+    const staffPayloadHash = hmacTenantValue(
+      organizationId,
+      JSON.stringify({ externalRef: 'DEMO-STAFF-0001', channel: 'IN_PERSON', actorType: 'STAFF' }),
+    );
+    const staffHash = computeConsentEventHash({
+      organizationId,
+      subjectId: staffSubj.id,
+      purposeId: marketingPurpose.id,
+      seq: 1,
+      noticeVersion: activeNotice.version,
+      action: ConsentAction.WITHDRAW,
+      channel: 'IN_PERSON',
+      actorType: ConsentActorType.STAFF,
+      actorUserId: adminUserId || null,
+      source: ConsentEventSource.STAFF,
+      occurredAtIso: staffOccurredAt.toISOString(),
+      recordedAtIso: staffOccurredAt.toISOString(),
+      proofTextHash: noticeHmac,
+      proofPayloadHash: staffPayloadHash,
+      prevHash: 'GENESIS',
+    });
+    const staffEv = await consentPrisma.consentEvent.create({
+      data: {
+        organizationId,
+        subjectId: staffSubj.id,
+        purposeId: marketingPurpose.id,
+        seq: 1,
+        noticeId: activeNotice.id,
+        noticeVersion: activeNotice.version,
+        action: ConsentAction.WITHDRAW,
+        channel: 'IN_PERSON',
+        actorType: ConsentActorType.STAFF,
+        actorUserId: adminUserId || null,
+        source: ConsentEventSource.STAFF,
+        occurredAt: staffOccurredAt,
+        recordedAt: staffOccurredAt,
+        idempotencyKey: 'seed-DEMO-STAFF-0001-IN_PERSON',
+        proofTextHash: noticeHmac,
+        proofPayloadHash: staffPayloadHash,
+        proofMetadata: { synthetic: true, confirmedNoticeShown: true, channel: 'IN_PERSON' },
+        prevHash: 'GENESIS',
+        hash: staffHash,
+      },
+    });
+    await consentPrisma.consentState.create({
+      data: {
+        organizationId,
+        subjectId: staffSubj.id,
+        purposeId: marketingPurpose.id,
+        status: ConsentAction.WITHDRAW,
+        noticeVersion: activeNotice.version,
+        lastEventId: staffEv.id,
+        lastEventHash: staffHash,
+        channel: 'IN_PERSON',
+      },
+    });
+    eventTotal++;
+
+    // Phase C: MANUAL integration with 1 pending (within SLA) + 1 overdue PENDING_ACTION delivery
+    const demoManualInt = await consentPrisma.consentIntegration.create({
+      data: {
+        organizationId,
+        name: 'Branch Ops Manual Queue (Demo)',
+        type: IntegrationType.MANUAL,
+        endpointUrl: null,
+        signingSecretPrefix: 'cmp_manual_demo1',
+        signingSecretEncrypted: encryptWebhookSecret(
+          organizationId,
+          'whsec_demo_manual_not_used_for_http',
+        ),
+        subscribedPurposes: ['MARKETING_OUTREACH'],
+        subscribedEvents: ['consent.withdrawn', 'consent.expired'],
+        slaHours: 24,
+        status: IntegrationStatus.ACTIVE,
+        assigneeUserId: adminUserId || null,
+        assigneeRole: 'ADMIN',
+        notifyEmail: false,
+      },
+    });
+
+    // Pending manual action (due in 18h)
+    const pendingOutbox = await consentPrisma.consentOutboxEvent.create({
+      data: {
+        organizationId,
+        eventType: 'consent.withdrawn',
+        consentEventId: staffEv.id,
+        subjectId: staffSubj.id,
+        subjectRef: 'DEMO-STAFF-0001',
+        subjectSeq: 1,
+        purposeCode: marketingPurpose.code,
+        action: 'WITHDRAW',
+        noticeVersion: activeNotice.version,
+        occurredAt: staffOccurredAt,
+        payload: {
+          eventType: 'consent.withdrawn',
+          subjectRef: 'DEMO-STAFF-0001',
+          purposeCode: marketingPurpose.code,
+          action: 'WITHDRAW',
+          noticeVersion: activeNotice.version,
+          seq: 1,
+        },
+      },
+    });
+    await consentPrisma.consentDelivery.create({
+      data: {
+        organizationId,
+        integrationId: demoManualInt.id,
+        outboxEventId: pendingOutbox.id,
+        subjectId: staffSubj.id,
+        subjectSeq: 1,
+        eventType: 'consent.withdrawn',
+        status: DeliveryStatus.PENDING_ACTION,
+        assignedToUserId: adminUserId || null,
+        assignedToRole: 'ADMIN',
+        slaDueAt: new Date(Date.now() + 18 * 3600000),
+      },
+    });
+
+    // Overdue manual action (SLA missed 8h ago)
+    const overdueSource = importedWithdrawEvents[0];
+    if (overdueSource) {
+      const overdueOutbox = await consentPrisma.consentOutboxEvent.create({
+        data: {
+          organizationId,
+          eventType: 'consent.withdrawn',
+          consentEventId: overdueSource.id,
+          subjectId: overdueSource.subjectId,
+          subjectRef: overdueSource.externalRef,
+          subjectSeq: overdueSource.seq,
+          purposeCode: marketingPurpose.code,
+          action: 'WITHDRAW',
+          noticeVersion: activeNotice.version,
+          occurredAt: overdueSource.occurredAt,
+          payload: {
+            eventType: 'consent.withdrawn',
+            subjectRef: overdueSource.externalRef,
+            purposeCode: marketingPurpose.code,
+            action: 'WITHDRAW',
+            noticeVersion: activeNotice.version,
+            seq: overdueSource.seq,
+          },
+        },
+      });
+      await consentPrisma.consentDelivery.create({
+        data: {
+          organizationId,
+          integrationId: demoManualInt.id,
+          outboxEventId: overdueOutbox.id,
+          subjectId: overdueSource.subjectId,
+          subjectSeq: overdueSource.seq,
+          eventType: 'consent.withdrawn',
+          status: DeliveryStatus.PENDING_ACTION,
+          assignedToUserId: adminUserId || null,
+          assignedToRole: 'ADMIN',
+          slaDueAt: new Date(Date.now() - 8 * 3600000),
+        },
+      });
+    }
+
+    // Phase C: One Do-Not-Process ConsentExport record
+    const dnpRows = [
+      `DEMO-STAFF-0001,WITHDRAW,${staffOccurredAt.toISOString()}`,
+      ...(overdueSource
+        ? [`${overdueSource.externalRef},WITHDRAW,${overdueSource.occurredAt.toISOString()}`]
+        : []),
+    ];
+    const exportCsv = ['externalRef,state,since', ...dnpRows].join('\n');
+    const exportSha256 = crypto.createHash('sha256').update(exportCsv, 'utf8').digest('hex');
+    await consentPrisma.consentExport.create({
+      data: {
+        organizationId,
+        exportedById: adminUserId || 'SYSTEM_SEED',
+        exportType: 'DO_NOT_PROCESS',
+        format: 'CSV',
+        filtersJson: { exportType: 'DO_NOT_PROCESS', purposeCode: marketingPurpose.code },
+        rowCount: dnpRows.length,
+        sha256: exportSha256,
+        filename: `do-not-process-${marketingPurpose.code.toLowerCase()}-demo.csv`,
+        contentText: exportCsv,
+        expiresAt: new Date(Date.now() + 7 * 86400000),
+      },
+    });
+
     console.log(
-      `Consent demo sample seeded: ${createdPurposes.length} healthcare purposes (ACTIVE), 2 notices (en ACTIVE + hi DRAFT), 25 adults + guardian + minor, 2 DSRs (pending erasure +5d, overdue -3d), 1 retrying FAILED delivery, ${eventTotal} hash-chained events.`,
+      `Consent demo sample seeded: ${createdPurposes.length} healthcare purposes (ACTIVE), 2 notices (en ACTIVE + hi DRAFT), 25 adults + guardian + minor + 2 imported + 1 staff-assisted, 2 DSRs (pending erasure +5d, overdue -3d), 1 retrying FAILED webhook delivery, 1 MANUAL integration (1 pending + 1 overdue action), 1 DO_NOT_PROCESS export record, ${eventTotal} hash-chained events.`,
     );
   } finally {
     await consentPrisma.$disconnect();

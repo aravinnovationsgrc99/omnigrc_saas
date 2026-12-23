@@ -1177,7 +1177,7 @@ async function main() {
     }
   }
 
-  await seedConsentDemoSample(org.id);
+  await seedConsentDemoSample(org.id, createdUsers[0]?.id);
 
   console.log(
     `Bank demo seed completed: ${DEMO_ASSETS.length} assets, ${DEMO_VENDORS.length} vendors, ` +

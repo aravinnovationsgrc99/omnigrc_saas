@@ -623,6 +623,68 @@ async function main() {
         await saPrisma.$disconnect();
       }
     });
+
+    // 20. CMP No-API: Subject Import + Preference Links & QR (UI)
+    const noApiSubjRef = `GOLDEN-NOAPI-${Date.now()}`;
+    await runStep('20. CMP No-API Subject Import & Link QR (UI)', '20-cmp-noapi-import-qr.png', async () => {
+      await navTo(page, 'Consent');
+      await page.waitForSelector('[data-testid="consent-tab-standalone"]', { timeout: 15000 });
+      await page.click('[data-testid="consent-tab-standalone"]');
+      await page.fill('textarea[placeholder*="SUBJ-1001"]', `externalRef,language,isMinor,guardianRef\n${noApiSubjRef},en,false,`);
+      await page.click('button:has-text("Dry-Run Preview")');
+      await page.waitForSelector('[data-testid="subject-import-preview"]', { timeout: 10000 });
+      await page.click('button:has-text("Commit Subject Import")');
+      await page.waitForSelector('text=Created: 1', { timeout: 10000 });
+      await page.click('button:has-text("Preference Links & QR")');
+      await page.fill('textarea[placeholder*="SUBJ-1001"]', noApiSubjRef);
+      await page.click('button:has-text("Generate Links")');
+      await page.waitForSelector(`td:has-text("${noApiSubjRef}")`, { timeout: 10000 });
+      await page.locator('table tbody tr button:has-text("QR")').first().click();
+      await page.waitForSelector('text=Preference Link QR', { timeout: 10000 });
+      await page.click('button:has-text("Close")');
+      return `Imported ${noApiSubjRef} and rendered printable QR modal`;
+    });
+
+    // 21. CMP No-API: Staff-Assisted Capture (UI)
+    await runStep('21. CMP No-API Staff-Assisted Capture (UI)', '21-cmp-noapi-staff-capture.png', async () => {
+      await page.click('button:has-text("Staff-Assisted Capture")');
+      await page.fill('input[list="staff-subject-refs"]', noApiSubjRef);
+      await page.selectOption('select[aria-label="Staff capture decision for MARKETING_OUTREACH"]', 'WITHDRAW');
+      await page.check('input[type="checkbox"]');
+      await page.click('button:has-text("Record Staff-Assisted Consent")');
+      await page.waitForSelector('text=staff-assisted decision', { timeout: 10000 });
+      return `Recorded IN_PERSON staff withdrawal for ${noApiSubjRef}`;
+    });
+
+    // 22. CMP No-API: Manual Action Queue -> Mark Applied (UI)
+    await runStep('22. CMP No-API Manual Action Mark Applied (UI)', '22-cmp-noapi-manual-ack.png', async () => {
+      await page.click('[data-testid="consent-tab-deliveries"]');
+      await page.click('button:has-text("My Actions")');
+      await page.waitForSelector(`tr:has-text("${noApiSubjRef}")`, { timeout: 10000 });
+      await page.locator('tr', { hasText: noApiSubjRef }).first().locator('button:has-text("Act")').click();
+      await page.fill('textarea[placeholder*="Describe action taken"]', 'Golden path manual stop-processing applied.');
+      await page.click('button:has-text("Save Action")');
+      await page.waitForTimeout(800);
+      await page.click('button:has-text("Acknowledged")');
+      await page.waitForSelector(`tr:has-text("${noApiSubjRef}"):has-text("ACKNOWLEDGED")`, { timeout: 10000 });
+      return `Manual PENDING_ACTION for ${noApiSubjRef} marked APPLIED -> ACKNOWLEDGED`;
+    });
+
+    // 23. CMP No-API: Suppression Export (UI)
+    await runStep('23. CMP No-API Do-Not-Process Export (UI)', '23-cmp-noapi-export.png', async () => {
+      await page.click('[data-testid="consent-tab-exports"]');
+      await page.waitForSelector('text=Export History', { timeout: 10000 });
+      await page.waitForSelector('table tbody tr', { timeout: 5000 }).catch(() => {});
+      const beforeRows = await page.locator('table tbody tr').count();
+      await page.click('button:has-text("Generate Export")');
+      await page.waitForSelector('text=Export generated (', { timeout: 10000 });
+      await page.waitForFunction(
+        (prev) => document.querySelectorAll('table tbody tr').length > prev,
+        beforeRows,
+        { timeout: 10000 },
+      );
+      return `Generated audited Do-Not-Process CSV export (rows ${beforeRows} -> ${beforeRows + 1})`;
+    });
   } finally {
     const pProc = portalProc as ChildProcess | null;
     const hProc = hospitalProc as ChildProcess | null;

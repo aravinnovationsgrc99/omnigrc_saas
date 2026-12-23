@@ -44,8 +44,8 @@ Set the following required environment variables (never commit secrets or passwo
 | `LICENSE_VERIFICATION_PUBLIC_KEY` | Ed25519 public key PEM for signed license verification |
 | `LICENSE_VERIFICATION_KEY_ID` | Signing key identifier (`arav-license-v1-2026` default) |
 | `DEPLOYMENT_ID` | Deployment identity binding for license artifacts |
-| `CONTROL_PLANE_M2M_SECRET` | Internal M2M secret |
-| `CONTROL_PLANE_PROVISIONING_SECRET` | Provisioning guard secret |
+| `CONTROL_PLANE_M2M_SECRET` | Required internal M2M secret (`api-consent` startup fails if both this and `CONTROL_PLANE_PROVISIONING_SECRET` are empty) |
+| `CONTROL_PLANE_PROVISIONING_SECRET` | Required provisioning guard secret (at least one of this or `CONTROL_PLANE_M2M_SECRET` must be non-empty) |
 | `ADMIN_EMAIL` | First organization administrator email (for `create-first-admin`) |
 | `ADMIN_PASSWORD` | First organization administrator password (>= 14 chars) |
 | `ORG_NAME` | Organization name created by `create-first-admin` |
@@ -63,14 +63,16 @@ Set the following required environment variables (never commit secrets or passwo
 ## 3. Install & Boot from an Empty Database
 
 ```bash
+# Always pass --env-file <path-to-env> if not using .env in the repo root.
+# Quote PEM values containing spaces/newlines if sourcing the env file in a shell.
 # 1. Build standalone + tools images, run migrations on both databases, and boot api-consent + web-consent (no clamav/AI)
-docker compose -f docker-compose.self-hosted.yml --profile consent-only --profile tools build
-docker compose -f docker-compose.self-hosted.yml --profile consent-only up -d api-consent web-consent
+docker compose -f docker-compose.self-hosted.yml --env-file .env --profile consent-only --profile tools build
+docker compose -f docker-compose.self-hosted.yml --env-file .env --profile consent-only up -d --wait api-consent web-consent
 
 # 2. Verify services & restricted DB role startup checks
-docker compose -f docker-compose.self-hosted.yml --profile consent-only ps api-consent web-consent postgres redis migrate
-docker compose -f docker-compose.self-hosted.yml logs migrate
-docker compose -f docker-compose.self-hosted.yml logs api-consent | head -n 40
+docker compose -f docker-compose.self-hosted.yml --env-file .env --profile consent-only ps api-consent web-consent postgres redis migrate
+docker compose -f docker-compose.self-hosted.yml --env-file .env --profile consent-only logs migrate
+docker compose -f docker-compose.self-hosted.yml --env-file .env --profile consent-only logs api-consent | head -n 40
 ```
 
 ---
@@ -109,6 +111,16 @@ docker compose -f docker-compose.self-hosted.yml --profile tools run --rm \
 5. In your browser application, serve/load `/sdk/consent.js`:
    - Initialize the banner with your `publishableKey` and `subjectToken` endpoint, and link users to `/consent/preferences?token=...`.
 6. Optionally register downstream systems under **Consent > Integrations** (`WEBHOOK` requires HTTPS in `NODE_ENV=production`) and record processing outcomes via `POST /v1/consent/events/:id/ack`.
+
+### Standalone (No-API) Quickstart
+
+1. Open **Consent > Purposes**, apply the `healthcare` pack (`DRAFT`), review placeholders/legal bases, and activate purposes and the notice (`ACTIVE`).
+2. Open **Consent > Standalone Ops > Subject Import**, download the CSV template (`externalRef,language,isMinor,guardianRef`), run **Dry-Run Preview**, and commit.
+3. Open **Preference Links & QR** to generate signed expiring links (CSV or printable QR). Distribute via your own channel (OMNiGRC sends no SMS/email to subjects).
+4. Open **Consent > Integrations > New Integration** and create a `MANUAL` integration (no endpoint; choose an assignee user or role and `slaHours`).
+5. Open **Consent > Standalone Ops > Staff-Assisted Capture** to record `IN_PERSON`, `PAPER`, or `PHONE` consent/withdrawal (confirming the person was shown the notice).
+6. Open **Consent > Deliveries > My Actions**, click **Act** on the `PENDING_ACTION` item, and mark `APPLIED` (`ACKNOWLEDGED`).
+7. Open **Consent > Exports**, generate a `DO_NOT_PROCESS` CSV export for the purpose, and download it via the expiring link (SHA-256 recorded and audited).
 
 ---
 
