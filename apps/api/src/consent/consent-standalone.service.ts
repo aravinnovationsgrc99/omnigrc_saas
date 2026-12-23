@@ -78,7 +78,7 @@ const FORBIDDEN_PII_COLS = new Set([
 
 const VALID_ACTIONS = new Set(['GRANT', 'DENY', 'WITHDRAW', 'EXPIRE']);
 const VALID_STAFF_CHANNELS = new Set(['IN_PERSON', 'PAPER', 'PHONE']);
-const MAX_LINK_TTL_SECONDS = 30 * 86_400; // 30 days max for client-sent standalone links
+const MAX_LINK_TTL_SECONDS = 365 * 86_400; // Up to 365 days max per org link policy
 
 function escapeCsvCell(raw: unknown): string {
   const str = raw === null || raw === undefined ? '' : String(raw);
@@ -459,10 +459,20 @@ export class ConsentStandaloneService {
       throw new BadRequestException('Bulk link generation supports at most 500 subjects per request.');
     }
 
+    const orgSettings = await this.consentPrisma.consentOrgSettings.findFirst({
+      where: { organizationId },
+      select: { defaultLinkTtlDays: true },
+    });
+    const defaultTtlDays = Math.min(365, Math.max(1, orgSettings?.defaultLinkTtlDays ?? 30));
     const ttlSeconds = Math.min(
       MAX_LINK_TTL_SECONDS,
-      Math.max(60, dto.ttlSeconds ?? 7 * 86_400),
+      Math.max(60, dto.ttlSeconds ?? defaultTtlDays * 86_400),
     );
+    const ttlDays = Math.round((ttlSeconds / 86_400) * 100) / 100;
+    const warning =
+      ttlSeconds > 30 * 86_400
+        ? `Link lifetime is ${ttlDays} days (> 30 days). Longer-lived links increase exposure if forwarded or leaked; revoke immediately if compromised.`
+        : null;
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const links: Array<{
       externalRef: string;
@@ -470,6 +480,7 @@ export class ConsentStandaloneService {
       token: string;
       expiresAt: string;
       tokenVersion: number;
+      issuedById: string;
     }> = [];
 
     for (const ref of cleanRefs) {
@@ -507,6 +518,7 @@ export class ConsentStandaloneService {
         token: signed.token,
         expiresAt: signed.expiresAt,
         tokenVersion: subject.linkTokenVersion,
+        issuedById: actorId,
       });
     }
 
@@ -520,6 +532,7 @@ export class ConsentStandaloneService {
         metadata: {
           count: links.length,
           ttlSeconds,
+          issuedById: actorId,
           singleUse: Boolean(dto.singleUse),
           hasGuardianRef: Boolean(dto.guardianRef?.trim()),
         },
@@ -527,10 +540,10 @@ export class ConsentStandaloneService {
     );
 
     if (dto.format === 'csv') {
-      const csvLines = ['externalRef,link,expiresAt'];
+      const csvLines = ['externalRef,link,expiresAt,issuedById'];
       for (const item of links) {
         csvLines.push(
-          `${escapeCsvCell(item.externalRef)},${escapeCsvCell(item.link)},${escapeCsvCell(item.expiresAt)}`,
+          `${escapeCsvCell(item.externalRef)},${escapeCsvCell(item.link)},${escapeCsvCell(item.expiresAt)},${escapeCsvCell(item.issuedById)}`,
         );
       }
       return {
@@ -538,6 +551,8 @@ export class ConsentStandaloneService {
         filename: `consent-preference-links-${new Date().toISOString().slice(0, 10)}.csv`,
         csv: csvLines.join('\n'),
         count: links.length,
+        ttlDays,
+        warning,
       };
     }
 
@@ -545,8 +560,157 @@ export class ConsentStandaloneService {
       format: 'json',
       count: links.length,
       ttlSeconds,
+      ttlDays,
+      issuedById: actorId,
+      warning,
       note: 'OMNiGRC sends no SMS or email to subjects. Deliver these links or QR codes through your own channel.',
       links,
+    };
+  }
+
+  async bulkRevokeLinks(
+    organizationId: string,
+    actorId: string,
+    input: { subjectRefs?: string[]; all?: boolean },
+  ) {
+    const now = new Date();
+    const cleanRefs = Array.from(
+      new Set((input.subjectRefs || []).map((r) => String(r || '').trim()).filter(Boolean)),
+    );
+    if (!input.all && cleanRefs.length === 0) {
+      throw new BadRequestException('Provide subjectRefs or set all=true.');
+    }
+
+    const where: any = { organizationId };
+    if (!input.all) {
+      where.OR = [{ externalRef: { in: cleanRefs } }, { id: { in: cleanRefs } }];
+    }
+
+    const updated = await this.consentPrisma.subject.updateMany({
+      where,
+      data: {
+        linkTokenVersion: { increment: 1 },
+        linksRevokedBefore: now,
+      },
+    });
+
+    await this.runWithOrgContext(organizationId, actorId, () =>
+      this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'CONSENT_BULK_LINKS_REVOKED',
+        entityType: 'CONSENT_SUBJECT',
+        entityId: organizationId,
+        metadata: {
+          revokedAll: Boolean(input.all),
+          requestedCount: input.all ? null : cleanRefs.length,
+          revokedCount: updated.count,
+          linksRevokedBefore: now.toISOString(),
+        },
+      }),
+    );
+
+    return {
+      revokedCount: updated.count,
+      all: Boolean(input.all),
+      linksRevokedBefore: now.toISOString(),
+    };
+  }
+
+  async reissuePreferenceLink(
+    organizationId: string,
+    actorId: string,
+    ref: string,
+    input: { ttlSeconds?: number; guardianRef?: string; singleUse?: boolean },
+    baseUrl: string,
+  ) {
+    const now = new Date();
+    let subject = await this.consentPrisma.subject.findFirst({
+      where: {
+        organizationId,
+        OR: [{ externalRef: ref }, { id: ref }],
+      },
+      select: { id: true, externalRef: true, linkTokenVersion: true },
+    });
+    if (!subject) {
+      subject = await this.consentPrisma.subject.create({
+        data: {
+          organizationId,
+          externalRef: ref,
+          identifierHashes: [],
+          language: 'en',
+          linkTokenVersion: 1,
+        },
+        select: { id: true, externalRef: true, linkTokenVersion: true },
+      });
+    }
+
+    const previousTokenVersion = subject.linkTokenVersion;
+    const updated = await this.consentPrisma.subject.update({
+      where: { id: subject.id },
+      data: {
+        linkTokenVersion: { increment: 1 },
+        linksRevokedBefore: now,
+      },
+      select: { id: true, externalRef: true, linkTokenVersion: true, linksRevokedBefore: true },
+    });
+
+    const orgSettings = await this.consentPrisma.consentOrgSettings.findFirst({
+      where: { organizationId },
+      select: { defaultLinkTtlDays: true },
+    });
+    const defaultTtlDays = Math.min(365, Math.max(1, orgSettings?.defaultLinkTtlDays ?? 30));
+    const ttlSeconds = Math.min(
+      MAX_LINK_TTL_SECONDS,
+      Math.max(60, input.ttlSeconds ?? defaultTtlDays * 86_400),
+    );
+    const ttlDays = Math.round((ttlSeconds / 86_400) * 100) / 100;
+    const warning =
+      ttlSeconds > 30 * 86_400
+        ? `Link lifetime is ${ttlDays} days (> 30 days). Longer-lived links increase exposure if forwarded or leaked.`
+        : null;
+
+    const signed = signSubjectToken({
+      organizationId,
+      subjectRef: updated.externalRef,
+      guardianRef: input.guardianRef?.trim() || undefined,
+      ttlSeconds,
+      maxTtlSeconds: MAX_LINK_TTL_SECONDS,
+      scope: 'PREFERENCES',
+      tokenVersion: updated.linkTokenVersion,
+      singleUse: Boolean(input.singleUse),
+    });
+
+    const link = `${baseUrl.replace(/\/+$/, '')}/consent/preferences?token=${encodeURIComponent(signed.token)}`;
+
+    await this.runWithOrgContext(organizationId, actorId, () =>
+      this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'CONSENT_PREFERENCE_LINK_REISSUED',
+        entityType: 'CONSENT_SUBJECT',
+        entityId: updated.id,
+        metadata: {
+          issuedById: actorId,
+          previousTokenVersion,
+          newTokenVersion: updated.linkTokenVersion,
+          ttlSeconds,
+          singleUse: Boolean(input.singleUse),
+        },
+      }),
+    );
+
+    return {
+      externalRef: updated.externalRef,
+      link,
+      token: signed.token,
+      expiresAt: signed.expiresAt,
+      tokenVersion: updated.linkTokenVersion,
+      previousTokenVersion,
+      issuedById: actorId,
+      issuedAt: now.toISOString(),
+      ttlDays,
+      warning,
     };
   }
 

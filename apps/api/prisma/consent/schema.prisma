@@ -434,6 +434,9 @@ model ConsentOrgSettings {
   dsrResponseTemplates     Json?
   postErasureRetentionDays Int      @default(1095)
   noticeApprovalRequired   Boolean  @default(false)
+  defaultLinkTtlDays       Int      @default(30)
+  branding                 Json?
+  supportedLanguages       String[] @default(["en", "hi"])
   updatedById              String?
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt

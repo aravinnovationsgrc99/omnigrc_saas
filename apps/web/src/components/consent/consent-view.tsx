@@ -231,6 +231,14 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [dsrDueByType, setDsrDueByType] = useState<Record<string, number>>({});
   const [noticeApprovalRequired, setNoticeApprovalRequired] = useState<boolean>(false);
   const [noticeApprovalEnvForced, setNoticeApprovalEnvForced] = useState<boolean>(false);
+  const [defaultLinkTtlDays, setDefaultLinkTtlDays] = useState<number>(30);
+  const [supportedLanguagesText, setSupportedLanguagesText] = useState<string>('en, hi');
+  const [brandPrimaryColor, setBrandPrimaryColor] = useState<string>('#0f6e6a');
+  const [brandContrastRatio, setBrandContrastRatio] = useState<number | null>(null);
+  const [brandLogoDataUri, setBrandLogoDataUri] = useState<string>('');
+  const [brandContactText, setBrandContactText] = useState<string>('');
+  const [brandGrievanceText, setBrandGrievanceText] = useState<string>('');
+  const [brandFooterLinksText, setBrandFooterLinksText] = useState<string>('');
   const [legalGuidanceNote, setLegalGuidanceNote] = useState<string>('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [lastErasureSummary, setLastErasureSummary] = useState<string | null>(null);
@@ -341,6 +349,24 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         setDsrDueByType(settingsRes.dsrDueDaysByType || {});
         setNoticeApprovalRequired(Boolean(settingsRes.noticeApprovalRequired));
         setNoticeApprovalEnvForced(Boolean(settingsRes.noticeApprovalEnvForced));
+        setDefaultLinkTtlDays(settingsRes.defaultLinkTtlDays ?? 30);
+        setSupportedLanguagesText(
+          Array.isArray(settingsRes.supportedLanguages)
+            ? settingsRes.supportedLanguages.join(', ')
+            : 'en, hi',
+        );
+        if (settingsRes.branding) {
+          setBrandPrimaryColor(settingsRes.branding.primaryColor || '#0f6e6a');
+          setBrandContrastRatio(settingsRes.branding.contrastRatio ?? null);
+          setBrandLogoDataUri(settingsRes.branding.logoDataUri || '');
+          setBrandContactText(settingsRes.branding.contactText || '');
+          setBrandGrievanceText(settingsRes.branding.grievanceText || '');
+          setBrandFooterLinksText(
+            Array.isArray(settingsRes.branding.footerLinks)
+              ? settingsRes.branding.footerLinks.map((l: any) => `${l.label}|${l.url}`).join('\n')
+              : '',
+          );
+        }
         setLegalGuidanceNote(settingsRes.legalGuidanceNote || '');
       }
     } catch (err: any) {
@@ -664,21 +690,68 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     e.preventDefault();
     setSavingSettings(true);
     try {
-      await apiRequest('/consent/settings', {
+      const supportedLanguages = supportedLanguagesText
+        .split(/[\n,;]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      const footerLinks = brandFooterLinksText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const idx = line.indexOf('|');
+          if (idx < 0) return { label: line, url: '' };
+          return { label: line.slice(0, idx).trim(), url: line.slice(idx + 1).trim() };
+        });
+      const updated = await apiRequest<any>('/consent/settings', {
         method: 'PUT',
         body: JSON.stringify({
           dsrDefaultDueDays: Number(dsrDueDays),
           dsrDueDaysByType: dsrDueByType,
           postErasureRetentionDays: Number(retentionDays),
           noticeApprovalRequired,
+          defaultLinkTtlDays: Number(defaultLinkTtlDays),
+          supportedLanguages,
+          branding: {
+            primaryColor: brandPrimaryColor.trim() || '#0f6e6a',
+            logoDataUri: brandLogoDataUri.trim() || null,
+            contactText: brandContactText.trim() || null,
+            grievanceText: brandGrievanceText.trim() || null,
+            footerLinks,
+          },
         }),
       });
-      showToast('Consent retention and DSR SLA settings saved.', 'success');
+      if (updated?.branding?.contrastRatio !== undefined) {
+        setBrandContrastRatio(updated.branding.contrastRatio);
+      }
+      showToast('Consent settings, branding, languages, and link policy saved.', 'success');
       await loadAll(subjectSearch, deliveryFilter);
     } catch (err: any) {
       showToast(err?.message || 'Failed to save settings.', 'error');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleUploadBrandingLogo = async (file: File) => {
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const tokens = getStoredTokens();
+      const res = await fetch(`${API_BASE_URL}/consent/settings/logo`, {
+        method: 'POST',
+        headers: tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {},
+        body: fd,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || `Logo upload failed (${res.status})`);
+      }
+      const data = await res.json();
+      setBrandLogoDataUri(data?.branding?.logoDataUri || '');
+      showToast('Branding logo uploaded through Evidence Service.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Logo upload failed.', 'error');
     }
   };
 
@@ -2079,6 +2152,123 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                     />
                   </div>
                 ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Default Link Lifetime (Days, 1–365)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    disabled={!isAdmin}
+                    value={defaultLinkTtlDays}
+                    onChange={(e) => setDefaultLinkTtlDays(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                  {defaultLinkTtlDays > 30 && (
+                    <p className="mt-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
+                      Warning: lifetime &gt; 30 days increases exposure if links are forwarded.
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Supported Languages (comma-separated)
+                  </label>
+                  <input
+                    disabled={!isAdmin}
+                    value={supportedLanguagesText}
+                    onChange={(e) => setSupportedLanguagesText(e.target.value)}
+                    placeholder="en, hi, ta"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Primary Color (hex, WCAG AA &ge; 4.5:1 on white)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      disabled={!isAdmin}
+                      value={/^#[0-9a-fA-F]{6}$/.test(brandPrimaryColor) ? brandPrimaryColor : '#0f6e6a'}
+                      onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                      className="h-8 w-10 rounded border border-slate-300"
+                    />
+                    <input
+                      disabled={!isAdmin}
+                      value={brandPrimaryColor}
+                      onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                      placeholder="#0f6e6a"
+                      className="px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg w-32"
+                    />
+                    {brandContrastRatio !== null && (
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        Contrast: {brandContrastRatio}:1
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Logo Upload (PNG/JPEG/WebP &le; 256 KB via Evidence Service) or Data URI
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isAdmin && (
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleUploadBrandingLogo(f);
+                        }}
+                        className="text-xs"
+                      />
+                    )}
+                    <input
+                      disabled={!isAdmin}
+                      value={brandLogoDataUri}
+                      onChange={(e) => setBrandLogoDataUri(e.target.value)}
+                      placeholder="data:image/png;base64,..."
+                      className="flex-1 min-w-[200px] px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Text</label>
+                  <input
+                    disabled={!isAdmin}
+                    value={brandContactText}
+                    onChange={(e) => setBrandContactText(e.target.value)}
+                    placeholder="privacy@example.com"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Grievance Officer Text</label>
+                  <input
+                    disabled={!isAdmin}
+                    value={brandGrievanceText}
+                    onChange={(e) => setBrandGrievanceText(e.target.value)}
+                    placeholder="Grievance Officer, Example Org"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Footer Links (one per line: Label|https://example.com/privacy)
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={!isAdmin}
+                    value={brandFooterLinksText}
+                    onChange={(e) => setBrandFooterLinksText(e.target.value)}
+                    placeholder="Privacy Policy|https://example.com/privacy"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
               </div>
               {isAdmin && (
                 <div>

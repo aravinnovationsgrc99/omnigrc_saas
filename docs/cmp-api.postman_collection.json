@@ -1,0 +1,163 @@
+{
+  "info": {
+    "name": "OMNiGRC Consent Management API v1",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:3001" },
+    { "key": "secretKey", "value": "cmp_sk_live_REPLACE_ME" },
+    { "key": "publishableKey", "value": "cmp_pk_live_REPLACE_ME" },
+    { "key": "subjectRef", "value": "SUBJ-1001" },
+    { "key": "purposeCode", "value": "MARKETING" },
+    { "key": "subjectToken", "value": "" },
+    { "key": "eventId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Mint Subject Token (SECRET)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-API-Key", "value": "{{secretKey}}" }
+        ],
+        "url": "{{baseUrl}}/v1/consent/subject-token",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"subjectRef\": \"{{subjectRef}}\",\n  \"ttlSeconds\": 900,\n  \"scope\": \"PREFERENCES\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Get Active Notices & Branding",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-API-Key", "value": "{{publishableKey}}" }],
+        "url": "{{baseUrl}}/v1/consent/notices/active?lang=en"
+      }
+    },
+    {
+      "name": "Capture Consent",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-API-Key", "value": "{{publishableKey}}" }
+        ],
+        "url": "{{baseUrl}}/v1/consent/capture",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"subjectToken\": \"{{subjectToken}}\",\n  \"purposes\": [{ \"code\": \"{{purposeCode}}\", \"action\": \"GRANT\" }],\n  \"noticeVersion\": 1,\n  \"channel\": \"WEB_SDK\",\n  \"idempotencyKey\": \"postman-cap-1\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Check Consent (SECRET)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-API-Key", "value": "{{secretKey}}" }
+        ],
+        "url": "{{baseUrl}}/v1/consent/check",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"subjectRef\": \"{{subjectRef}}\",\n  \"purposeCode\": \"{{purposeCode}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Read Own State",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-API-Key", "value": "{{publishableKey}}" }],
+        "url": "{{baseUrl}}/v1/consent/state?subjectToken={{subjectToken}}"
+      }
+    },
+    {
+      "name": "Get Subject State (SECRET)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-API-Key", "value": "{{secretKey}}" }],
+        "url": "{{baseUrl}}/v1/consent/subjects/{{subjectRef}}/state"
+      }
+    },
+    {
+      "name": "Export Subject CSV (SECRET)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-API-Key", "value": "{{secretKey}}" }],
+        "url": "{{baseUrl}}/v1/consent/subjects/{{subjectRef}}/export"
+      }
+    },
+    {
+      "name": "Pull Changes by Cursor (SECRET)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-API-Key", "value": "{{secretKey}}" }],
+        "url": "{{baseUrl}}/v1/consent/changes?since=0&limit=50"
+      }
+    },
+    {
+      "name": "Acknowledge Event (SECRET)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-API-Key", "value": "{{secretKey}}" }
+        ],
+        "url": "{{baseUrl}}/v1/consent/events/{{eventId}}/ack",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"APPLIED\",\n  \"reason\": \"Applied downstream\",\n  \"appliedAt\": \"2026-12-23T12:00:00.000Z\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Create DSR (PUBLISHABLE)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-API-Key", "value": "{{publishableKey}}" }
+        ],
+        "url": "{{baseUrl}}/v1/consent/dsr",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"type\": \"ACCESS\",\n  \"subjectRef\": \"{{subjectRef}}\",\n  \"details\": \"Requesting consent summary\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Get Preference Centre Data",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/v1/consent/preferences?token={{subjectToken}}&lang=en"
+      }
+    },
+    {
+      "name": "Submit Preference Centre Update",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/v1/consent/preferences/submit",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"token\": \"{{subjectToken}}\",\n  \"purposes\": [{ \"code\": \"{{purposeCode}}\", \"action\": \"WITHDRAW\" }],\n  \"channel\": \"PREFERENCE_CENTRE\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Submit Preference Centre DSR",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/v1/consent/preferences/dsr",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"token\": \"{{subjectToken}}\",\n  \"type\": \"GRIEVANCE\",\n  \"details\": \"Please review my preferences\"\n}"
+        }
+      }
+    }
+  ]
+}

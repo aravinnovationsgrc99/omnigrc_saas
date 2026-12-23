@@ -1,0 +1,380 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "OMNiGRC Consent Management API",
+    "version": "1.0.0",
+    "description": "Public server-to-server, browser SDK, and hosted preference-centre API for OMNiGRC Consent Management.\n\n### Versioning Policy\nAll endpoints live under the `/v1/consent/*` URI prefix. Additive fields and new optional query/body parameters are backwards-compatible within `v1`. Breaking changes require a new major prefix (`/v2/consent/*`) with advance deprecation notice.\n\n### Idempotency\n- `POST /v1/consent/capture`: pass `idempotencyKey` (unique per organization) to make retries safe.\n- Webhook delivery: inspect `X-Consent-Event-Id` header for receiver-side deduplication.\n- `POST /v1/consent/events/{id}/ack`: acknowledgements are append-only; duplicate `APPLIED` receipts are safely recorded.\n\n### Rate Limits\n- API-key routes: sliding 60s window per API key (`rateLimitPerMin`, default `120`). Exceeding returns `429 Too Many Requests`.\n- Public `subjectToken` routes (`/preferences`, `/preferences/submit`, `/preferences/dsr`): sliding 60s window per IP (`CONSENT_TOKEN_RATE_LIMIT_PER_IP_PER_MIN`, default `60`) and per token hash (`CONSENT_TOKEN_RATE_LIMIT_PER_TOKEN_PER_MIN`, default `30`), returning `429` with `Retry-After`.\n\n### Note on `/consent/events`\nAdmin-authenticated event creation lives at `POST /consent/events` (JWT Bearer). External client systems use `POST /v1/consent/capture` (with a signed `subjectToken`) and `POST /v1/consent/events/{id}/ack` (with a `SECRET` API key)."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:3001",
+      "description": "Local API server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "SecretApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Tenant SECRET key (`cmp_sk_live_...`). Never embed in browser or mobile apps."
+      },
+      "PublishableApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Tenant PUBLISHABLE key (`cmp_pk_live_...`). Allowed origins enforced in browsers."
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "statusCode": { "type": "integer", "example": 400 },
+          "message": { "type": "string", "example": "Validation failed" },
+          "error": { "type": "string", "example": "Bad Request" }
+        }
+      },
+      "CheckRequest": {
+        "type": "object",
+        "required": ["subjectRef", "purposeCode"],
+        "properties": {
+          "subjectRef": { "type": "string", "example": "SUBJ-1001" },
+          "purposeCode": { "type": "string", "example": "MARKETING" },
+          "guardianRef": { "type": "string", "example": "PARENT-01" }
+        }
+      },
+      "CheckResponse": {
+        "type": "object",
+        "properties": {
+          "allowed": { "type": "boolean", "example": true },
+          "state": { "type": "string", "example": "GRANT" },
+          "reason": { "type": "string", "example": "CONSENT_GRANTED" },
+          "legalBasis": { "type": "string", "example": "CONSENT" },
+          "noticeVersion": { "type": "integer", "nullable": true, "example": 2 },
+          "reconsentRequired": { "type": "boolean", "example": false }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/v1/consent/check": {
+      "post": {
+        "summary": "Check consent state for a subject and purpose",
+        "operationId": "checkConsent",
+        "security": [{ "SecretApiKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CheckRequest" },
+              "example": { "subjectRef": "SUBJ-1001", "purposeCode": "MARKETING" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Consent decision", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckResponse" } } } },
+          "201": { "description": "Consent decision (NestJS POST default)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckResponse" } } } },
+          "401": { "description": "Missing or invalid API key" },
+          "403": { "description": "Publishable key used on SECRET-only route" },
+          "429": { "description": "Per-key rate limit exceeded" },
+          "503": { "description": "Consent licence expired past grace period; treat as DENY for sensitive purposes" }
+        }
+      }
+    },
+    "/v1/consent/subject-token": {
+      "post": {
+        "summary": "Mint a short-lived signed subjectToken",
+        "operationId": "mintSubjectToken",
+        "security": [{ "SecretApiKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["subjectRef"],
+                "properties": {
+                  "subjectRef": { "type": "string" },
+                  "guardianRef": { "type": "string" },
+                  "ttlSeconds": { "type": "integer", "minimum": 30 },
+                  "scope": { "type": "string", "enum": ["CAPTURE", "PREFERENCES"] }
+                }
+              },
+              "example": { "subjectRef": "SUBJ-1001", "ttlSeconds": 900, "scope": "PREFERENCES" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Signed subject token returned" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" },
+          "429": { "description": "Rate limit exceeded" }
+        }
+      }
+    },
+    "/v1/consent/capture": {
+      "post": {
+        "summary": "Capture one or more consent decisions",
+        "operationId": "captureConsent",
+        "security": [{ "PublishableApiKey": [] }, { "SecretApiKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["subjectToken", "purposes", "noticeVersion", "channel"],
+                "properties": {
+                  "subjectToken": { "type": "string" },
+                  "purposes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["code", "action"],
+                      "properties": {
+                        "code": { "type": "string" },
+                        "action": { "type": "string", "enum": ["GRANT", "DENY", "WITHDRAW"] }
+                      }
+                    }
+                  },
+                  "noticeVersion": { "type": "integer", "minimum": 1 },
+                  "channel": { "type": "string", "example": "WEB_SDK" },
+                  "idempotencyKey": { "type": "string", "example": "cap-001" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Consent event(s) recorded" },
+          "400": { "description": "Invalid payload" },
+          "401": { "description": "Invalid or revoked token / API key" },
+          "422": { "description": "No matching ACTIVE notice version" },
+          "429": { "description": "Rate limit exceeded" },
+          "503": { "description": "Licence expired past grace period" }
+        }
+      }
+    },
+    "/v1/consent/state": {
+      "get": {
+        "summary": "Read current consent state for a subjectToken (or subjectRef with SECRET key)",
+        "operationId": "readOwnState",
+        "security": [{ "PublishableApiKey": [] }, { "SecretApiKey": [] }],
+        "parameters": [
+          { "name": "subjectToken", "in": "query", "required": false, "schema": { "type": "string" } },
+          { "name": "subjectRef", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Subject consent states" },
+          "400": { "description": "Missing subjectToken" },
+          "401": { "description": "Invalid token or API key" }
+        }
+      }
+    },
+    "/v1/consent/notices/active": {
+      "get": {
+        "summary": "Fetch active privacy notice, purposes, branding, and supported languages",
+        "operationId": "getActiveNotices",
+        "security": [{ "PublishableApiKey": [] }, { "SecretApiKey": [] }],
+        "parameters": [
+          { "name": "lang", "in": "query", "required": false, "schema": { "type": "string", "example": "en" } }
+        ],
+        "responses": {
+          "200": { "description": "Active notice, purposes, branding, supportedLanguages" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/v1/consent/subjects/{ref}/state": {
+      "get": {
+        "summary": "Read consent state and event history for a subject reference",
+        "operationId": "getSubjectState",
+        "security": [{ "SecretApiKey": [] }],
+        "parameters": [
+          { "name": "ref", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Subject state and history" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "SECRET key required" }
+        }
+      }
+    },
+    "/v1/consent/subjects/{ref}/export": {
+      "get": {
+        "summary": "Export subject consent ledger as CSV",
+        "operationId": "exportSubjectCsv",
+        "security": [{ "SecretApiKey": [] }],
+        "parameters": [
+          { "name": "ref", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "CSV attachment", "content": { "text/csv": { "schema": { "type": "string" } } } },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Subject not found" }
+        }
+      }
+    },
+    "/v1/consent/changes": {
+      "get": {
+        "summary": "Cursor-based pull feed of tenant consent events",
+        "operationId": "pullChanges",
+        "security": [{ "SecretApiKey": [] }],
+        "parameters": [
+          { "name": "since", "in": "query", "required": false, "schema": { "type": "integer", "default": 0 } },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "default": 50 } }
+        ],
+        "responses": {
+          "200": { "description": "Cursor page containing { since, nextCursor, hasMore, changes }" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "SECRET key required" }
+        }
+      }
+    },
+    "/v1/consent/events/{id}/ack": {
+      "post": {
+        "summary": "Append an acknowledgement receipt for a consent outbox event",
+        "operationId": "acknowledgeEvent",
+        "security": [{ "SecretApiKey": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["status"],
+                "properties": {
+                  "integrationId": { "type": "string" },
+                  "status": { "type": "string", "enum": ["APPLIED", "NOT_APPLICABLE", "FAILED"] },
+                  "reason": { "type": "string" },
+                  "appliedAt": { "type": "string", "format": "date-time" }
+                }
+              },
+              "example": { "status": "APPLIED", "reason": "Stopped processing", "appliedAt": "2026-12-23T12:00:00.000Z" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Acknowledgement stored append-only" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Event or delivery not found" }
+        }
+      }
+    },
+    "/v1/consent/dsr": {
+      "post": {
+        "summary": "Submit a Data Principal rights or grievance request using a PUBLISHABLE key",
+        "operationId": "createDsrViaPublishableKey",
+        "security": [{ "PublishableApiKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["type"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["ACCESS", "CORRECTION", "ERASURE", "WITHDRAWAL", "GRIEVANCE", "NOMINATION"] },
+                  "subjectRef": { "type": "string" },
+                  "subjectToken": { "type": "string" },
+                  "details": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "DSR request created with Compliance Board task" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "PUBLISHABLE key required" }
+        }
+      }
+    },
+    "/v1/consent/preferences": {
+      "get": {
+        "summary": "Load hosted preference-centre data for a signed subjectToken",
+        "operationId": "getPreferences",
+        "parameters": [
+          { "name": "token", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "lang", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Preference centre payload including branding, supportedLanguages, activeNotice, purposes, states, events" },
+          "401": { "description": "Invalid, expired, or revoked token" },
+          "429": { "description": "Per-IP or per-token rate limit exceeded (Retry-After header set)" },
+          "503": { "description": "Licence expired past grace period" }
+        }
+      }
+    },
+    "/v1/consent/preferences/submit": {
+      "post": {
+        "summary": "Submit preference updates from the hosted preference centre",
+        "operationId": "submitPreferences",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["token"],
+                "properties": {
+                  "token": { "type": "string" },
+                  "purposes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "action": { "type": "string", "enum": ["GRANT", "DENY", "WITHDRAW"] }
+                      }
+                    }
+                  },
+                  "withdrawAll": { "type": "boolean" },
+                  "channel": { "type": "string", "example": "PREFERENCE_CENTRE" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Preferences saved" },
+          "401": { "description": "Invalid or revoked token" },
+          "429": { "description": "Rate limit exceeded (Retry-After header set)" },
+          "503": { "description": "Licence expired past grace period" }
+        }
+      }
+    },
+    "/v1/consent/preferences/dsr": {
+      "post": {
+        "summary": "Submit a rights/grievance request from the hosted preference centre",
+        "operationId": "createDsrFromPreferenceCentre",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["token", "type"],
+                "properties": {
+                  "token": { "type": "string" },
+                  "type": { "type": "string", "enum": ["ACCESS", "CORRECTION", "ERASURE", "WITHDRAWAL", "GRIEVANCE", "NOMINATION"] },
+                  "details": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "DSR request created" },
+          "401": { "description": "Invalid or revoked token" },
+          "429": { "description": "Rate limit exceeded (Retry-After header set)" },
+          "503": { "description": "Licence expired past grace period" }
+        }
+      }
+    }
+  }
+}

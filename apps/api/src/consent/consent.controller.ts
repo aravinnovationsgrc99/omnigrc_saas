@@ -44,6 +44,8 @@ import {
   ReportViolationIncidentDto,
   ImportCsvDto,
   GeneratePreferenceLinksDto,
+  BulkRevokeLinksDto,
+  ReissuePreferenceLinkDto,
   ManualDeliveryActionDto,
   CreateConsentExportDto,
 } from './dto/consent.dto';
@@ -345,6 +347,41 @@ export class ConsentController {
       throw new BadRequestException('Organization context required.');
     }
     return this.standaloneService.revokeSubjectLinks(organizationId, actorId, ref);
+  }
+
+  @Post('links/revoke-bulk')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  async bulkRevokeLinks(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: BulkRevokeLinksDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.standaloneService.bulkRevokeLinks(organizationId, actorId, dto);
+  }
+
+  @Post('subjects/:ref/reissue-link')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async reissueSubjectLink(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('ref') ref: string,
+    @Body() dto: ReissuePreferenceLinkDto,
+    @Req() req: any,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    const originHeader = req.headers?.origin;
+    const baseUrl =
+      process.env.CONSENT_PREFERENCE_BASE_URL ||
+      process.env.PUBLIC_WEB_URL ||
+      (typeof originHeader === 'string' && originHeader.startsWith('http')
+        ? originHeader
+        : 'http://localhost:3000');
+    return this.standaloneService.reissuePreferenceLink(organizationId, actorId, ref, dto, baseUrl);
   }
 
   @Post('staff-capture')
@@ -841,6 +878,25 @@ export class ConsentController {
       throw new BadRequestException('Organization context required.');
     }
     return this.governanceService.updateConsentSettings(organizationId, actorId, dto);
+  }
+
+  @Post('settings/logo')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 256 * 1024 } }))
+  async uploadBrandingLogo(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') userId: string,
+    @CurrentUser('role') role: Role,
+    @UploadedFile() file: any,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.uploadBrandingLogo(
+      organizationId,
+      { userId, organizationId, role },
+      file,
+    );
   }
 
   @Get('templates')

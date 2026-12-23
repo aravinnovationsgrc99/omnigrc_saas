@@ -1906,8 +1906,11 @@ export class ConsentService implements OnModuleInit {
     if (!subject) {
       return;
     }
-    if (payload.ver !== undefined && payload.ver < subject.linkTokenVersion) {
-      throw new UnauthorizedException('Preference link has been revoked.');
+    if (payload.ver !== undefined) {
+      if (payload.ver < subject.linkTokenVersion) {
+        throw new UnauthorizedException('Preference link has been revoked.');
+      }
+      return;
     }
     if (
       subject.linksRevokedBefore &&
@@ -2051,7 +2054,7 @@ export class ConsentService implements OnModuleInit {
   }
 
   async getActiveNoticesAndPurposes(organizationId: string, lang?: string) {
-    const [notices, purposes] = await Promise.all([
+    const [notices, purposes, settings] = await Promise.all([
       this.consentPrisma.notice.findMany({
         where: { organizationId, status: 'ACTIVE' },
         orderBy: [{ version: 'desc' }],
@@ -2060,13 +2063,44 @@ export class ConsentService implements OnModuleInit {
         where: { organizationId, status: 'ACTIVE' },
         orderBy: [{ required: 'desc' }, { code: 'asc' }],
       }),
+      this.consentPrisma.consentOrgSettings.findFirst({
+        where: { organizationId },
+        select: { branding: true, supportedLanguages: true },
+      }),
     ]);
 
     const normalizedLang = (lang || 'en').trim().toLowerCase();
     const activeNotice =
       notices.find((n) => n.language.toLowerCase() === normalizedLang) || notices[0] || null;
+    const rawBranding = (settings?.branding as Record<string, any>) || {};
+    const branding = {
+      logoDataUri:
+        typeof rawBranding.logoDataUri === 'string' &&
+        /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(rawBranding.logoDataUri)
+          ? rawBranding.logoDataUri
+          : null,
+      primaryColor:
+        typeof rawBranding.primaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawBranding.primaryColor)
+          ? rawBranding.primaryColor
+          : '#0f6e6a',
+      contactText: typeof rawBranding.contactText === 'string' ? rawBranding.contactText : null,
+      grievanceText: typeof rawBranding.grievanceText === 'string' ? rawBranding.grievanceText : null,
+      footerLinks: Array.isArray(rawBranding.footerLinks)
+        ? rawBranding.footerLinks.filter(
+            (l: any) =>
+              l &&
+              typeof l.label === 'string' &&
+              typeof l.url === 'string' &&
+              /^(https?:\/\/|mailto:)/i.test(l.url),
+          )
+        : [],
+    };
+    const supportedLanguages =
+      settings?.supportedLanguages && settings.supportedLanguages.length > 0
+        ? settings.supportedLanguages
+        : ['en', 'hi'];
 
-    return { activeNotice, notices, purposes };
+    return { activeNotice, notices, purposes, branding, supportedLanguages };
   }
 
   async getPreferenceCentreData(token: string, lang?: string) {
@@ -2074,12 +2108,13 @@ export class ConsentService implements OnModuleInit {
     const organizationId = payload.tenant;
     await this.assertSubjectTokenNotRevoked(organizationId, payload);
 
-    const [{ activeNotice, notices, purposes }, subject] = await Promise.all([
-      this.getActiveNoticesAndPurposes(organizationId, lang),
-      this.consentPrisma.subject.findFirst({
-        where: { organizationId, externalRef: payload.subjectRef },
-      }),
-    ]);
+    const [{ activeNotice, notices, purposes, branding, supportedLanguages }, subject] =
+      await Promise.all([
+        this.getActiveNoticesAndPurposes(organizationId, lang),
+        this.consentPrisma.subject.findFirst({
+          where: { organizationId, externalRef: payload.subjectRef },
+        }),
+      ]);
 
     const states = subject
       ? await this.consentPrisma.consentState.findMany({
@@ -2125,7 +2160,11 @@ export class ConsentService implements OnModuleInit {
       reconsentBanner,
       language: lang || subject?.language || activeNotice?.language || 'en',
       activeNotice,
-      availableLanguages: Array.from(new Set(notices.map((n) => n.language))),
+      availableLanguages: Array.from(
+        new Set([...supportedLanguages, ...notices.map((n) => n.language)]),
+      ),
+      supportedLanguages,
+      branding,
       purposes,
       states,
       events,

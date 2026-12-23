@@ -6,6 +6,7 @@ import {
   IsArray,
   IsEnum,
   Min,
+  Max,
   IsDateString,
   IsObject,
 } from 'class-validator';
@@ -635,6 +636,56 @@ export class UpdateConsentOrgSettingsDto {
   @IsOptional()
   @IsBoolean()
   noticeApprovalRequired?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  defaultLinkTtlDays?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  supportedLanguages?: string[];
+
+  @IsOptional()
+  @IsObject()
+  branding?: {
+    logoDataUri?: string | null;
+    logoEvidenceId?: string | null;
+    primaryColor?: string | null;
+    contactText?: string | null;
+    grievanceText?: string | null;
+    footerLinks?: Array<{ label: string; url: string }>;
+  };
+}
+
+export class BulkRevokeLinksDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  subjectRefs?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
+}
+
+export class ReissuePreferenceLinkDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(60)
+  ttlSeconds?: number;
+
+  @IsOptional()
+  @IsString()
+  guardianRef?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  singleUse?: boolean;
 }
 
 export class ReportViolationIncidentDto {

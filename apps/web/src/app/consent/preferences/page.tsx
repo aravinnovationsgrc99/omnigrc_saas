@@ -33,6 +33,14 @@ interface PrefEvent {
   purpose?: { code: string; name: string };
 }
 
+interface PrefBranding {
+  logoDataUri?: string | null;
+  primaryColor?: string;
+  contactText?: string | null;
+  grievanceText?: string | null;
+  footerLinks?: Array<{ label: string; url: string }>;
+}
+
 interface PrefPayload {
   subjectRef: string;
   guardianRef?: string | null;
@@ -42,6 +50,7 @@ interface PrefPayload {
   reconsentRequiredCount?: number;
   reconsentBanner?: string | null;
   language: string;
+  branding?: PrefBranding;
   activeNotice: {
     id: string;
     title?: string | null;
@@ -54,6 +63,18 @@ interface PrefPayload {
   purposes: PrefPurpose[];
   states: PrefState[];
   events: PrefEvent[];
+}
+
+function isSafeLogoDataUri(raw?: string | null): boolean {
+  return Boolean(raw && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw));
+}
+
+function isSafePrimaryColor(raw?: string | null): string {
+  return raw && /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : '#0f6e6a';
+}
+
+function isSafeFooterUrl(raw?: string | null): boolean {
+  return Boolean(raw && /^(https?:\/\/|mailto:)/i.test(raw) && !/[\s<>"]/.test(raw));
 }
 
 function PreferenceCentreContent() {
@@ -220,15 +241,30 @@ function PreferenceCentreContent() {
   }
 
   const stateByPurposeId = new Map((data?.states || []).map((s) => [s.purposeId, s]));
+  const primaryColor = isSafePrimaryColor(data?.branding?.primaryColor);
+  const logoSrc = isSafeLogoDataUri(data?.branding?.logoDataUri) ? data?.branding?.logoDataUri || undefined : undefined;
+  const footerLinks = (data?.branding?.footerLinks || []).filter((l) => l && isSafeFooterUrl(l.url));
 
   return (
-    <main className="min-h-screen bg-slate-50 py-10 px-4 text-slate-900">
+    <main className="min-h-screen bg-slate-50 py-10 px-4 text-slate-900" style={{ ['--cmp-primary' as any]: primaryColor }}>
       <div className="max-w-3xl mx-auto space-y-6">
-        <header className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">Privacy &amp; Consent Preferences</h1>
-            <p className="text-xs text-slate-600 mt-1">
-              Subject Reference: <span className="font-mono font-semibold">{data?.subjectRef}</span>
+        <header
+          className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+          style={{ borderTopWidth: 4, borderTopColor: primaryColor }}
+        >
+          <div className="flex items-start gap-3">
+            {logoSrc && (
+              <img
+                src={logoSrc}
+                alt="Organization logo"
+                data-testid="pref-branding-logo"
+                className="h-10 w-auto max-w-[120px] object-contain rounded border border-slate-200"
+              />
+            )}
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">Privacy &amp; Consent Preferences</h1>
+              <p className="text-xs text-slate-600 mt-1">
+                Subject Reference: <span className="font-mono font-semibold">{data?.subjectRef}</span>
               {data?.managedByGuardian && (
                 <span
                   data-testid="managed-by-guardian-badge"
@@ -243,6 +279,7 @@ function PreferenceCentreContent() {
                 {data.guardianVerificationDisclaimer}
               </p>
             )}
+            </div>
           </div>
           <div className="flex items-center gap-3">
             {data && data.availableLanguages.length > 0 && (
@@ -481,13 +518,49 @@ function PreferenceCentreContent() {
               <button
                 type="submit"
                 disabled={dsrSubmitting}
-                className="px-4 py-2 rounded-lg bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 disabled:opacity-50"
+                style={{ backgroundColor: primaryColor }}
+                className="px-4 py-2 rounded-lg text-white text-xs font-semibold hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-50"
               >
                 {dsrSubmitting ? 'Submitting...' : 'Submit Rights Request'}
               </button>
             </div>
           </form>
         </section>
+
+        {(data?.branding?.contactText || data?.branding?.grievanceText || footerLinks.length > 0) && (
+          <footer
+            aria-label="Privacy contact and links"
+            data-testid="pref-branding-footer"
+            className="bg-white border border-slate-200 rounded-xl p-5 text-xs text-slate-600 space-y-2"
+          >
+            {data?.branding?.contactText && (
+              <p>
+                <strong className="text-slate-800">Contact:</strong> {data.branding.contactText}
+              </p>
+            )}
+            {data?.branding?.grievanceText && (
+              <p>
+                <strong className="text-slate-800">Grievance Officer:</strong> {data.branding.grievanceText}
+              </p>
+            )}
+            {footerLinks.length > 0 && (
+              <nav aria-label="Footer links" className="flex flex-wrap gap-4 pt-1">
+                {footerLinks.map((lnk, idx) => (
+                  <a
+                    key={`${lnk.url}-${idx}`}
+                    href={lnk.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: primaryColor }}
+                    className="font-semibold underline hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                  >
+                    {lnk.label}
+                  </a>
+                ))}
+              </nav>
+            )}
+          </footer>
+        )}
       </div>
     </main>
   );

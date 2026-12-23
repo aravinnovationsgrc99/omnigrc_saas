@@ -93,7 +93,7 @@ export function StandaloneOperationsPanel({
   const [linkTtlDays, setLinkTtlDays] = useState(7);
   const [linkGuardianRef, setLinkGuardianRef] = useState('');
   const [generatedLinks, setGeneratedLinks] = useState<
-    Array<{ externalRef: string; link: string; expiresAt: string; tokenVersion: number }>
+    Array<{ externalRef: string; link: string; expiresAt: string; tokenVersion: number; issuedById?: string }>
   >([]);
   const [linkBusy, setLinkBusy] = useState(false);
   const [qrModalItem, setQrModalItem] = useState<{
@@ -223,6 +223,59 @@ export function StandaloneOperationsPanel({
       showToast(`All prior preference links revoked for ${externalRef}.`, 'success');
     } catch (err: any) {
       showToast(err?.message || 'Failed to revoke links.', 'error');
+    }
+  };
+
+  const handleBulkRevoke = async (all: boolean) => {
+    const refs = linkRefsText
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!all && refs.length === 0) {
+      showToast('Enter at least one externalRef for bulk revoke.', 'error');
+      return;
+    }
+    setLinkBusy(true);
+    try {
+      const res = await apiRequest<any>('/consent/links/revoke-bulk', {
+        method: 'POST',
+        body: JSON.stringify(all ? { all: true } : { subjectRefs: refs }),
+      });
+      showToast(`Revoked prior links for ${res.revokedCount} subject(s).`, 'success');
+      await onDataChanged();
+    } catch (err: any) {
+      showToast(err?.message || 'Bulk revoke failed.', 'error');
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const handleReissueLink = async (externalRef: string) => {
+    setLinkBusy(true);
+    try {
+      const res = await apiRequest<any>(`/consent/subjects/${encodeURIComponent(externalRef)}/reissue-link`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ttlSeconds: Math.max(60, Math.round(linkTtlDays * 86400)),
+          guardianRef: linkGuardianRef.trim() || undefined,
+        }),
+      });
+      setGeneratedLinks((prev) => [
+        {
+          externalRef: res.externalRef,
+          link: res.link,
+          expiresAt: res.expiresAt,
+          tokenVersion: res.tokenVersion,
+          issuedById: res.issuedById,
+        },
+        ...prev.filter((item) => item.externalRef !== res.externalRef),
+      ]);
+      showToast(`Re-issued link for ${externalRef} (v${res.tokenVersion}); prior links revoked.`, 'success');
+      await onDataChanged();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to re-issue link.', 'error');
+    } finally {
+      setLinkBusy(false);
     }
   };
 
@@ -462,16 +515,25 @@ export function StandaloneOperationsPanel({
             </div>
             <div className="space-y-2">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Expiry (Days)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Expiry (Days, 1–365)</label>
                 <input
                   type="number"
                   min={1}
-                  max={30}
+                  max={365}
                   disabled={!canManage}
                   value={linkTtlDays}
-                  onChange={(e) => setLinkTtlDays(Number(e.target.value))}
+                  onChange={(e) => setLinkTtlDays(Math.min(365, Math.max(1, Number(e.target.value) || 1)))}
                   className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
                 />
+                {linkTtlDays > 30 && (
+                  <p
+                    role="alert"
+                    data-testid="link-ttl-warning"
+                    className="mt-1 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1"
+                  >
+                    Warning: links valid for {linkTtlDays} days (&gt;30d) increase exposure if forwarded or leaked.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Guardian Ref (Optional)</label>
@@ -494,6 +556,26 @@ export function StandaloneOperationsPanel({
             >
               <Link2 size={13} /> Generate Links
             </button>
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  disabled={linkBusy}
+                  onClick={() => handleBulkRevoke(false)}
+                  className="omni-btn-secondary text-xs px-3 py-2 text-rose-700 flex items-center gap-1.5"
+                >
+                  <Ban size={13} /> Bulk Revoke Listed
+                </button>
+                <button
+                  type="button"
+                  disabled={linkBusy}
+                  onClick={() => handleBulkRevoke(true)}
+                  className="omni-btn-secondary text-xs px-3 py-2 text-rose-800 flex items-center gap-1.5"
+                >
+                  <Ban size={13} /> Revoke All Tenant Links
+                </button>
+              </>
+            )}
             {generatedLinks.length > 0 && (
               <button
                 type="button"
@@ -520,7 +602,10 @@ export function StandaloneOperationsPanel({
                     <tr key={item.externalRef}>
                       <td className="py-2.5 px-3 font-mono font-semibold">{item.externalRef}</td>
                       <td className="py-2.5 px-3 font-mono text-[11px] max-w-xs truncate">{item.link}</td>
-                      <td className="py-2.5 px-3 text-slate-600">{new Date(item.expiresAt).toLocaleString()}</td>
+                      <td className="py-2.5 px-3 text-slate-600">
+                        {new Date(item.expiresAt).toLocaleString()}
+                        <div className="text-[10px] text-slate-500">v{item.tokenVersion}{item.issuedById ? ` · by ${item.issuedById.slice(0, 8)}` : ''}</div>
+                      </td>
                       <td className="py-2.5 px-3 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
@@ -539,6 +624,16 @@ export function StandaloneOperationsPanel({
                         >
                           <QrCode size={12} /> QR
                         </button>
+                        {canManage && (
+                          <button
+                            type="button"
+                            disabled={linkBusy}
+                            className="omni-btn-secondary text-[11px] px-2 py-1 inline-flex items-center gap-1"
+                            onClick={() => handleReissueLink(item.externalRef)}
+                          >
+                            Re-issue
+                          </button>
+                        )}
                         {isAdmin && (
                           <button
                             type="button"

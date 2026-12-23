@@ -47,6 +47,141 @@ function escapeCsvCell(raw: unknown): string {
 }
 
 const VALID_TEMPLATE_PACKS = ['healthcare', 'finance', 'generic'] as const;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const SAFE_DATA_URI_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_LOGO_BYTES = 256 * 1024;
+const LANG_CODE_RE = /^[a-z]{2}(-[a-z0-9]{2,8})?$/;
+
+export function computeContrastRatioAgainstWhite(hex: string): number {
+  const clean = hex.replace('#', '');
+  const rgb = [0, 2, 4].map((i) => parseInt(clean.slice(i, i + 2), 16) / 255);
+  const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+  const L = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  return Number(((1.0 + 0.05) / (L + 0.05)).toFixed(2));
+}
+
+export function sanitizePlainText(raw: string | null | undefined, maxLen: number): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const stripped = trimmed.replace(/[<>]/g, '');
+  return stripped.slice(0, maxLen);
+}
+
+export function sanitizeFooterLinks(
+  links: Array<{ label: string; url: string }> | undefined,
+): Array<{ label: string; url: string }> {
+  if (!Array.isArray(links)) return [];
+  if (links.length > 8) {
+    throw new BadRequestException('A maximum of 8 footer links is supported.');
+  }
+  return links.map((item, idx) => {
+    const label = sanitizePlainText(item?.label, 80);
+    const url = String(item?.url || '').trim();
+    if (!label) {
+      throw new BadRequestException(`Footer link #${idx + 1} requires a label.`);
+    }
+    if (!/^(https?:\/\/|mailto:)/i.test(url)) {
+      throw new BadRequestException(
+        `Footer link "${label}" URL must start with https://, http://, or mailto:.`,
+      );
+    }
+    if (/[\s<>"]/.test(url)) {
+      throw new BadRequestException(`Footer link "${label}" contains invalid URL characters.`);
+    }
+    return { label, url: url.slice(0, 500) };
+  });
+}
+
+export function validateBrandingInput(input: any, existing?: any) {
+  const prev = (existing && typeof existing === 'object' ? existing : {}) as Record<string, any>;
+  const primaryColorRaw =
+    input?.primaryColor !== undefined ? String(input.primaryColor || '').trim() : prev.primaryColor || '#0f6e6a';
+  const primaryColor = primaryColorRaw || '#0f6e6a';
+  if (!HEX_COLOR_RE.test(primaryColor)) {
+    throw new BadRequestException('primaryColor must be a 6-digit hex color like #0f6e6a.');
+  }
+  const contrastRatio = computeContrastRatioAgainstWhite(primaryColor);
+  if (contrastRatio < 4.5) {
+    throw new BadRequestException(
+      `primaryColor ${primaryColor} has contrast ratio ${contrastRatio}:1 against white, below WCAG AA minimum 4.5:1.`,
+    );
+  }
+
+  let logoDataUri: string | null = prev.logoDataUri ?? null;
+  if (input?.logoDataUri !== undefined) {
+    if (input.logoDataUri === null || String(input.logoDataUri).trim() === '') {
+      logoDataUri = null;
+    } else {
+      const candidate = String(input.logoDataUri).trim();
+      if (!SAFE_DATA_URI_RE.test(candidate)) {
+        throw new BadRequestException(
+          'logoDataUri must be a base64 data URI for image/png, image/jpeg, or image/webp (SVG is rejected for XSS safety).',
+        );
+      }
+      const b64 = candidate.split(',')[1] || '';
+      const approxBytes = Math.floor((b64.length * 3) / 4);
+      if (approxBytes > MAX_LOGO_BYTES) {
+        throw new BadRequestException(
+          `Logo exceeds maximum size of ${MAX_LOGO_BYTES / 1024} KB.`,
+        );
+      }
+      logoDataUri = candidate;
+    }
+  }
+
+  const logoEvidenceId =
+    input?.logoEvidenceId !== undefined
+      ? input.logoEvidenceId
+        ? String(input.logoEvidenceId).trim()
+        : null
+      : prev.logoEvidenceId ?? null;
+
+  const contactText =
+    input?.contactText !== undefined
+      ? sanitizePlainText(input.contactText, 500)
+      : prev.contactText ?? null;
+
+  const grievanceText =
+    input?.grievanceText !== undefined
+      ? sanitizePlainText(input.grievanceText, 1000)
+      : prev.grievanceText ?? null;
+
+  const footerLinks =
+    input?.footerLinks !== undefined
+      ? sanitizeFooterLinks(input.footerLinks)
+      : Array.isArray(prev.footerLinks)
+        ? sanitizeFooterLinks(prev.footerLinks)
+        : [];
+
+  return {
+    logoDataUri,
+    logoEvidenceId,
+    primaryColor: primaryColor.toLowerCase(),
+    contrastRatio,
+    meetsWcagAA: contrastRatio >= 4.5,
+    contactText,
+    grievanceText,
+    footerLinks,
+  };
+}
+
+export function normalizeSupportedLanguages(langs: string[] | undefined): string[] {
+  const input = Array.isArray(langs) && langs.length > 0 ? langs : ['en', 'hi'];
+  const unique: string[] = [];
+  for (const raw of input) {
+    const code = String(raw || '').trim().toLowerCase();
+    if (!code) continue;
+    if (!LANG_CODE_RE.test(code)) {
+      throw new BadRequestException(`Invalid language code "${raw}". Use BCP-47 like en, hi, ta, en-in.`);
+    }
+    if (!unique.includes(code)) unique.push(code);
+  }
+  if (unique.length === 0) {
+    return ['en', 'hi'];
+  }
+  return unique.slice(0, 30);
+}
 
 @Injectable()
 export class ConsentGovernanceService {
@@ -570,6 +705,11 @@ export class ConsentGovernanceService {
       where: { organizationId },
     });
     const envNoticeApproval = process.env.CONSENT_NOTICE_APPROVAL === 'true';
+    const rawBranding = (existing?.branding as Record<string, any>) || null;
+    const primaryColor = rawBranding?.primaryColor || '#0f6e6a';
+    const contrastRatio = HEX_COLOR_RE.test(primaryColor)
+      ? computeContrastRatioAgainstWhite(primaryColor)
+      : computeContrastRatioAgainstWhite('#0f6e6a');
     return {
       organizationId,
       dsrDefaultDueDays: existing?.dsrDefaultDueDays ?? 30,
@@ -578,6 +718,21 @@ export class ConsentGovernanceService {
       postErasureRetentionDays: existing?.postErasureRetentionDays ?? 1095,
       noticeApprovalRequired: envNoticeApproval || Boolean(existing?.noticeApprovalRequired),
       noticeApprovalEnvForced: envNoticeApproval,
+      defaultLinkTtlDays: existing?.defaultLinkTtlDays ?? 30,
+      supportedLanguages:
+        existing?.supportedLanguages && existing.supportedLanguages.length > 0
+          ? existing.supportedLanguages
+          : ['en', 'hi'],
+      branding: {
+        logoDataUri: rawBranding?.logoDataUri ?? null,
+        logoEvidenceId: rawBranding?.logoEvidenceId ?? null,
+        primaryColor,
+        contrastRatio,
+        meetsWcagAA: contrastRatio >= 4.5,
+        contactText: rawBranding?.contactText ?? null,
+        grievanceText: rawBranding?.grievanceText ?? null,
+        footerLinks: Array.isArray(rawBranding?.footerLinks) ? rawBranding!.footerLinks : [],
+      },
       updatedById: existing?.updatedById || null,
       updatedAt: existing?.updatedAt || null,
       legalGuidanceNote:
@@ -593,6 +748,21 @@ export class ConsentGovernanceService {
     const existing = await this.consentPrisma.consentOrgSettings.findFirst({
       where: { organizationId },
     });
+
+    const nextBranding =
+      dto.branding !== undefined
+        ? validateBrandingInput(dto.branding, existing?.branding)
+        : undefined;
+    const nextLanguages =
+      dto.supportedLanguages !== undefined
+        ? normalizeSupportedLanguages(dto.supportedLanguages)
+        : undefined;
+    if (
+      dto.defaultLinkTtlDays !== undefined &&
+      (!Number.isInteger(dto.defaultLinkTtlDays) || dto.defaultLinkTtlDays < 1 || dto.defaultLinkTtlDays > 365)
+    ) {
+      throw new BadRequestException('defaultLinkTtlDays must be an integer between 1 and 365.');
+    }
 
     const next = existing
       ? await this.consentPrisma.consentOrgSettings.update({
@@ -613,6 +783,11 @@ export class ConsentGovernanceService {
             ...(dto.noticeApprovalRequired !== undefined
               ? { noticeApprovalRequired: Boolean(dto.noticeApprovalRequired) }
               : {}),
+            ...(dto.defaultLinkTtlDays !== undefined
+              ? { defaultLinkTtlDays: dto.defaultLinkTtlDays }
+              : {}),
+            ...(nextLanguages !== undefined ? { supportedLanguages: nextLanguages } : {}),
+            ...(nextBranding !== undefined ? { branding: nextBranding } : {}),
             updatedById: actorId,
           },
         })
@@ -624,6 +799,9 @@ export class ConsentGovernanceService {
             dsrResponseTemplates: dto.dsrResponseTemplates ?? {},
             postErasureRetentionDays: dto.postErasureRetentionDays ?? 1095,
             noticeApprovalRequired: Boolean(dto.noticeApprovalRequired),
+            defaultLinkTtlDays: dto.defaultLinkTtlDays ?? 30,
+            supportedLanguages: nextLanguages ?? ['en', 'hi'],
+            branding: nextBranding ?? validateBrandingInput({}),
             updatedById: actorId,
           },
         });
@@ -639,6 +817,9 @@ export class ConsentGovernanceService {
           dsrDefaultDueDays: next.dsrDefaultDueDays,
           postErasureRetentionDays: next.postErasureRetentionDays,
           noticeApprovalRequired: next.noticeApprovalRequired,
+          defaultLinkTtlDays: next.defaultLinkTtlDays,
+          supportedLanguages: next.supportedLanguages,
+          brandingUpdated: nextBranding !== undefined,
           configuredDueTypes: Object.keys((next.dsrDueDaysByType as Record<string, any>) || {}),
           configuredTemplateTypes: Object.keys((next.dsrResponseTemplates as Record<string, any>) || {}),
         },
@@ -646,6 +827,41 @@ export class ConsentGovernanceService {
     );
 
     return this.getConsentSettings(organizationId);
+  }
+
+  async uploadBrandingLogo(
+    organizationId: string,
+    authCtx: ResourceAuthContext,
+    file: { originalname: string; buffer: Buffer; mimetype: string },
+  ) {
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('Logo image file is required.');
+    }
+    const allowedMime = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    if (!allowedMime.has(file.mimetype)) {
+      throw new BadRequestException(
+        'Logo must be PNG, JPEG, or WebP (SVG is rejected for XSS safety).',
+      );
+    }
+    if (file.buffer.length > MAX_LOGO_BYTES) {
+      throw new BadRequestException(`Logo exceeds maximum size of ${MAX_LOGO_BYTES / 1024} KB.`);
+    }
+    if (!this.evidenceService) {
+      throw new BadRequestException('Evidence service unavailable for logo upload.');
+    }
+    const evidence = await this.runWithOrgContext(organizationId, authCtx.userId, () =>
+      this.evidenceService!.createAndUpload(authCtx, file, {
+        title: `Consent Branding Logo (${file.originalname})`,
+        description: 'Tenant preference-centre and banner logo uploaded via Consent Settings.',
+      }),
+    );
+    const dataUri = `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+    return this.updateConsentSettings(organizationId, authCtx.userId, {
+      branding: {
+        logoEvidenceId: evidence.id,
+        logoDataUri: dataUri,
+      },
+    });
   }
 
   async listDsrRequests(
