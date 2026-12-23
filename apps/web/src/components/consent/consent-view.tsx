@@ -232,6 +232,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [noticeApprovalRequired, setNoticeApprovalRequired] = useState<boolean>(false);
   const [noticeApprovalEnvForced, setNoticeApprovalEnvForced] = useState<boolean>(false);
   const [defaultLinkTtlDays, setDefaultLinkTtlDays] = useState<number>(30);
+  const [externalRefPiiMode, setExternalRefPiiMode] = useState<'OFF' | 'WARN' | 'REJECT'>('WARN');
   const [supportedLanguagesText, setSupportedLanguagesText] = useState<string>('en, hi');
   const [brandPrimaryColor, setBrandPrimaryColor] = useState<string>('#0f6e6a');
   const [brandContrastRatio, setBrandContrastRatio] = useState<number | null>(null);
@@ -350,6 +351,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         setNoticeApprovalRequired(Boolean(settingsRes.noticeApprovalRequired));
         setNoticeApprovalEnvForced(Boolean(settingsRes.noticeApprovalEnvForced));
         setDefaultLinkTtlDays(settingsRes.defaultLinkTtlDays ?? 30);
+        setExternalRefPiiMode((settingsRes.externalRefPiiMode || 'WARN') as 'OFF' | 'WARN' | 'REJECT');
         setSupportedLanguagesText(
           Array.isArray(settingsRes.supportedLanguages)
             ? settingsRes.supportedLanguages.join(', ')
@@ -711,6 +713,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
           postErasureRetentionDays: Number(retentionDays),
           noticeApprovalRequired,
           defaultLinkTtlDays: Number(defaultLinkTtlDays),
+          externalRefPiiMode,
           supportedLanguages,
           branding: {
             primaryColor: brandPrimaryColor.trim() || '#0f6e6a',
@@ -2172,6 +2175,21 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                       Warning: lifetime &gt; 30 days increases exposure if links are forwarded.
                     </p>
                   )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    externalRef PII Guard
+                  </label>
+                  <select
+                    disabled={!isAdmin}
+                    value={externalRefPiiMode}
+                    onChange={(e) => setExternalRefPiiMode(e.target.value as 'OFF' | 'WARN' | 'REJECT')}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="WARN">WARN (allow with warning)</option>
+                    <option value="REJECT">REJECT (block emails/phones/IDs)</option>
+                    <option value="OFF">OFF</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">

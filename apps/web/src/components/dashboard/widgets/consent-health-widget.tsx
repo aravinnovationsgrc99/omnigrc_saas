@@ -28,6 +28,12 @@ interface ConsentMetricsPayload {
     totalSubjectsDecided: number;
     grantRatePct: number;
   }>;
+  trend30d?: Array<{
+    date: string;
+    grants: number;
+    withdrawals: number;
+    expiries: number;
+  }>;
   deliveries: {
     total: number;
     pending: number;
@@ -203,6 +209,58 @@ export function ConsentHealthWidget({ onNavigateToView }: ConsentHealthWidgetPro
             </button>
           </div>
 
+          {data.trend30d && data.trend30d.length > 0 && (() => {
+            const maxDay = Math.max(
+              1,
+              ...data.trend30d.map((d) => d.grants + d.withdrawals + d.expiries),
+            );
+            return (
+              <div data-testid="consent-trend-30d" className="space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold uppercase tracking-wider text-slate-500">
+                    30-Day Activity Trend
+                  </span>
+                  <div className="flex items-center gap-3 text-[10px] text-slate-500">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-sm bg-emerald-500" /> Grants
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-sm bg-rose-500" /> Withdrawals
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-sm bg-amber-400" /> Expiries
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-end gap-[2px] h-16 p-2 rounded-lg bg-slate-50 border border-slate-200">
+                  {data.trend30d.map((d) => {
+                    const total = d.grants + d.withdrawals + d.expiries;
+                    const gH = Math.round((d.grants / maxDay) * 44);
+                    const wH = Math.round((d.withdrawals / maxDay) * 44);
+                    const eH = Math.round((d.expiries / maxDay) * 44);
+                    return (
+                      <div
+                        key={d.date}
+                        title={`${d.date}: ${d.grants} grants, ${d.withdrawals} withdrawals, ${d.expiries} expiries`}
+                        className="flex-1 flex flex-col justify-end h-full min-w-[3px]"
+                      >
+                        {total === 0 ? (
+                          <div className="h-[2px] bg-slate-200 rounded-sm" />
+                        ) : (
+                          <>
+                            {eH > 0 && <div style={{ height: `${eH}px` }} className="bg-amber-400" />}
+                            {wH > 0 && <div style={{ height: `${wH}px` }} className="bg-rose-500" />}
+                            {gH > 0 && <div style={{ height: `${gH}px` }} className="bg-emerald-500 rounded-t-[1px]" />}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           {data.grantRatePerPurpose.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -222,17 +280,25 @@ export function ConsentHealthWidget({ onNavigateToView }: ConsentHealthWidgetPro
                 {data.grantRatePerPurpose.slice(0, 6).map((p) => (
                   <div
                     key={p.purposeId}
-                    className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between text-xs"
+                    className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 space-y-1.5 text-xs"
                   >
-                    <div className="min-w-0 pr-2">
-                      <div className="font-semibold text-slate-800 truncate">{p.name}</div>
-                      <div className="text-[10px] font-mono text-slate-500">
-                        {p.code} · {p.grantedCount}/{p.totalSubjectsDecided}
+                    <div className="flex items-center justify-between">
+                      <div className="min-w-0 pr-2">
+                        <div className="font-semibold text-slate-800 truncate">{p.name}</div>
+                        <div className="text-[10px] font-mono text-slate-500">
+                          {p.code} · {p.grantedCount}/{p.totalSubjectsDecided}
+                        </div>
                       </div>
+                      <span className="font-mono font-bold text-teal-800 shrink-0">
+                        {p.grantRatePct}%
+                      </span>
                     </div>
-                    <span className="font-mono font-bold text-teal-800 shrink-0">
-                      {p.grantRatePct}%
-                    </span>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-teal-600 rounded-full"
+                        style={{ width: `${Math.min(100, Math.max(0, p.grantRatePct))}%` }}
+                      />
+                    </div>
                   </div>
                 ))}
               </div>

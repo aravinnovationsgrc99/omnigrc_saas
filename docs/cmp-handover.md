@@ -86,3 +86,63 @@ When the client is ready to connect an engineering system later:
 1. Create a `PUBLISHABLE` and/or `SECRET` API key under **Consent > Settings** (`ADMIN` only).
 2. Add a **`WEBHOOK`** (HTTPS endpoint + signing secret) or **`PULL`** integration under **Consent > Integrations** subscribed to the relevant purposes and events.
 3. **Nothing else changes**: existing subjects, imported records, staff-assisted events, hash chains, purposes, notices, DSRs, exports, and prior `MANUAL` action history remain intact and continue working unchanged. Both `MANUAL` and `WEBHOOK`/`PULL` integrations can run side by side during cutover, and you can pause or disable the `MANUAL` integration once automated acknowledgements are verified.
+
+---
+
+## 7. Backup, Restore, RPO/RTO & Retention Purge
+
+- **Script**: [consent-backup-restore.sh](../scripts/consent-backup-restore.sh) dumps the `consent` schema via `pg_dump` (with SHA-256 checksum), restores it into a clean scratch database, and prints table counts.
+- **Suggested Targets**:
+  - **RPO**: <= 15 minutes using continuous WAL archiving / PITR (or <= 24 hours with daily `pg_dump` snapshots in pilot deployments).
+  - **RTO**: <= 60 minutes for full schema restore and chain verification on a clean PostgreSQL instance.
+  - **Drill Cadence**: Run the backup/restore + chain-verification script quarterly and record the dump SHA-256 and `checkedSubjects`/`brokenSubjects`.
+- **Explicit Retention Purge Job**: `POST /consent/retention/purge` (`ADMIN` only) removes residual `identifierHashes` from subjects whose `erasedAt` is older than `postErasureRetentionDays`, while preserving the hash-chained `consent_events` ledger for auditability and emitting `CONSENT_RETENTION_PURGE_EXECUTED`.
+
+---
+
+## 8. Sizing Notes (Per 1 Million Subjects)
+
+Assumptions: ~5 active purposes per subject, ~2–3 consent lifecycle events per purpose over 2 years.
+
+| Table | Expected Rows / 1M Subjects | Notes |
+| :--- | ---: | :--- |
+| `consent.subjects` | 1,000,000 | Indexed by unique `(organizationId, externalRef)`. |
+| `consent.consent_states` | ~5,000,000 | Hot read table for `POST /v1/consent/check`; unique index `(organizationId, subjectId, purposeId)`. |
+| `consent.consent_events` | ~10,000,000–15,000,000 | Append-only hash-chained ledger; indexed by `(organizationId, subjectId, seq)` and `(organizationId, purposeId)`. |
+| `consent.consent_outbox_events` | ~10,000,000–15,000,000 | Cursor-indexed `(organizationId, cursor)` for `PULL` consumers. |
+| `consent.consent_deliveries` | ~10M × integration count | Monitor dead-lettered/pending counts; archive acknowledged rows older than policy window if needed. |
+
+Hot-path indexes verified via `EXPLAIN ANALYZE` in Postgres (`subjects_organizationId_externalRef_key`, `consent_states_organizationId_subjectId_purposeId_key`, `consent_api_keys_keyHash_key`).
+
+Measured local single-replica load test (`POST /v1/consent/check`, real NestJS + Postgres, Node 24 paced client):
+
+| Target RPS | Duration | Total Requests | Errors | p50 | p95 | p99 | Max | DB Conns |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 120 s | 6,000 | 0 (0%) | 10.22 ms | 13.78 ms | 18.77 ms | 57.27 ms | 20 |
+| 200 | 120 s | 24,000 | 0 (0%) | 5.72 ms | 6.65 ms | 9.46 ms | 29.04 ms | 20 |
+
+Note: single-host warm dataset (small table); re-run against representative multi-million-row datasets and production TLS/proxy hops before sizing final hardware.
+
+---
+
+## 9. High-Availability Topology & Client Failure Behaviour
+
+- **Two API Replicas**: Run 2+ stateless `api` replicas behind Nginx/load balancer against primary PostgreSQL and Redis.
+  - All consent scheduled jobs (`ConsentWebhookDispatch`, `ConsentSlaEvaluation`, `ConsentLedgerCheckpoint`, `ConsentAuditOutboxRetry`, `ConsentExpiryJob`) respect `SCHEDULER_ENABLED` and use PostgreSQL advisory locks (`SchedulerLockService`) so only one replica executes each job per tick.
+- **Database Backups**: Keep `CONSENT_DATABASE_URL` backups encrypted at rest alongside point-in-time recovery; **never** store `CONSENT_HMAC_KEY`, `CONSENT_SECRET_ENC_KEY`, or `CONSENT_SUBJECT_TOKEN_SECRET` inside the database backup.
+- **Client Failure Behaviour**:
+  - `503 SERVICE_UNAVAILABLE` (licence expired past grace) or network timeout on `POST /v1/consent/check`: clients **must fail closed (`allowed: false`) for sensitive purposes** (implemented in `docs/cmp-sdk/node/` and `docs/cmp-sdk/python/`).
+  - Use a short check cache (recommended 30s) to absorb brief blips without holding stale grants after withdrawals.
+
+---
+
+## 10. Monitoring Checklist
+
+- [ ] `POST /v1/consent/check` p95/p99 latency, `429` rate-limit hits, and `5xx`/`503` error rate.
+- [ ] Consent delivery queue: `pending`, `failed`, `dead_lettered`, and `overdue` withdrawal counts.
+- [ ] SLA escalations: newly opened Compliance Board tasks (`1x SLA`) and risks (`2x SLA`).
+- [ ] Ledger chain verification status (`VERIFIED` vs `TAMPERED`) and daily checkpoint freshness (`lastCheckpointAt`).
+- [ ] Audit outbox backlog (`consent_audit_outbox` `PENDING`/`FAILED`).
+- [ ] PostgreSQL active connections (`pg_stat_activity`), replication lag, disk growth, and backup job exit codes/SHA-256.
+- [ ] Consent licence status (`ACTIVE`, `IN_GRACE`, `AFTER_GRACE`) and expiry window alerts.
+- [ ] Advisory-lock cron execution logs (`SCHEDULER_ENABLED=true`).

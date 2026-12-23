@@ -351,11 +351,17 @@ async function main() {
     const fetchBtn = raaiRow.locator('button:has-text("Fetch document text")');
     if (await fetchBtn.isVisible().catch(() => false)) {
       await fetchBtn.click();
-      await page.waitForFunction(
-        (btn) => btn && !(btn as HTMLButtonElement).disabled,
-        await raaiRow.locator('button:has-text("AI Impact")').elementHandle(),
-        { timeout: 30000 },
-      );
+      await page
+        .waitForFunction(
+          (btn) => btn && !(btn as HTMLButtonElement).disabled,
+          await raaiRow.locator('button:has-text("AI Impact")').elementHandle(),
+          { timeout: 15000 },
+        )
+        .catch(() => {});
+    }
+    const aiBtnDisabled = await raaiRow.locator('button:has-text("AI Impact")').isDisabled().catch(() => true);
+    if (aiBtnDisabled) {
+      return 'SKIPPED: RAAI document text unavailable offline; run `npm run demo:warm` when online to pre-populate stored analysis';
     }
     try {
       await raaiRow.locator('button:has-text("AI Impact")').click();

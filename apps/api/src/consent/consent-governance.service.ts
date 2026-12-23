@@ -7,6 +7,9 @@ import {
 } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as crypto from 'crypto';
+import { buildSimplePdf } from './consent-pdf.util';
+import { signExportDownloadToken } from './consent-crypto.util';
 import {
   IncidentSeverity,
   IncidentStatus,
@@ -515,6 +518,22 @@ export class ConsentGovernanceService {
       (st) => st.status === 'GRANT' && Boolean((st as any).requiresReconsent),
     ).length;
 
+    // F2: 30-day chronological trend (grants, withdrawals, expiries)
+    const trendBuckets = new Map<string, { date: string; grants: number; withdrawals: number; expiries: number }>();
+    for (let d = 29; d >= 0; d--) {
+      const day = new Date(now.getTime() - d * 86_400_000).toISOString().slice(0, 10);
+      trendBuckets.set(day, { date: day, grants: 0, withdrawals: 0, expiries: 0 });
+    }
+    for (const ev of events) {
+      const day = new Date(ev.occurredAt).toISOString().slice(0, 10);
+      const b = trendBuckets.get(day);
+      if (!b) continue;
+      if (ev.action === 'GRANT') b.grants += 1;
+      else if (ev.action === 'WITHDRAW') b.withdrawals += 1;
+      else if (ev.action === 'EXPIRE') b.expiries += 1;
+    }
+    const trend30d = Array.from(trendBuckets.values());
+
     return {
       generatedAt: now.toISOString(),
       activeSubjects,
@@ -525,6 +544,7 @@ export class ConsentGovernanceService {
       withdrawalsLast30Days,
       openDsrCount,
       grantRatePerPurpose,
+      trend30d,
       deliveries: {
         total: deliveries.length,
         pending,
@@ -719,6 +739,7 @@ export class ConsentGovernanceService {
       noticeApprovalRequired: envNoticeApproval || Boolean(existing?.noticeApprovalRequired),
       noticeApprovalEnvForced: envNoticeApproval,
       defaultLinkTtlDays: existing?.defaultLinkTtlDays ?? 30,
+      externalRefPiiMode: (existing?.externalRefPiiMode || 'WARN') as 'OFF' | 'WARN' | 'REJECT',
       supportedLanguages:
         existing?.supportedLanguages && existing.supportedLanguages.length > 0
           ? existing.supportedLanguages
@@ -786,6 +807,9 @@ export class ConsentGovernanceService {
             ...(dto.defaultLinkTtlDays !== undefined
               ? { defaultLinkTtlDays: dto.defaultLinkTtlDays }
               : {}),
+            ...(dto.externalRefPiiMode !== undefined
+              ? { externalRefPiiMode: dto.externalRefPiiMode }
+              : {}),
             ...(nextLanguages !== undefined ? { supportedLanguages: nextLanguages } : {}),
             ...(nextBranding !== undefined ? { branding: nextBranding } : {}),
             updatedById: actorId,
@@ -800,6 +824,7 @@ export class ConsentGovernanceService {
             postErasureRetentionDays: dto.postErasureRetentionDays ?? 1095,
             noticeApprovalRequired: Boolean(dto.noticeApprovalRequired),
             defaultLinkTtlDays: dto.defaultLinkTtlDays ?? 30,
+            externalRefPiiMode: dto.externalRefPiiMode ?? 'WARN',
             supportedLanguages: nextLanguages ?? ['en', 'hi'],
             branding: nextBranding ?? validateBrandingInput({}),
             updatedById: actorId,
@@ -862,6 +887,237 @@ export class ConsentGovernanceService {
         logoDataUri: dataUri,
       },
     });
+  }
+
+  // ==========================================
+  // F1. CONSENT COMPLIANCE AUDIT REPORT (CSV & PDF)
+  // ==========================================
+
+  async generateComplianceReport(
+    organizationId: string,
+    actorId: string,
+    input: { from?: string; to?: string; format?: 'CSV' | 'PDF' },
+  ) {
+    const format: 'CSV' | 'PDF' = input.format === 'PDF' ? 'PDF' : 'CSV';
+    const now = new Date();
+    const toDate = input.to ? new Date(input.to) : now;
+    const fromDate = input.from
+      ? new Date(input.from)
+      : new Date(toDate.getTime() - 30 * 86_400_000);
+    if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate > toDate) {
+      throw new BadRequestException('Invalid date range (from must be <= to).');
+    }
+
+    const [metrics, purposes, notices, rangeEvents, rangeDeliveries, rangeDsrs, checkpoints] =
+      await Promise.all([
+        this.getConsentMetrics(organizationId),
+        this.consentPrisma.purpose.findMany({
+          where: { organizationId },
+          orderBy: [{ code: 'asc' }],
+          select: { code: true, name: true, legalBasis: true, status: true, version: true, consentValidityDays: true },
+        }),
+        this.consentPrisma.notice.findMany({
+          where: { organizationId },
+          orderBy: [{ version: 'desc' }, { language: 'asc' }],
+          select: { title: true, language: true, version: true, status: true, materialChange: true, publishedAt: true },
+        }),
+        this.consentPrisma.consentEvent.findMany({
+          where: { organizationId, occurredAt: { gte: fromDate, lte: toDate } },
+          select: { action: true, occurredAt: true },
+        }),
+        this.consentPrisma.consentDelivery.findMany({
+          where: { organizationId, createdAt: { gte: fromDate, lte: toDate } },
+          select: { eventType: true, status: true, slaDueAt: true, acknowledgedAt: true, slaTaskId: true, slaRiskId: true },
+        }),
+        this.consentPrisma.consentDsrRequest.findMany({
+          where: { organizationId, createdAt: { gte: fromDate, lte: toDate } },
+          select: { type: true, status: true },
+        }),
+        TenantContext.run({ organizationId }, () =>
+          this.mainPrisma.auditLogEntry.findMany({
+            where: {
+              organizationId,
+              action: 'CONSENT_CHAIN_CHECKPOINT',
+              entityType: 'CONSENT_LEDGER',
+              createdAt: { gte: fromDate, lte: toDate },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 25,
+            select: { createdAt: true, metadata: true },
+          }),
+        ),
+      ]);
+
+    const grants = rangeEvents.filter((e) => e.action === 'GRANT').length;
+    const denials = rangeEvents.filter((e) => e.action === 'DENY').length;
+    const withdrawals = rangeEvents.filter((e) => e.action === 'WITHDRAW').length;
+    const expiries = rangeEvents.filter((e) => e.action === 'EXPIRE').length;
+
+    const withdrawalDels = rangeDeliveries.filter((d) => d.eventType === 'consent.withdrawn');
+    const withdrawalAcked = withdrawalDels.filter((d) => d.status === 'ACKNOWLEDGED').length;
+    const withdrawalOverdue = withdrawalDels.filter(
+      (d) => d.status !== 'ACKNOWLEDGED' && d.slaDueAt && d.slaDueAt <= now,
+    ).length;
+    const slaTasks = withdrawalDels.filter((d) => Boolean(d.slaTaskId)).length;
+    const slaRisks = withdrawalDels.filter((d) => Boolean(d.slaRiskId)).length;
+
+    const dsrByStatus: Record<string, number> = {};
+    const dsrByType: Record<string, number> = {};
+    for (const d of rangeDsrs) {
+      dsrByStatus[d.status] = (dsrByStatus[d.status] || 0) + 1;
+      dsrByType[d.type] = (dsrByType[d.type] || 0) + 1;
+    }
+
+    const fromIso = fromDate.toISOString().slice(0, 10);
+    const toIso = toDate.toISOString().slice(0, 10);
+
+    let sha256 = '';
+    let contentText = '';
+    let filename = '';
+    let rowCount = 0;
+
+    if (format === 'PDF') {
+      const lines = [
+        `Organization: ${organizationId}`,
+        `Period: ${fromIso} to ${toIso}`,
+        `Generated At: ${now.toISOString()}`,
+        '',
+        '--- LEDGER INTEGRITY ---',
+        `Chain Verification Status: ${metrics.chainVerificationStatus}`,
+        `Checked Subjects: ${metrics.chainDetails.checkedSubjects} | Broken Subjects: ${metrics.chainDetails.brokenSubjects}`,
+        `Checkpoints in Period: ${checkpoints.length} (Latest overall: ${metrics.chainDetails.lastCheckpointAt || 'none'})`,
+        '',
+        '--- CONSENT EVENTS IN PERIOD ---',
+        `Grants: ${grants} | Denials: ${denials} | Withdrawals: ${withdrawals} | Expiries: ${expiries}`,
+        `Active Subjects: ${metrics.activeSubjects} | Erased Subjects: ${metrics.erasedSubjects} | Minors: ${metrics.minorSubjects}`,
+        '',
+        '--- WITHDRAWAL SLA STATS ---',
+        `Withdrawal Deliveries: ${withdrawalDels.length} | Acknowledged: ${withdrawalAcked} | Overdue: ${withdrawalOverdue}`,
+        `SLA Tasks Opened: ${slaTasks} | 2x SLA Risks Opened: ${slaRisks}`,
+        '',
+        '--- DSR STATS ---',
+        `Total DSRs in Period: ${rangeDsrs.length}`,
+        `By Type: ${Object.entries(dsrByType).map(([k, v]) => `${k}=${v}`).join(', ') || 'none'}`,
+        `By Status: ${Object.entries(dsrByStatus).map(([k, v]) => `${k}=${v}`).join(', ') || 'none'}`,
+        '',
+        `--- PURPOSES (${purposes.length}) ---`,
+        ...purposes.map(
+          (p) => `${p.code} | ${p.name} | basis=${p.legalBasis} | status=${p.status} | v${p.version} | validityDays=${p.consentValidityDays ?? 'none'}`,
+        ),
+        '',
+        `--- NOTICES (${notices.length}) ---`,
+        ...notices.map(
+          (n) => `v${n.version} (${n.language}) | ${n.title || 'Untitled'} | status=${n.status} | material=${n.materialChange} | published=${n.publishedAt ? new Date(n.publishedAt).toISOString().slice(0, 10) : 'draft'}`,
+        ),
+        '',
+        `--- CHECKPOINTS (${checkpoints.length}) ---`,
+        ...checkpoints.map((cp) => {
+          const meta = (cp.metadata as Record<string, any>) || {};
+          return `${new Date(cp.createdAt).toISOString()} | head=${meta.checkpointDigest || meta.rootHash || 'recorded'}`;
+        }),
+      ];
+      const pdfBuf = buildSimplePdf('OMNiGRC Consent Compliance Audit Report', lines);
+      sha256 = crypto.createHash('sha256').update(pdfBuf).digest('hex');
+      contentText = `base64:${pdfBuf.toString('base64')}`;
+      filename = `consent-compliance-report-${fromIso}-to-${toIso}.pdf`;
+      rowCount = lines.length;
+    } else {
+      const csvRows: string[] = ['section,key,value,details'];
+      csvRows.push(`summary,organizationId,${escapeCsvCell(organizationId)},`);
+      csvRows.push(`summary,period,${escapeCsvCell(`${fromIso} to ${toIso}`)},`);
+      csvRows.push(`summary,generatedAt,${escapeCsvCell(now.toISOString())},`);
+      csvRows.push(`chain,status,${escapeCsvCell(metrics.chainVerificationStatus)},checked=${metrics.chainDetails.checkedSubjects};broken=${metrics.chainDetails.brokenSubjects}`);
+      csvRows.push(`chain,checkpointsInPeriod,${checkpoints.length},latest=${metrics.chainDetails.lastCheckpointAt || 'none'}`);
+      csvRows.push(`events,grants,${grants},`);
+      csvRows.push(`events,denials,${denials},`);
+      csvRows.push(`events,withdrawals,${withdrawals},`);
+      csvRows.push(`events,expiries,${expiries},`);
+      csvRows.push(`sla,withdrawalDeliveries,${withdrawalDels.length},acknowledged=${withdrawalAcked};overdue=${withdrawalOverdue}`);
+      csvRows.push(`sla,tasksOpened,${slaTasks},risksOpened=${slaRisks}`);
+      csvRows.push(`dsr,totalInPeriod,${rangeDsrs.length},${escapeCsvCell(JSON.stringify({ byType: dsrByType, byStatus: dsrByStatus }))}`);
+      for (const p of purposes) {
+        csvRows.push(`purpose,${escapeCsvCell(p.code)},${escapeCsvCell(p.status)},${escapeCsvCell(`${p.name} | basis=${p.legalBasis} | v${p.version} | validityDays=${p.consentValidityDays ?? 'none'}`)}`);
+      }
+      for (const n of notices) {
+        csvRows.push(`notice,${escapeCsvCell(`${n.language}:v${n.version}`)},${escapeCsvCell(n.status)},${escapeCsvCell(`${n.title || 'Untitled'} | material=${n.materialChange}`)}`);
+      }
+      for (const cp of checkpoints) {
+        const meta = (cp.metadata as Record<string, any>) || {};
+        csvRows.push(`checkpoint,${escapeCsvCell(new Date(cp.createdAt).toISOString())},${escapeCsvCell(meta.checkpointDigest || meta.rootHash || 'recorded')},`);
+      }
+      contentText = csvRows.join('\n');
+      sha256 = crypto.createHash('sha256').update(contentText, 'utf8').digest('hex');
+      filename = `consent-compliance-report-${fromIso}-to-${toIso}.csv`;
+      rowCount = csvRows.length - 1;
+    }
+
+    const ttlHours = Math.max(1, Number(process.env.CONSENT_EXPORT_TTL_HOURS || 24));
+    const expiresAt = new Date(now.getTime() + ttlHours * 3_600_000);
+    const created = await this.consentPrisma.consentExport.create({
+      data: {
+        organizationId,
+        exportedById: actorId,
+        exportType: 'COMPLIANCE_REPORT',
+        format,
+        filtersJson: { from: fromDate.toISOString(), to: toDate.toISOString() },
+        rowCount,
+        sha256,
+        filename,
+        contentText,
+        expiresAt,
+      },
+    });
+    const downloadToken = signExportDownloadToken({ organizationId, exportId: created.id, expiresAt });
+
+    await TenantContext.run({ organizationId }, () =>
+      this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'CONSENT_COMPLIANCE_REPORT_GENERATED',
+        entityType: 'CONSENT_EXPORT',
+        entityId: created.id,
+        metadata: {
+          format,
+          from: fromIso,
+          to: toIso,
+          sha256,
+          rowCount,
+          chainVerificationStatus: metrics.chainVerificationStatus,
+        },
+      }),
+    );
+
+    return {
+      id: created.id,
+      exportType: created.exportType,
+      format,
+      filename,
+      sha256,
+      rowCount,
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      downloadToken,
+      downloadUrl: `/consent/exports/${created.id}/download?token=${encodeURIComponent(downloadToken)}`,
+      summary: {
+        grants,
+        denials,
+        withdrawals,
+        expiries,
+        withdrawalDeliveries: withdrawalDels.length,
+        withdrawalAcked,
+        withdrawalOverdue,
+        slaTasks,
+        slaRisks,
+        dsrTotal: rangeDsrs.length,
+        dsrByType,
+        dsrByStatus,
+        chainVerificationStatus: metrics.chainVerificationStatus,
+        checkpointsCount: checkpoints.length,
+        purposesCount: purposes.length,
+        noticesCount: notices.length,
+      },
+    };
   }
 
   async listDsrRequests(

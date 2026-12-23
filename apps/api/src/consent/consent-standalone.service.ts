@@ -18,6 +18,7 @@ import {
   signSubjectToken,
   signExportDownloadToken,
   verifyExportDownloadToken,
+  detectExternalRefPii,
 } from './consent-crypto.util';
 import {
   ConsentActionDto,
@@ -263,6 +264,13 @@ export class ConsentStandaloneService {
       action: 'create' | 'update';
     }> = [];
 
+    const orgPiiSetting = await this.consentPrisma.consentOrgSettings.findFirst({
+      where: { organizationId },
+      select: { externalRefPiiMode: true },
+    });
+    const piiMode = (orgPiiSetting?.externalRefPiiMode || 'WARN') as 'OFF' | 'WARN' | 'REJECT';
+    const piiWarnings: Array<{ row: number; externalRef: string; patterns: string[] }> = [];
+
     for (let i = 0; i < rows.length; i++) {
       const cols = rows[i];
       const rowNum = i + 2; // 1-indexed including header
@@ -276,6 +284,20 @@ export class ConsentStandaloneService {
       if (!externalRef) {
         errors.push({ row: rowNum, externalRef: '', error: 'externalRef is required.' });
         continue;
+      }
+      if (piiMode !== 'OFF') {
+        const patterns = detectExternalRefPii(externalRef);
+        if (patterns.length > 0) {
+          if (piiMode === 'REJECT') {
+            errors.push({
+              row: rowNum,
+              externalRef,
+              error: `externalRef looks like personal data (${patterns.join(', ')}) and tenant PII guard is REJECT.`,
+            });
+            continue;
+          }
+          piiWarnings.push({ row: rowNum, externalRef, patterns });
+        }
       }
       if (externalRef.length > 128) {
         errors.push({
@@ -340,6 +362,8 @@ export class ConsentStandaloneService {
         wouldUpdate,
         maxRows,
         sha256: fileHash,
+        piiMode,
+        piiWarnings,
         errors,
         preview: parsedRows.slice(0, 50),
       };
@@ -436,6 +460,8 @@ export class ConsentStandaloneService {
       updatedCount,
       errorRows: 0,
       sha256: fileHash,
+      piiMode,
+      piiWarnings,
     };
   }
 
@@ -1448,13 +1474,81 @@ export class ConsentStandaloneService {
       throw new GoneException('Export download link has expired.');
     }
 
+    if (record.format === 'PDF' && record.contentText.startsWith('base64:')) {
+      const contentBuffer = Buffer.from(record.contentText.slice(7), 'base64');
+      return {
+        filename: record.filename,
+        contentType: 'application/pdf',
+        sha256: record.sha256,
+        contentBuffer,
+        contentText: '',
+      };
+    }
+
     return {
       filename: record.filename,
       contentType:
         record.format === 'JSON' ? 'application/json; charset=utf-8' : 'text/csv; charset=utf-8',
       sha256: record.sha256,
       contentText: record.contentText,
+      contentBuffer: undefined as Buffer | undefined,
     };
+  }
+
+  /**
+   * F3: Explicit retention purge job for pseudonymised subjects past postErasureRetentionDays.
+   * Strips any residual identifierHashes while preserving the tamper-evident hash-chained ledger.
+   */
+  async purgeErasedSubjectsPastRetention(targetOrganizationId?: string, nowOverride?: Date) {
+    const now = nowOverride || new Date();
+    const orgSettings = await this.consentPrisma.consentOrgSettings.findMany({
+      where: targetOrganizationId ? { organizationId: targetOrganizationId } : undefined,
+      select: { organizationId: true, postErasureRetentionDays: true },
+    });
+    const retentionByOrg = new Map<string, number>(
+      orgSettings.map((s) => [s.organizationId, s.postErasureRetentionDays || 1095]),
+    );
+
+    const erasedSubjects = await this.consentPrisma.subject.findMany({
+      where: {
+        ...(targetOrganizationId ? { organizationId: targetOrganizationId } : {}),
+        erasedAt: { not: null },
+      },
+      select: { id: true, organizationId: true, erasedAt: true, identifierHashes: true },
+    });
+
+    let purgedCount = 0;
+    const purgedByOrg = new Map<string, number>();
+
+    for (const subj of erasedSubjects) {
+      if (!subj.erasedAt) continue;
+      const retentionDays = retentionByOrg.get(subj.organizationId) ?? 1095;
+      const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);
+      if (subj.erasedAt > cutoff) continue;
+      if (!subj.identifierHashes || subj.identifierHashes.length === 0) continue;
+
+      await this.consentPrisma.subject.update({
+        where: { id: subj.id },
+        data: { identifierHashes: [] },
+      });
+      purgedCount++;
+      purgedByOrg.set(subj.organizationId, (purgedByOrg.get(subj.organizationId) || 0) + 1);
+    }
+
+    for (const [orgId, count] of purgedByOrg.entries()) {
+      await this.runWithOrgContext(orgId, 'SYSTEM_RETENTION_PURGE', () =>
+        this.auditLogsService.log({
+          organizationId: orgId,
+          actorId: 'SYSTEM_RETENTION_PURGE',
+          action: 'CONSENT_RETENTION_PURGE_EXECUTED',
+          entityType: 'CONSENT_SUBJECT',
+          entityId: orgId,
+          metadata: { purgedCount: count, executedAt: now.toISOString() },
+        }),
+      );
+    }
+
+    return { checkedCount: erasedSubjects.length, purgedCount, executedAt: now.toISOString() };
   }
 
   async listAssignees(organizationId: string) {

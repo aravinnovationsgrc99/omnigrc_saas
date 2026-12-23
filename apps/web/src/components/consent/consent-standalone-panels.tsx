@@ -980,6 +980,42 @@ export function ConsentExportsPanel({
 
   return (
     <div className="space-y-4">
+      <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Consent Compliance Audit Report (PDF &amp; CSV)</h3>
+          <p className="text-xs text-slate-600 mt-0.5">
+            Generates a dated compliance report covering purposes, notice versions, grants, withdrawals, expiries, SLA stats, DSR stats, chain verification, and checkpoints. Stored with SHA-256 and audited.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {(['PDF', 'CSV'] as const).map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              disabled={busy}
+              className="omni-btn-secondary text-xs px-3 py-1.5 inline-flex items-center gap-1.5"
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const res = await apiRequest<any>('/consent/reports/compliance', {
+                    method: 'POST',
+                    body: JSON.stringify({ format: fmt }),
+                  });
+                  showToast(`Generated ${fmt} report (SHA-256 ${String(res.sha256).slice(0, 12)}...).`, 'success');
+                  await loadExports();
+                } catch (err: any) {
+                  showToast(err?.message || `Failed to generate ${fmt} report.`, 'error');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Download size={13} /> Generate {fmt} Report
+            </button>
+          ))}
+        </div>
+      </div>
+
       <form onSubmit={handleGenerate} className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
         <div>
           <h3 className="text-sm font-bold text-slate-900">Suppression &amp; Changes Exports</h3>

@@ -25,6 +25,7 @@ import { ApprovalEngineService } from '../approval/approval-engine.service';
 import { DecisionAction, Role } from '@omnigrc/shared';
 import {
   computeConsentEventHash,
+  detectExternalRefPii,
   getRequiredConsentHmacKey,
   getRequiredConsentSecretEncKey,
   hmacTenantValue,
@@ -694,6 +695,25 @@ export class ConsentService implements OnModuleInit {
       throw new BadRequestException('purposeId or purposeCode is required.');
     }
 
+    // F5: Tenant-configurable PII guard on externalRef (OFF | WARN | REJECT)
+    let piiWarnings: string[] = [];
+    const piiSetting = await this.consentPrisma.consentOrgSettings.findFirst({
+      where: { organizationId },
+      select: { externalRefPiiMode: true },
+    });
+    const piiMode = (piiSetting?.externalRefPiiMode || 'WARN') as 'OFF' | 'WARN' | 'REJECT';
+    if (piiMode !== 'OFF') {
+      const patterns = detectExternalRefPii(externalRef);
+      if (patterns.length > 0) {
+        if (piiMode === 'REJECT') {
+          throw new BadRequestException(
+            `subjectExternalRef looks like personal data (${patterns.join(', ')}) and tenant PII guard is set to REJECT.`,
+          );
+        }
+        piiWarnings = patterns;
+      }
+    }
+
     const executeAttempt = async (tx: any) => {
       // 1. Idempotency check
       if (dto.idempotencyKey) {
@@ -982,6 +1002,7 @@ export class ConsentService implements OnModuleInit {
         purposeName: purpose.name,
         processorVendorIds: purpose.processorVendorIds || [],
         subjectExternalRef: subject.externalRef,
+        ...(piiWarnings.length > 0 ? { piiWarnings } : {}),
       };
     };
 

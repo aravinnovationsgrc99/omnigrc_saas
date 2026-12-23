@@ -177,6 +177,37 @@ export function computeConsentEventHash(input: {
   return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
+/**
+ * Detects whether a subject externalRef looks like direct personal data
+ * (email, phone number, or common national ID pattern).
+ */
+export function detectExternalRefPii(raw: string): string[] {
+  const val = String(raw || '').trim();
+  if (!val) return [];
+  const findings: string[] = [];
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val)) {
+    findings.push('email');
+  }
+  const digitsOnly = val.replace(/[\s\-().+]/g, '');
+  if (/^\+?\d{10,15}$/.test(val.replace(/[\s\-()]/g, '')) && digitsOnly.length >= 10 && digitsOnly.length <= 15) {
+    // Distinguish 12-digit Aadhaar-style pattern when formatted or exact 12 digits
+    if (/^\d{4}[\s-]?\d{4}[\s-]?\d{4}$/.test(val)) {
+      findings.push('national_id_12digit');
+    } else {
+      findings.push('phone');
+    }
+  } else if (/^\d{4}[\s-]\d{4}[\s-]\d{4}$/.test(val)) {
+    findings.push('national_id_12digit');
+  }
+  if (/^[A-Z]{5}\d{4}[A-Z]$/i.test(val)) {
+    findings.push('pan_id');
+  }
+  if (/^\d{3}-\d{2}-\d{4}$/.test(val)) {
+    findings.push('ssn_id');
+  }
+  return findings;
+}
+
 export function hashApiKey(plaintextKey: string): string {
   return crypto.createHash('sha256').update(plaintextKey, 'utf8').digest('hex');
 }

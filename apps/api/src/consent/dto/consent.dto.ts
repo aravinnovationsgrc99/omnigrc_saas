@@ -645,6 +645,10 @@ export class UpdateConsentOrgSettingsDto {
   defaultLinkTtlDays?: number;
 
   @IsOptional()
+  @IsEnum(['OFF', 'WARN', 'REJECT'])
+  externalRefPiiMode?: 'OFF' | 'WARN' | 'REJECT';
+
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
   supportedLanguages?: string[];

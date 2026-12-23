@@ -945,7 +945,7 @@ export class ConsentController {
   }
 
   @Get('exports/:id/download')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async downloadExport(
     @CurrentUser('organizationId') organizationId: string,
     @Param('id') id: string,
@@ -959,6 +959,31 @@ export class ConsentController {
     res.setHeader('Content-Type', result.contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
     res.setHeader('X-Content-SHA256', result.sha256);
+    if (result.contentBuffer) {
+      return res.send(result.contentBuffer);
+    }
     return res.send(result.contentText);
+  }
+
+  @Post('reports/compliance')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async generateComplianceReport(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() body: { from?: string; to?: string; format?: 'CSV' | 'PDF' },
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.generateComplianceReport(organizationId, actorId, body || {});
+  }
+
+  @Post('retention/purge')
+  @Roles(Role.ADMIN, Role.MSSP_ADMIN)
+  async purgeRetainedSubjects(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.standaloneService.purgeErasedSubjectsPastRetention(organizationId);
   }
 }
