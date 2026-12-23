@@ -2,12 +2,17 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
 import * as crypto from 'crypto';
+import * as http from 'http';
+import * as fs from 'fs';
+import { execFileSync } from 'child_process';
+import * as path from 'path';
 import * as bcrypt from 'bcrypt';
 import { PrismaClient } from '@prisma/client';
 import { PrismaClient as ConsentPrismaClient } from '@prisma/consent-client';
 import { Role, generateDevSignedLicenseArtifact } from '@omnigrc/shared';
 import { AppModule } from '../src/app.module';
 import { seedConsentDemoSample } from '../prisma/consent-demo-seed';
+import { computeConsentEventHash } from '../src/consent/consent-crypto.util';
 
 function consentDbUrl(): string {
   const b =
@@ -223,6 +228,11 @@ describe('CMP Phase F (F1 Report PDF/CSV, F2 30d Trend, F3 Retention Purge, F5 P
     expect(pdfDl.headers['content-type']).toContain('application/pdf');
     expect((pdfDl.body as Buffer).subarray(0, 8).toString('latin1')).toContain('%PDF-1.4');
     expect(crypto.createHash('sha256').update(pdfDl.body).digest('hex')).toBe(pdfRep.body.sha256);
+    const pdfLatin = (pdfDl.body as Buffer).toString('latin1');
+    expect(pdfLatin).toContain('OMNiGRC Consent Compliance Audit Report');
+    expect(pdfLatin).toContain('Chain Verification Status: VERIFIED');
+    expect(pdfLatin).toContain('CARE');
+    expect(pdfLatin).toContain('%%EOF');
 
     const audit = await prisma.auditLogEntry.findMany({
       where: { organizationId: orgId, action: 'CONSENT_COMPLIANCE_REPORT_GENERATED' },
@@ -387,5 +397,191 @@ describe('CMP Phase F (F1 Report PDF/CSV, F2 30d Trend, F3 Retention Purge, F5 P
       .set('Authorization', `Bearer ${revToken}`)
       .expect(200);
     expect(ls.body.state || ls.body.status).toBeTruthy();
+  });
+
+  it('F3 (automated): dumps consent schema, restores into scratch DB, verifies every subject chain, and cleans up', async () => {
+    const scriptPath = path.resolve(__dirname, '../../../scripts/consent-backup-restore.sh');
+    const scratchDb = `omnigrc_consent_restore_e2e_${ts}`;
+    const dumpFile = `/tmp/consent-e2e-dump-${ts}.sql`;
+    try {
+      const out = execFileSync(scriptPath, ['omnigrc-postgres', 'omnigrc', scratchDb], {
+        env: { ...process.env, DUMP_FILE: dumpFile },
+        encoding: 'utf8',
+      });
+      expect(out).toContain('Dump complete:');
+      expect(fs.existsSync(dumpFile)).toBe(true);
+
+      const scratchUrl = `postgresql://postgres:postgrespassword@localhost:5432/${scratchDb}?schema=consent`;
+      const scratchPrisma = new ConsentPrismaClient({ datasources: { db: { url: scratchUrl } } });
+      await scratchPrisma.$connect();
+      try {
+        // Verify chain for the seeded demo org inside the restored scratch DB
+        const events = await scratchPrisma.consentEvent.findMany({
+          where: { organizationId: seedOrgId },
+          orderBy: [{ subjectId: 'asc' }, { seq: 'asc' }],
+        });
+        expect(events.length).toBeGreaterThanOrEqual(100);
+        const bySubj = new Map<string, any[]>();
+        for (const e of events) {
+          const arr = bySubj.get(e.subjectId) || [];
+          arr.push(e);
+          bySubj.set(e.subjectId, arr);
+        }
+        let broken = 0;
+        for (const [, list] of bySubj) {
+          let prev = 'GENESIS';
+          for (let i = 0; i < list.length; i++) {
+            const ev = list[i];
+            const h = computeConsentEventHash({
+              organizationId: ev.organizationId,
+              subjectId: ev.subjectId,
+              purposeId: ev.purposeId,
+              seq: ev.seq,
+              noticeVersion: ev.noticeVersion,
+              action: ev.action,
+              channel: ev.channel,
+              actorType: ev.actorType,
+              actorUserId: ev.actorUserId,
+              source: ev.source,
+              batchId: ev.batchId,
+              proofEvidenceId: ev.proofEvidenceId,
+              proofEvidenceHash: ev.proofEvidenceHash,
+              guardianSubjectId: ev.guardianSubjectId,
+              guardianVerificationMethod: ev.guardianVerificationMethod,
+              guardianAssertedAtIso: ev.guardianAssertedAt ? new Date(ev.guardianAssertedAt).toISOString() : null,
+              occurredAtIso: new Date(ev.occurredAt).toISOString(),
+              recordedAtIso: new Date(ev.recordedAt).toISOString(),
+              proofTextHash: ev.proofTextHash,
+              proofPayloadHash: ev.proofPayloadHash,
+              prevHash: ev.prevHash,
+            });
+            if (ev.seq !== i + 1 || ev.prevHash !== prev || h !== ev.hash) {
+              broken++;
+              break;
+            }
+            prev = ev.hash;
+          }
+        }
+        expect(broken).toBe(0);
+      } finally {
+        await scratchPrisma.$disconnect();
+      }
+    } finally {
+      try {
+        execFileSync('docker', ['exec', 'omnigrc-postgres', 'psql', '-U', 'postgres', '-d', 'postgres', '-c', `DROP DATABASE IF EXISTS "${scratchDb}";`]);
+      } catch {}
+      try {
+        if (fs.existsSync(dumpFile)) fs.unlinkSync(dumpFile);
+      } catch {}
+    }
+  });
+
+  it('F7(c): MANUAL integration notifyEmail=true sends email to local catcher; notifyEmail=false sends none', async () => {
+    const caught: any[] = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        try {
+          caught.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: `caught-${caught.length}` }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as any).port;
+    const prevUrl = process.env.RESEND_API_URL;
+    const prevKey = process.env.RESEND_API_KEY;
+    process.env.RESEND_API_URL = `http://127.0.0.1:${port}/emails`;
+    process.env.RESEND_API_KEY = 'local-catcher-key';
+
+    // Re-instantiate a Nest module instance picking up RESEND_API_KEY for the mailer service
+    const mod2: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const app2 = mod2.createNestApplication();
+    app2.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+    await app2.init();
+
+    try {
+      const admin = await prisma.user.findUnique({ where: { email } });
+      await prisma.user.update({ where: { id: admin!.id }, data: { emailNotifications: true } });
+
+      // Ensure NOTIFICATIONS_EMAIL capability isn't blocking by checking via license
+      const licMail = generateDevSignedLicenseArtifact({
+        licenseId: `lic-mail-${ts}`,
+        licenseFormatVersion: '2.0',
+        organizationId: orgId,
+        deploymentId: process.env.DEPLOYMENT_ID || 'deploy-dev-100',
+        entitlements: [
+          { code: 'service:CONSENT_MANAGEMENT', name: 'Consent', enabled: true },
+          { code: 'service:NOTIFICATIONS_EMAIL', name: 'Email', enabled: true },
+        ],
+      });
+      await prisma.systemLicenseState.update({
+        where: { organizationId: orgId },
+        data: { signedArtifactJson: licMail as any, everLicensedCapabilities: ['CONSENT_MANAGEMENT', 'NOTIFICATIONS_EMAIL'] },
+      });
+
+      const intOn = await request(app2.getHttpServer())
+        .post('/consent/integrations')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          name: 'Manual Email ON',
+          type: 'MANUAL',
+          subscribedPurposes: ['CARE'],
+          subscribedEvents: ['consent.withdrawn'],
+          slaHours: 24,
+          assigneeUserId: admin!.id,
+          notifyEmail: true,
+        })
+        .expect(201);
+
+      await request(app2.getHttpServer())
+        .post('/consent/events')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ subjectExternalRef: 'PF-MAIL-ON', purposeCode: 'CARE', action: 'WITHDRAW', channel: 'WEB', noticeVersion: 1 })
+        .expect(201);
+
+      expect(caught.length).toBe(1);
+      expect(caught[0].to).toContain(email);
+      expect(caught[0].text || caught[0].html).toContain('PF-MAIL-ON');
+
+      // Pause first integration and create one with notifyEmail=false
+      const intOnId = intOn.body.integration?.id || intOn.body.id;
+      await request(app2.getHttpServer())
+        .patch(`/consent/integrations/${intOnId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'PAUSED' })
+        .expect(200);
+
+      await request(app2.getHttpServer())
+        .post('/consent/integrations')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          name: 'Manual Email OFF',
+          type: 'MANUAL',
+          subscribedPurposes: ['CARE'],
+          subscribedEvents: ['consent.withdrawn'],
+          slaHours: 24,
+          assigneeUserId: admin!.id,
+          notifyEmail: false,
+        })
+        .expect(201);
+
+      await request(app2.getHttpServer())
+        .post('/consent/events')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ subjectExternalRef: 'PF-MAIL-OFF', purposeCode: 'CARE', action: 'WITHDRAW', channel: 'WEB', noticeVersion: 1 })
+        .expect(201);
+
+      expect(caught.length).toBe(1);
+    } finally {
+      if (prevUrl === undefined) delete process.env.RESEND_API_URL;
+      else process.env.RESEND_API_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevKey;
+      await app2.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

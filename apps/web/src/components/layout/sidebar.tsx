@@ -266,9 +266,16 @@ export function Sidebar({
             const isDemoMode =
               process.env.NEXT_PUBLIC_DEMO_MODE === 'true' ||
               (typeof document !== 'undefined' && document.body?.dataset?.demoMode === 'true');
+            const consentArchiveAllowed = Boolean(
+              (organization?.consentLicenseState?.state === 'IN_GRACE' ||
+                organization?.consentLicenseState?.state === 'GRACE_EXPIRED') &&
+                (userRole === Role.ADMIN ||
+                  userRole === Role.MSSP_ADMIN ||
+                  userRole === Role.EXTERNAL_AUDITOR),
+            );
             const isConsentStandalone = Boolean(
               capabilities &&
-                hasCapability('CONSENT_MANAGEMENT') &&
+                (hasCapability('CONSENT_MANAGEMENT') || consentArchiveAllowed) &&
                 !hasCapability('GRC_CORE_CONTROLS') &&
                 !hasCapability('GRC_CORE_RISKS') &&
                 !hasCapability('FRAMEWORK_LIBRARY') &&
@@ -284,10 +291,20 @@ export function Sidebar({
               if (isConsentStandalone && !['dashboard', 'consent', 'audit', 'settings'].includes(item.key)) {
                 return false;
               }
-              if (item.hideUnlessLicensed && (!item.capabilityCode || !capabilities || !hasCapability(item.capabilityCode))) {
+              if (
+                item.hideUnlessLicensed &&
+                !(item.key === 'consent' && consentArchiveAllowed) &&
+                (!item.capabilityCode || !capabilities || !hasCapability(item.capabilityCode))
+              ) {
                 return false;
               }
-              if ((isDemoMode || isConsentStandalone) && item.capabilityCode && capabilities && !hasCapability(item.capabilityCode)) {
+              if (
+                (isDemoMode || isConsentStandalone) &&
+                !(item.key === 'consent' && consentArchiveAllowed) &&
+                item.capabilityCode &&
+                capabilities &&
+                !hasCapability(item.capabilityCode)
+              ) {
                 return false;
               }
               return true;

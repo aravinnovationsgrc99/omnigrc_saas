@@ -129,7 +129,8 @@ export class ResendMailerService {
     }
 
     try {
-      const response = await fetch('https://api.resend.com/emails', {
+      const endpoint = process.env.RESEND_API_URL || 'https://api.resend.com/emails';
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
