@@ -20,6 +20,8 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { EvidenceService } from '../evidence/evidence.service';
 import { IncidentsService } from '../incidents/incidents.service';
 import { ComplianceTasksService } from '../compliance-tasks/compliance-tasks.service';
+import { ConsentService } from './consent.service';
+import { ConsentStandaloneService } from './consent-standalone.service';
 import { ResourceAuthContext } from '../auth/resource-authorization.service';
 import { TenantContext } from '../tenant/tenant.context';
 import {
@@ -57,6 +59,8 @@ export class ConsentGovernanceService {
     private readonly complianceTasksService: ComplianceTasksService,
     @Optional() private readonly evidenceService?: EvidenceService,
     @Optional() private readonly incidentsService?: IncidentsService,
+    @Optional() private readonly consentService?: ConsentService,
+    @Optional() private readonly standaloneService?: ConsentStandaloneService,
   ) {}
 
   private runWithOrgContext<T>(
@@ -187,7 +191,7 @@ export class ConsentGovernanceService {
       }),
       this.consentPrisma.consentState.findMany({
         where: { organizationId },
-        select: { purposeId: true, status: true },
+        select: { purposeId: true, status: true, requiresReconsent: true },
       }),
       this.consentPrisma.consentEvent.count({
         where: {
@@ -236,7 +240,7 @@ export class ConsentGovernanceService {
         },
       }),
       this.consentPrisma.consentDsrRequest.count({
-        where: { organizationId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
+        where: { organizationId, status: { in: ['OPEN', 'RECEIVED', 'VERIFYING', 'IN_PROGRESS'] } },
       }),
     ]);
 
@@ -372,11 +376,16 @@ export class ConsentGovernanceService {
           ? 'VERIFIED'
           : 'TAMPERED';
 
+    const reconsentRequiredCount = states.filter(
+      (st) => st.status === 'GRANT' && Boolean((st as any).requiresReconsent),
+    ).length;
+
     return {
       generatedAt: now.toISOString(),
       activeSubjects,
       erasedSubjects,
       minorSubjects,
+      reconsentRequiredCount,
       totalEvents: events.length,
       withdrawalsLast30Days,
       openDsrCount,
@@ -560,10 +569,15 @@ export class ConsentGovernanceService {
     const existing = await this.consentPrisma.consentOrgSettings.findFirst({
       where: { organizationId },
     });
+    const envNoticeApproval = process.env.CONSENT_NOTICE_APPROVAL === 'true';
     return {
       organizationId,
       dsrDefaultDueDays: existing?.dsrDefaultDueDays ?? 30,
+      dsrDueDaysByType: (existing?.dsrDueDaysByType as Record<string, number>) || {},
+      dsrResponseTemplates: (existing?.dsrResponseTemplates as Record<string, string>) || {},
       postErasureRetentionDays: existing?.postErasureRetentionDays ?? 1095,
+      noticeApprovalRequired: envNoticeApproval || Boolean(existing?.noticeApprovalRequired),
+      noticeApprovalEnvForced: envNoticeApproval,
       updatedById: existing?.updatedById || null,
       updatedAt: existing?.updatedAt || null,
       legalGuidanceNote:
@@ -587,8 +601,17 @@ export class ConsentGovernanceService {
             ...(dto.dsrDefaultDueDays !== undefined
               ? { dsrDefaultDueDays: dto.dsrDefaultDueDays }
               : {}),
+            ...(dto.dsrDueDaysByType !== undefined
+              ? { dsrDueDaysByType: dto.dsrDueDaysByType }
+              : {}),
+            ...(dto.dsrResponseTemplates !== undefined
+              ? { dsrResponseTemplates: dto.dsrResponseTemplates }
+              : {}),
             ...(dto.postErasureRetentionDays !== undefined
               ? { postErasureRetentionDays: dto.postErasureRetentionDays }
+              : {}),
+            ...(dto.noticeApprovalRequired !== undefined
+              ? { noticeApprovalRequired: Boolean(dto.noticeApprovalRequired) }
               : {}),
             updatedById: actorId,
           },
@@ -597,7 +620,10 @@ export class ConsentGovernanceService {
           data: {
             organizationId,
             dsrDefaultDueDays: dto.dsrDefaultDueDays ?? 30,
+            dsrDueDaysByType: dto.dsrDueDaysByType ?? {},
+            dsrResponseTemplates: dto.dsrResponseTemplates ?? {},
             postErasureRetentionDays: dto.postErasureRetentionDays ?? 1095,
+            noticeApprovalRequired: Boolean(dto.noticeApprovalRequired),
             updatedById: actorId,
           },
         });
@@ -612,6 +638,9 @@ export class ConsentGovernanceService {
         metadata: {
           dsrDefaultDueDays: next.dsrDefaultDueDays,
           postErasureRetentionDays: next.postErasureRetentionDays,
+          noticeApprovalRequired: next.noticeApprovalRequired,
+          configuredDueTypes: Object.keys((next.dsrDueDaysByType as Record<string, any>) || {}),
+          configuredTemplateTypes: Object.keys((next.dsrResponseTemplates as Record<string, any>) || {}),
         },
       }),
     );
@@ -656,9 +685,12 @@ export class ConsentGovernanceService {
     }
 
     const settings = await this.getConsentSettings(organizationId);
+    const perTypeDays = Number(settings.dsrDueDaysByType?.[dto.type]);
+    const effectiveDueDays =
+      Number.isFinite(perTypeDays) && perTypeDays > 0 ? perTypeDays : settings.dsrDefaultDueDays;
     const dueAt = dto.dueAt
       ? new Date(dto.dueAt)
-      : new Date(Date.now() + settings.dsrDefaultDueDays * 86_400_000);
+      : new Date(Date.now() + effectiveDueDays * 86_400_000);
 
     const authCtx = await this.resolveAuthContext(organizationId, actorId);
     const task = await this.runWithOrgContext(
@@ -690,7 +722,7 @@ export class ConsentGovernanceService {
         organizationId,
         type: dto.type,
         subjectRef: resolvedRef,
-        status: 'OPEN',
+        status: 'RECEIVED',
         details: dto.details?.trim() || null,
         dueAt,
         assignee: dto.assignee?.trim() || null,
@@ -732,12 +764,55 @@ export class ConsentGovernanceService {
     }
 
     const isClosing =
-      dto.status === DsrStatusDto.COMPLETED || dto.status === DsrStatusDto.REJECTED;
+      dto.status === DsrStatusDto.CLOSED ||
+      dto.status === DsrStatusDto.COMPLETED ||
+      dto.status === DsrStatusDto.REJECTED;
     const note = dto.resolutionNote?.trim();
     if (isClosing && !note) {
       throw new BadRequestException(
-        'A resolutionNote is required when closing a DSR request as COMPLETED or REJECTED.',
+        'A resolutionNote is required when closing a DSR request as CLOSED, COMPLETED, or REJECTED.',
       );
+    }
+
+    const producedEventIds: string[] = Array.from(
+      new Set([...(existing.linkedEventIds || []), ...(dto.linkedEventIds || [])]),
+    );
+
+    // D3: On WITHDRAWAL or ERASURE completion, optionally record WITHDRAW consent events for active GRANTs & link them
+    const shouldAutoWithdraw =
+      (existing.type === 'WITHDRAWAL' || existing.type === 'ERASURE') &&
+      (dto.status === DsrStatusDto.RESPONDED ||
+        dto.status === DsrStatusDto.CLOSED ||
+        dto.status === DsrStatusDto.COMPLETED) &&
+      dto.recordWithdrawal !== false &&
+      this.consentService;
+
+    if (shouldAutoWithdraw) {
+      const subject = await this.consentPrisma.subject.findFirst({
+        where: { organizationId, externalRef: existing.subjectRef },
+      });
+      if (subject) {
+        const activeGrants = await this.consentPrisma.consentState.findMany({
+          where: { organizationId, subjectId: subject.id, status: 'GRANT' },
+          include: { purpose: { select: { code: true } } },
+        });
+        for (const grant of activeGrants) {
+          const evRes = await this.consentService!.recordEvent(organizationId, actorId, {
+            subjectExternalRef: existing.subjectRef,
+            purposeId: grant.purposeId,
+            action: 'WITHDRAW' as any,
+            channel: existing.type === 'ERASURE' ? 'DSR_ERASURE' : 'DSR_WITHDRAWAL',
+            actorType: 'STAFF' as any,
+            actorUserId: actorId,
+            source: 'API',
+            idempotencyKey: `dsr:${existing.id}:${grant.purposeId}:withdraw`,
+            proofMetadata: { dsrRequestId: existing.id, dsrType: existing.type },
+          });
+          if (evRes?.event?.id && !producedEventIds.includes(evRes.event.id)) {
+            producedEventIds.push(evRes.event.id);
+          }
+        }
+      }
     }
 
     const updated = await this.consentPrisma.consentDsrRequest.update({
@@ -746,12 +821,23 @@ export class ConsentGovernanceService {
         ...(dto.status ? { status: dto.status } : {}),
         ...(dto.assignee !== undefined ? { assignee: dto.assignee?.trim() || null } : {}),
         ...(dto.resolutionNote !== undefined ? { resolutionNote: note || null } : {}),
+        ...(dto.verificationMethod
+          ? {
+              verificationMethod: dto.verificationMethod,
+              verifiedByUserId: actorId,
+              verifiedAt: new Date(),
+            }
+          : {}),
+        linkedEventIds: producedEventIds,
         ...(isClosing ? { closedAt: new Date() } : {}),
       },
     });
 
     let pseudonymised = false;
-    if (existing.type === 'ERASURE' && dto.status === DsrStatusDto.COMPLETED) {
+    if (
+      existing.type === 'ERASURE' &&
+      (dto.status === DsrStatusDto.CLOSED || dto.status === DsrStatusDto.COMPLETED)
+    ) {
       const subject = await this.consentPrisma.subject.findFirst({
         where: { organizationId, externalRef: existing.subjectRef },
       });
@@ -772,9 +858,9 @@ export class ConsentGovernanceService {
       try {
         const authCtx = await this.resolveAuthContext(organizationId, actorId);
         const mappedTaskStatus =
-          dto.status === DsrStatusDto.COMPLETED
+          dto.status === DsrStatusDto.CLOSED || dto.status === DsrStatusDto.COMPLETED
             ? TaskStatus.COMPLETE
-            : dto.status === DsrStatusDto.IN_PROGRESS
+            : dto.status === DsrStatusDto.IN_PROGRESS || dto.status === DsrStatusDto.VERIFYING
               ? TaskStatus.IN_PROGRESS
               : undefined;
         if (mappedTaskStatus) {
@@ -803,6 +889,8 @@ export class ConsentGovernanceService {
           type: updated.type,
           status: updated.status,
           pseudonymised,
+          verificationMethod: updated.verificationMethod,
+          linkedEventCount: producedEventIds.length,
           hasResolutionNote: Boolean(updated.resolutionNote),
         },
       }),
@@ -813,6 +901,33 @@ export class ConsentGovernanceService {
       : null;
 
     return { ...updated, pseudonymised, erasureSummary };
+  }
+
+  async createDsrAccessExport(
+    organizationId: string,
+    actorId: string,
+    dsrId: string,
+    format: 'CSV' | 'JSON' = 'JSON',
+  ) {
+    if (!this.standaloneService) {
+      throw new BadRequestException('Consent export service is unavailable.');
+    }
+    const dsr = await this.consentPrisma.consentDsrRequest.findFirst({
+      where: { id: dsrId, organizationId },
+    });
+    if (!dsr) {
+      throw new NotFoundException(`DSR request "${dsrId}" not found.`);
+    }
+    const exp = await this.standaloneService.createExport(organizationId, actorId, {
+      exportType: 'DSR_ACCESS_SUMMARY',
+      format,
+      subjectRef: dsr.subjectRef,
+    });
+    await this.consentPrisma.consentDsrRequest.update({
+      where: { id: dsr.id },
+      data: { responseExportId: exp.export.id },
+    });
+    return { dsrId: dsr.id, ...exp };
   }
 
   // ==========================================

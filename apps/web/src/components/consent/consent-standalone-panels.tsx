@@ -825,7 +825,7 @@ export function ConsentExportsPanel({
 }) {
   const { showToast } = useToast();
   const [exportsList, setExportsList] = useState<any[]>([]);
-  const [exportType, setExportType] = useState<'DO_NOT_PROCESS' | 'CHANGES_SINCE'>('DO_NOT_PROCESS');
+  const [exportType, setExportType] = useState<'DO_NOT_PROCESS' | 'CHANGES_SINCE' | 'NEEDS_RECONSENT'>('DO_NOT_PROCESS');
   const [format, setFormat] = useState<'CSV' | 'JSON'>('CSV');
   const [purposeCode, setPurposeCode] = useState(purposes[0]?.code || '');
   const [sinceIso, setSinceIso] = useState('');
@@ -856,6 +856,7 @@ export function ConsentExportsPanel({
     try {
       const body: Record<string, any> = { exportType, format };
       if (exportType === 'DO_NOT_PROCESS') body.purposeCode = purposeCode;
+      if (exportType === 'NEEDS_RECONSENT' && purposeCode) body.purposeCode = purposeCode;
       if (exportType === 'CHANGES_SINCE') {
         if (purposeCode) body.purposeCode = purposeCode;
         if (cursorVal.trim() !== '') body.cursor = Number(cursorVal);
@@ -900,6 +901,7 @@ export function ConsentExportsPanel({
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
             >
               <option value="DO_NOT_PROCESS">Do-Not-Process</option>
+              <option value="NEEDS_RECONSENT">Needs Re-Consent</option>
               <option value="CHANGES_SINCE">Changes Since</option>
             </select>
           </div>
@@ -924,7 +926,7 @@ export function ConsentExportsPanel({
               onChange={(e) => setPurposeCode(e.target.value)}
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
             >
-              {exportType === 'CHANGES_SINCE' && <option value="">All purposes</option>}
+              {exportType !== 'DO_NOT_PROCESS' && <option value="">All purposes</option>}
               {purposes.map((p) => (
                 <option key={p.id} value={p.code}>
                   {p.code}

@@ -648,7 +648,7 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
       })
       .expect(201);
 
-    expect(dsrRes.body.status).toBe('OPEN');
+    expect(dsrRes.body.status).toBe('RECEIVED');
     expect(dsrRes.body.complianceTaskId).toBeTruthy();
 
     // Closing without note rejected (400)

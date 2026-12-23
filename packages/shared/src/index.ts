@@ -3600,7 +3600,7 @@ export interface CreateApprovalInstanceDto {
   workflowId?: string;
   title: string;
   description?: string;
-  resourceType: 'CONTROL' | 'RISK' | 'POLICY' | 'AUDIT_FINDING' | 'AUDIT_ASSESSMENT' | 'EVIDENCE' | 'VENDOR_ASSESSMENT' | 'VULNERABILITY' | 'INCIDENT' | 'POLICY_EXCEPTION' | 'CONTROL_MAPPING';
+  resourceType: 'CONTROL' | 'RISK' | 'POLICY' | 'AUDIT_FINDING' | 'AUDIT_ASSESSMENT' | 'EVIDENCE' | 'VENDOR_ASSESSMENT' | 'VULNERABILITY' | 'INCIDENT' | 'POLICY_EXCEPTION' | 'CONTROL_MAPPING' | 'CONSENT_NOTICE';
   resourceId: string;
   purpose?: ApprovalPurpose;
   frameworkReferenceId?: string;
@@ -3638,6 +3638,7 @@ export enum FindingConversionType {
   RISK = "RISK",
   POLICY_EXCEPTION = "POLICY_EXCEPTION",
   CONTROL_MAPPING = "CONTROL_MAPPING",
+  CONSENT_NOTICE = "CONSENT_NOTICE",
 }
 
 export interface ConvertFindingToActionDto {

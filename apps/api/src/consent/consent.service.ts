@@ -21,6 +21,8 @@ import {
   mapActionToEventType,
 } from './consent-integrations.service';
 import { TenantContext } from '../tenant/tenant.context';
+import { ApprovalEngineService } from '../approval/approval-engine.service';
+import { DecisionAction, Role } from '@omnigrc/shared';
 import {
   computeConsentEventHash,
   getRequiredConsentHmacKey,
@@ -77,6 +79,7 @@ export class ConsentService implements OnModuleInit {
     private readonly auditLogsService: AuditLogsService,
     @Optional() private readonly integrationsService?: ConsentIntegrationsService,
     @Optional() private readonly schedulerLock?: SchedulerLockService,
+    @Optional() private readonly approvalEngine?: ApprovalEngineService,
   ) {}
 
   onModuleInit() {
@@ -166,6 +169,8 @@ export class ConsentService implements OnModuleInit {
           legalBasis: dto.legalBasis.trim(),
           dataCategories: dto.dataCategories || [],
           retentionDays: dto.retentionDays ?? 365,
+          consentValidityDays:
+            dto.consentValidityDays === undefined ? null : dto.consentValidityDays,
           required: dto.required ?? false,
           processorVendorIds: dto.processorVendorIds || [],
           status: dto.status || 'ACTIVE',
@@ -215,6 +220,9 @@ export class ConsentService implements OnModuleInit {
           ...(dto.legalBasis !== undefined ? { legalBasis: dto.legalBasis.trim() } : {}),
           ...(dto.dataCategories !== undefined ? { dataCategories: dto.dataCategories } : {}),
           ...(dto.retentionDays !== undefined ? { retentionDays: dto.retentionDays } : {}),
+          ...(dto.consentValidityDays !== undefined
+            ? { consentValidityDays: dto.consentValidityDays }
+            : {}),
           ...(dto.required !== undefined ? { required: dto.required } : {}),
           ...(dto.processorVendorIds !== undefined
             ? { processorVendorIds: dto.processorVendorIds }
@@ -302,8 +310,70 @@ export class ConsentService implements OnModuleInit {
     });
   }
 
+  async isNoticeApprovalRequired(organizationId: string): Promise<boolean> {
+    if (process.env.CONSENT_NOTICE_APPROVAL === 'true') {
+      return true;
+    }
+    const settings = await this.consentPrisma.consentOrgSettings.findFirst({
+      where: { organizationId },
+      select: { noticeApprovalRequired: true },
+    });
+    return Boolean(settings?.noticeApprovalRequired);
+  }
+
+  private async applyMaterialChangeReconsentTx(
+    tx: any,
+    organizationId: string,
+    notice: {
+      id: string;
+      version: number;
+      purposeIds: string[];
+      materialChange: boolean;
+      reconsentGraceDays: number;
+      publishedAt?: Date | null;
+    },
+  ): Promise<{ affectedCount: number; reconsentEffectiveAt: Date | null }> {
+    if (!notice.materialChange || !notice.purposeIds || notice.purposeIds.length === 0) {
+      return { affectedCount: 0, reconsentEffectiveAt: null };
+    }
+    const baseTime = notice.publishedAt ? new Date(notice.publishedAt).getTime() : Date.now();
+    const graceDays = Math.max(0, Number(notice.reconsentGraceDays || 0));
+    const effectiveAt = new Date(baseTime + graceDays * 86_400_000);
+
+    const updated = await tx.consentState.updateMany({
+      where: {
+        organizationId,
+        purposeId: { in: notice.purposeIds },
+        status: 'GRANT',
+        noticeVersion: { lt: notice.version },
+      },
+      data: {
+        requiresReconsent: true,
+        reconsentDueAt: effectiveAt,
+        reconsentNoticeId: notice.id,
+        reconsentNoticeVersion: notice.version,
+      },
+    });
+    await tx.notice.update({
+      where: { id: notice.id },
+      data: { reconsentEffectiveAt: effectiveAt },
+    });
+    return { affectedCount: updated.count || 0, reconsentEffectiveAt: effectiveAt };
+  }
+
   async createNotice(organizationId: string, actorId: string, dto: CreateNoticeDto) {
     const status = dto.status || NoticeStatusDto.DRAFT;
+    if (status === NoticeStatusDto.ACTIVE && (await this.isNoticeApprovalRequired(organizationId))) {
+      throw new BadRequestException(
+        'Notice approval is enabled: create the notice as DRAFT, request approval, and have a different approver approve it before publishing.',
+      );
+    }
+
+    const materialChange = Boolean(dto.materialChange);
+    const reconsentGraceDays = Math.max(0, Number(dto.reconsentGraceDays ?? 0));
+    const publishedAt = status === NoticeStatusDto.ACTIVE ? new Date() : null;
+    let affectedReconsentCount = 0;
+
     const created = await this.consentPrisma.$transaction(async (tx: any) => {
       const n = await tx.notice.create({
         data: {
@@ -314,9 +384,15 @@ export class ConsentService implements OnModuleInit {
           text: dto.text,
           version: dto.version ?? 1,
           status,
-          publishedAt: status === NoticeStatusDto.ACTIVE ? new Date() : null,
+          materialChange,
+          reconsentGraceDays,
+          publishedAt,
         },
       });
+      if (n.status === 'ACTIVE' && materialChange) {
+        const res = await this.applyMaterialChangeReconsentTx(tx, organizationId, n);
+        affectedReconsentCount = res.affectedCount;
+      }
       await this.enqueueOutboxTx(tx, {
         organizationId,
         actorId,
@@ -328,6 +404,9 @@ export class ConsentService implements OnModuleInit {
           version: n.version,
           status: n.status,
           purposeCount: n.purposeIds.length,
+          materialChange,
+          reconsentGraceDays,
+          affectedReconsentCount,
         },
       });
       if (n.status === 'ACTIVE' && this.integrationsService) {
@@ -346,7 +425,7 @@ export class ConsentService implements OnModuleInit {
     if (created.status === 'ACTIVE') {
       await this.runPostEventIntegrationHooks(organizationId, []);
     }
-    return created;
+    return { ...created, affectedReconsentCount };
   }
 
   async updateNotice(
@@ -363,6 +442,27 @@ export class ConsentService implements OnModuleInit {
     }
 
     const nextStatus = dto.status || existing.status;
+    if (
+      nextStatus === 'ACTIVE' &&
+      existing.status !== 'ACTIVE' &&
+      (await this.isNoticeApprovalRequired(organizationId))
+    ) {
+      const approved = await this.isNoticeApprovalApproved(organizationId, existing);
+      if (!approved) {
+        throw new BadRequestException(
+          'Notice approval is enabled: this notice must be approved by another user in the Approval Center before publishing.',
+        );
+      }
+    }
+
+    const materialChange =
+      dto.materialChange !== undefined ? Boolean(dto.materialChange) : Boolean(existing.materialChange);
+    const reconsentGraceDays =
+      dto.reconsentGraceDays !== undefined
+        ? Math.max(0, Number(dto.reconsentGraceDays))
+        : Number(existing.reconsentGraceDays || 0);
+    let affectedReconsentCount = 0;
+
     const updated = await this.consentPrisma.$transaction(async (tx: any) => {
       const n = await tx.notice.update({
         where: { id: existing.id },
@@ -373,9 +473,15 @@ export class ConsentService implements OnModuleInit {
           ...(dto.text !== undefined ? { text: dto.text } : {}),
           ...(dto.version !== undefined ? { version: dto.version } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
+          materialChange,
+          reconsentGraceDays,
           ...(nextStatus === 'ACTIVE' && !existing.publishedAt ? { publishedAt: new Date() } : {}),
         },
       });
+      if (n.status === 'ACTIVE' && materialChange && (existing.status !== 'ACTIVE' || dto.materialChange)) {
+        const res = await this.applyMaterialChangeReconsentTx(tx, organizationId, n);
+        affectedReconsentCount = res.affectedCount;
+      }
       await this.enqueueOutboxTx(tx, {
         organizationId,
         actorId,
@@ -386,6 +492,9 @@ export class ConsentService implements OnModuleInit {
           language: n.language,
           version: n.version,
           status: n.status,
+          materialChange,
+          reconsentGraceDays,
+          affectedReconsentCount,
           updatedFields: Object.keys(dto),
         },
       });
@@ -405,7 +514,121 @@ export class ConsentService implements OnModuleInit {
     if (updated.status === 'ACTIVE') {
       await this.runPostEventIntegrationHooks(organizationId, []);
     }
-    return updated;
+    return { ...updated, affectedReconsentCount };
+  }
+
+  private async isNoticeApprovalApproved(
+    organizationId: string,
+    notice: { approvalInstanceId?: string | null; approvalStatus?: string | null },
+  ): Promise<boolean> {
+    if (notice.approvalStatus === 'APPROVED') return true;
+    if (!notice.approvalInstanceId) return false;
+    const inst = await TenantContext.run({ organizationId }, () =>
+      this.mainPrisma.approvalInstance.findFirst({
+        where: { id: notice.approvalInstanceId!, organizationId },
+        select: { status: true },
+      }),
+    );
+    return inst?.status === 'APPROVED';
+  }
+
+  async requestNoticeApproval(organizationId: string, requesterId: string, noticeId: string) {
+    if (!this.approvalEngine) {
+      throw new BadRequestException('Approval Center service is unavailable.');
+    }
+    const notice = await this.consentPrisma.notice.findFirst({
+      where: { id: noticeId, organizationId },
+    });
+    if (!notice) {
+      throw new NotFoundException(`Notice "${noticeId}" not found.`);
+    }
+
+    const instance = await TenantContext.run({ organizationId, userId: requesterId }, () =>
+      this.approvalEngine!.createApprovalInstance(organizationId, requesterId, {
+        title: `Publish Consent Notice v${notice.version}: ${notice.title || notice.language.toUpperCase()}`,
+        description: `Approval required before publishing consent notice (${notice.language}, v${notice.version}, materialChange=${notice.materialChange}). Requester cannot approve their own request.`,
+        resourceType: 'CONSENT_NOTICE',
+        resourceId: notice.id,
+      }),
+    );
+
+    const updated = await this.consentPrisma.notice.update({
+      where: { id: notice.id },
+      data: {
+        approvalInstanceId: instance.id,
+        approvalStatus: 'PENDING',
+      },
+    });
+
+    await this.auditLogsService.log({
+      organizationId,
+      actorId: requesterId,
+      action: 'CONSENT_NOTICE_APPROVAL_REQUESTED',
+      entityType: 'CONSENT_NOTICE',
+      entityId: notice.id,
+      metadata: { approvalInstanceId: instance.id, version: notice.version },
+    });
+
+    return { notice: updated, approvalInstance: instance };
+  }
+
+  async decideNoticeApproval(
+    organizationId: string,
+    actorId: string,
+    role: Role,
+    noticeId: string,
+    action: DecisionAction,
+    comment?: string,
+  ) {
+    if (!this.approvalEngine) {
+      throw new BadRequestException('Approval Center service is unavailable.');
+    }
+    const notice = await this.consentPrisma.notice.findFirst({
+      where: { id: noticeId, organizationId },
+    });
+    if (!notice) {
+      throw new NotFoundException(`Notice "${noticeId}" not found.`);
+    }
+    if (!notice.approvalInstanceId) {
+      throw new BadRequestException('Notice has no pending approval request.');
+    }
+
+    const decided = await TenantContext.run({ organizationId, userId: actorId }, () =>
+      this.approvalEngine!.makeDecision(
+        organizationId,
+        actorId,
+        { userId: actorId, role, departmentIds: [], projectIds: [] },
+        notice.approvalInstanceId!,
+        { action, comment },
+      ),
+    );
+
+    const nextApprovalStatus =
+      decided.status === 'APPROVED'
+        ? 'APPROVED'
+        : decided.status === 'REJECTED'
+          ? 'REJECTED'
+          : 'PENDING';
+    const updated = await this.consentPrisma.notice.update({
+      where: { id: notice.id },
+      data: { approvalStatus: nextApprovalStatus },
+    });
+    return { notice: updated, approvalInstance: decided };
+  }
+
+  async publishNotice(
+    organizationId: string,
+    actorId: string,
+    noticeId: string,
+    opts?: { materialChange?: boolean; reconsentGraceDays?: number },
+  ) {
+    return this.updateNotice(organizationId, actorId, noticeId, {
+      status: NoticeStatusDto.ACTIVE,
+      ...(opts?.materialChange !== undefined ? { materialChange: opts.materialChange } : {}),
+      ...(opts?.reconsentGraceDays !== undefined
+        ? { reconsentGraceDays: opts.reconsentGraceDays }
+        : {}),
+    });
   }
 
   async deleteNotice(organizationId: string, actorId: string, id: string) {
@@ -675,6 +898,7 @@ export class ConsentService implements OnModuleInit {
       });
 
       // 8. Upsert current ConsentState in the same transaction
+      const clearsReconsent = dto.action === 'GRANT' || dto.action === 'WITHDRAW' || dto.action === 'DENY' || dto.action === 'EXPIRE';
       const state = await tx.consentState.upsert({
         where: {
           organizationId_subjectId_purposeId: {
@@ -689,6 +913,14 @@ export class ConsentService implements OnModuleInit {
           lastEventId: event.id,
           lastEventHash: event.hash,
           channel: dto.channel.trim(),
+          ...(clearsReconsent
+            ? {
+                requiresReconsent: false,
+                reconsentDueAt: null,
+                reconsentNoticeId: null,
+                reconsentNoticeVersion: null,
+              }
+            : {}),
         },
         create: {
           organizationId,
@@ -699,6 +931,7 @@ export class ConsentService implements OnModuleInit {
           lastEventId: event.id,
           lastEventHash: event.hash,
           channel: dto.channel.trim(),
+          requiresReconsent: false,
         },
       });
 
@@ -1374,11 +1607,15 @@ export class ConsentService implements OnModuleInit {
     }
 
     if (state.status === 'GRANT') {
-      const retentionMs = (purpose.retentionDays || 365) * 86_400_000;
-      if (Date.now() - new Date(state.updatedAt).getTime() > retentionMs) {
+      const validityDays =
+        purpose.consentValidityDays != null && purpose.consentValidityDays > 0
+          ? purpose.consentValidityDays
+          : purpose.retentionDays || 365;
+      const validityMs = validityDays * 86_400_000;
+      if (Date.now() - new Date(state.updatedAt).getTime() > validityMs) {
         return {
           allowed: false,
-          state: 'EXPIRE',
+          state: 'EXPIRED',
           legalBasis: purpose.legalBasis,
           noticeVersion: state.noticeVersion,
           decidedAt: state.updatedAt,
@@ -1386,6 +1623,24 @@ export class ConsentService implements OnModuleInit {
           managedByGuardian: isManagedByGuardian,
           actorType: lastEvent?.actorType || 'SUBJECT',
         };
+      }
+      if (state.requiresReconsent) {
+        const dueAtMs = state.reconsentDueAt ? new Date(state.reconsentDueAt).getTime() : 0;
+        if (!state.reconsentDueAt || Date.now() >= dueAtMs) {
+          return {
+            allowed: false,
+            state: 'REQUIRES_RECONSENT',
+            legalBasis: purpose.legalBasis,
+            noticeVersion: state.noticeVersion,
+            requiredNoticeVersion: state.reconsentNoticeVersion || null,
+            reconsentDueAt: state.reconsentDueAt || null,
+            reconsentRequired: true,
+            decidedAt: state.updatedAt,
+            reason: 'NOTICE_CHANGED',
+            managedByGuardian: isManagedByGuardian,
+            actorType: lastEvent?.actorType || 'SUBJECT',
+          };
+        }
       }
       if (isManagedByGuardian && (!lastEvent || lastEvent.actorType !== 'GUARDIAN')) {
         return {
@@ -1405,7 +1660,14 @@ export class ConsentService implements OnModuleInit {
         legalBasis: purpose.legalBasis,
         noticeVersion: state.noticeVersion,
         decidedAt: state.updatedAt,
-        reason: 'CONSENT_GRANTED',
+        ...(state.requiresReconsent
+          ? {
+              reconsentRequired: true,
+              reconsentDueAt: state.reconsentDueAt,
+              requiredNoticeVersion: state.reconsentNoticeVersion,
+              reason: 'CONSENT_GRANTED_RECONSENT_GRACE',
+            }
+          : { reason: 'CONSENT_GRANTED' }),
         managedByGuardian: isManagedByGuardian,
         actorType: lastEvent?.actorType || 'SUBJECT',
       };
@@ -1418,7 +1680,7 @@ export class ConsentService implements OnModuleInit {
     };
     return {
       allowed: false,
-      state: state.status,
+      state: state.status === 'EXPIRE' ? 'EXPIRED' : state.status,
       legalBasis: purpose.legalBasis,
       noticeVersion: state.noticeVersion,
       decidedAt: state.updatedAt,
@@ -1426,6 +1688,80 @@ export class ConsentService implements OnModuleInit {
       managedByGuardian: isManagedByGuardian,
       actorType: lastEvent?.actorType || null,
     };
+  }
+
+  // D1: Scheduled expiry job (advisory lock + SCHEDULER_ENABLED)
+  @Cron('*/5 * * * *')
+  async scheduledConsentExpiry() {
+    if (process.env.SCHEDULER_ENABLED === 'false') {
+      return;
+    }
+    if (this.schedulerLock) {
+      await this.schedulerLock.withLock(
+        BigInt('80103005'),
+        'ConsentExpiryJob',
+        async () => this.expireLapsedConsents(),
+      );
+      return;
+    }
+    await this.expireLapsedConsents();
+  }
+
+  async expireLapsedConsents(
+    targetOrganizationId?: string,
+    nowOverride?: Date,
+  ): Promise<{ expiredCount: number; skippedCount: number }> {
+    const now = nowOverride || new Date();
+    let expiredCount = 0;
+    let skippedCount = 0;
+
+    const orgIds = targetOrganizationId
+      ? [targetOrganizationId]
+      : await TenantContext.run({ isSystemContext: true }, async () => {
+          const orgs = await this.mainPrisma.organization.findMany({ select: { id: true } });
+          return orgs.map((o) => o.id);
+        });
+
+    for (const orgId of orgIds) {
+      await TenantContext.run({ organizationId: orgId }, async () => {
+        const purposes = await this.consentPrisma.purpose.findMany({
+          where: { organizationId: orgId, consentValidityDays: { not: null, gt: 0 } },
+        });
+        for (const purpose of purposes) {
+          const cutoff = new Date(now.getTime() - purpose.consentValidityDays! * 86_400_000);
+          const lapsedStates = await this.consentPrisma.consentState.findMany({
+            where: {
+              organizationId: orgId,
+              purposeId: purpose.id,
+              status: 'GRANT',
+              updatedAt: { lte: cutoff },
+            },
+            include: { subject: { select: { externalRef: true } } },
+          });
+          for (const st of lapsedStates) {
+            const res = await this.recordEvent(orgId, 'SYSTEM_EXPIRY_JOB', {
+              subjectExternalRef: st.subject.externalRef,
+              purposeId: purpose.id,
+              action: 'EXPIRE' as any,
+              channel: 'SYSTEM_EXPIRY',
+              actorType: 'SYSTEM' as any,
+              source: 'API',
+              occurredAt: now.toISOString(),
+              idempotencyKey: `expiry:${st.lastEventId}`,
+              proofMetadata: {
+                reason: 'CONSENT_VALIDITY_EXPIRED',
+                consentValidityDays: purpose.consentValidityDays,
+                priorEventId: st.lastEventId,
+              },
+            });
+            if (res.deduplicated) skippedCount++;
+            else expiredCount++;
+          }
+        }
+      });
+    }
+
+    return { expiredCount, skippedCount };
   }
 
   async checkConsent(organizationId: string, dto: CheckConsentDto) {
@@ -1771,6 +2107,12 @@ export class ConsentService implements OnModuleInit {
       payload.guardianRef || subject?.isMinor || subject?.guardianSubjectId,
     );
 
+    const reconsentStates = states.filter((st: any) => st.status === 'GRANT' && st.requiresReconsent);
+    const reconsentBanner =
+      reconsentStates.length > 0
+        ? `Our privacy notice has been materially updated. Please review and re-confirm consent for ${reconsentStates.length} purpose(s) to continue processing.`
+        : null;
+
     return {
       subjectRef: payload.subjectRef,
       guardianRef: payload.guardianRef || guardianSubject?.externalRef || null,
@@ -1779,6 +2121,8 @@ export class ConsentService implements OnModuleInit {
       guardianVerificationDisclaimer: managedByGuardian
         ? 'Guardian identity verification is the integrating client system’s responsibility; OMNiGRC records the asserted guardian reference, verification label, and timestamp.'
         : null,
+      reconsentRequiredCount: reconsentStates.length,
+      reconsentBanner,
       language: lang || subject?.language || activeNotice?.language || 'en',
       activeNotice,
       availableLanguages: Array.from(new Set(notices.map((n) => n.language))),

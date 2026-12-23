@@ -1015,6 +1015,112 @@ export class ConsentStandaloneService {
       filtersJson = { exportType, purposeCode };
       csvHeaders = ['externalRef', 'state', 'since'];
       filename = `do-not-process-${purposeCode.toLowerCase()}-${dateStamp}.${format.toLowerCase()}`;
+    } else if (exportType === 'NEEDS_RECONSENT') {
+      const purposeCode = dto.purposeCode?.trim().toUpperCase() || undefined;
+      let targetPurposeId: string | undefined;
+      if (purposeCode) {
+        const purpose = await this.consentPrisma.purpose.findFirst({
+          where: { organizationId, code: purposeCode },
+        });
+        if (!purpose) {
+          throw new NotFoundException(`Consent purpose "${purposeCode}" not found.`);
+        }
+        targetPurposeId = purpose.id;
+      }
+
+      const states = await this.consentPrisma.consentState.findMany({
+        where: {
+          organizationId,
+          status: 'GRANT',
+          requiresReconsent: true,
+          ...(targetPurposeId ? { purposeId: targetPurposeId } : {}),
+        },
+        include: {
+          subject: { select: { externalRef: true } },
+          purpose: { select: { code: true } },
+        },
+        orderBy: { reconsentDueAt: 'asc' },
+      });
+
+      const nowMs = Date.now();
+      rows = states.map((s) => ({
+        externalRef: s.subject.externalRef,
+        purposeCode: s.purpose.code,
+        currentNoticeVersion: s.noticeVersion,
+        requiredNoticeVersion: s.reconsentNoticeVersion ?? '',
+        reconsentDueAt: s.reconsentDueAt ? new Date(s.reconsentDueAt).toISOString() : '',
+        overdue: s.reconsentDueAt ? nowMs >= new Date(s.reconsentDueAt).getTime() : true,
+      }));
+      filtersJson = { exportType, ...(purposeCode ? { purposeCode } : {}) };
+      csvHeaders = [
+        'externalRef',
+        'purposeCode',
+        'currentNoticeVersion',
+        'requiredNoticeVersion',
+        'reconsentDueAt',
+        'overdue',
+      ];
+      filename = `needs-reconsent${purposeCode ? `-${purposeCode.toLowerCase()}` : ''}-${dateStamp}.${format.toLowerCase()}`;
+    } else if (exportType === 'DSR_ACCESS_SUMMARY') {
+      const subjectRef = dto.subjectRef?.trim();
+      if (!subjectRef) {
+        throw new BadRequestException('subjectRef is required for DSR_ACCESS_SUMMARY exports.');
+      }
+      const subject = await this.consentPrisma.subject.findFirst({
+        where: { organizationId, externalRef: subjectRef },
+        select: { id: true, externalRef: true, language: true, isMinor: true, erasedAt: true },
+      });
+      if (!subject) {
+        rows = [];
+      } else {
+        const [states, events] = await Promise.all([
+          this.consentPrisma.consentState.findMany({
+            where: { organizationId, subjectId: subject.id },
+            include: { purpose: { select: { code: true, name: true, legalBasis: true } } },
+          }),
+          this.consentPrisma.consentEvent.findMany({
+            where: { organizationId, subjectId: subject.id },
+            include: { purpose: { select: { code: true } } },
+            orderBy: [{ seq: 'asc' }],
+          }),
+        ]);
+        rows = events.map((ev) => ({
+          externalRef: subject.externalRef,
+          seq: ev.seq,
+          eventId: ev.id,
+          purposeCode: ev.purpose?.code || ev.purposeId,
+          action: ev.action,
+          noticeVersion: ev.noticeVersion,
+          channel: ev.channel,
+          actorType: ev.actorType,
+          source: (ev as any).source || 'API',
+          occurredAt: new Date(ev.occurredAt).toISOString(),
+          recordedAt: new Date(ev.recordedAt).toISOString(),
+          currentState:
+            states.find((st) => st.purposeId === ev.purposeId)?.status || ev.action,
+          requiresReconsent: Boolean(
+            states.find((st) => st.purposeId === ev.purposeId)?.requiresReconsent,
+          ),
+        }));
+      }
+      filtersJson = { exportType, subjectRef };
+      csvHeaders = [
+        'externalRef',
+        'seq',
+        'eventId',
+        'purposeCode',
+        'action',
+        'noticeVersion',
+        'channel',
+        'actorType',
+        'source',
+        'occurredAt',
+        'recordedAt',
+        'currentState',
+        'requiresReconsent',
+      ];
+      const safeRef = subjectRef.replace(/[^a-zA-Z0-9._-]/g, '_');
+      filename = `dsr-access-summary-${safeRef}-${dateStamp}.${format.toLowerCase()}`;
     } else {
       const sinceCursor = dto.cursor !== undefined ? Number(dto.cursor) : undefined;
       const sinceDate = dto.since ? new Date(dto.since) : undefined;

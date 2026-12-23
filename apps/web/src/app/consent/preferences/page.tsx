@@ -17,6 +17,9 @@ interface PrefState {
   purposeId: string;
   status: 'GRANT' | 'DENY' | 'WITHDRAW' | 'EXPIRE';
   noticeVersion: number;
+  requiresReconsent?: boolean;
+  reconsentDueAt?: string | null;
+  reconsentNoticeVersion?: number | null;
   updatedAt: string;
 }
 
@@ -36,6 +39,8 @@ interface PrefPayload {
   isMinor?: boolean;
   managedByGuardian?: boolean;
   guardianVerificationDisclaimer?: string | null;
+  reconsentRequiredCount?: number;
+  reconsentBanner?: string | null;
   language: string;
   activeNotice: {
     id: string;
@@ -271,6 +276,16 @@ function PreferenceCentreContent() {
           </div>
         </header>
 
+        {data?.reconsentBanner && (
+          <div
+            role="alert"
+            data-testid="reconsent-banner"
+            className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-4 py-3 text-xs font-semibold"
+          >
+            {data.reconsentBanner}
+          </div>
+        )}
+
         {banner && (
           <div
             role="status"
@@ -328,28 +343,45 @@ function PreferenceCentreContent() {
                     <div className="text-[11px] text-slate-500">
                       Current state:{' '}
                       <strong className="font-mono">
-                        {!isConsentBasis ? `NOT_REQUIRED (${p.legalBasis})` : st?.status || 'NONE'}
+                        {!isConsentBasis ? `NOT_REQUIRED (${p.legalBasis})` : st?.requiresReconsent && st?.status === 'GRANT' ? 'REQUIRES_RECONSENT' : st?.status || 'NONE'}
                       </strong>
                       {st ? ` · Notice v${st.noticeVersion}` : ''}
+                      {st?.requiresReconsent && st?.status === 'GRANT' && (
+                        <span className="ml-2 inline-flex px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[10px]">
+                          Re-consent required
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {isConsentBasis ? (
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isGranted}
-                        aria-label={`${isGranted ? 'Withdraw' : 'Grant'} consent for ${p.name}`}
-                        disabled={saving}
-                        onClick={() => handleToggle(p, !isGranted)}
-                        className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition ${
-                          isGranted
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-900'
-                            : 'bg-white border-slate-300 text-slate-800 hover:bg-teal-700 hover:text-white hover:border-teal-700'
-                        }`}
-                      >
-                        {isGranted ? 'Granted (Click to Withdraw)' : 'Not Granted (Click to Grant)'}
-                      </button>
+                      <>
+                        {isGranted && st?.requiresReconsent && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleToggle(p, true)}
+                            className="px-3.5 py-2 rounded-lg text-xs font-semibold border border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200 transition"
+                          >
+                            Re-confirm Consent
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isGranted}
+                          aria-label={`${isGranted ? 'Withdraw' : 'Grant'} consent for ${p.name}`}
+                          disabled={saving}
+                          onClick={() => handleToggle(p, !isGranted)}
+                          className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition ${
+                            isGranted
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-900'
+                              : 'bg-white border-slate-300 text-slate-800 hover:bg-teal-700 hover:text-white hover:border-teal-700'
+                          }`}
+                        >
+                          {isGranted ? 'Granted (Click to Withdraw)' : 'Not Granted (Click to Grant)'}
+                        </button>
+                      </>
                     ) : (
                       <span className="text-[11px] font-semibold text-slate-500 px-3 py-1.5 bg-slate-100 rounded-lg">
                         Required by {p.legalBasis}

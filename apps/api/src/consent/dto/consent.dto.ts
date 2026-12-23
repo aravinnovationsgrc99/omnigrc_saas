@@ -56,6 +56,12 @@ export class CreatePurposeDto {
   retentionDays?: number;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  consentValidityDays?: number | null;
+
+  @IsOptional()
   @IsBoolean()
   required?: boolean;
 
@@ -92,6 +98,12 @@ export class UpdatePurposeDto {
   @IsInt()
   @Min(1)
   retentionDays?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  consentValidityDays?: number | null;
 
   @IsOptional()
   @IsBoolean()
@@ -138,6 +150,16 @@ export class CreateNoticeDto {
   @IsOptional()
   @IsEnum(NoticeStatusDto)
   status?: NoticeStatusDto;
+
+  @IsOptional()
+  @IsBoolean()
+  materialChange?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  reconsentGraceDays?: number;
 }
 
 export class UpdateNoticeDto {
@@ -167,6 +189,16 @@ export class UpdateNoticeDto {
   @IsOptional()
   @IsEnum(NoticeStatusDto)
   status?: NoticeStatusDto;
+
+  @IsOptional()
+  @IsBoolean()
+  materialChange?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  reconsentGraceDays?: number;
 }
 
 export enum ConsentActorTypeDto {
@@ -513,13 +545,18 @@ export enum DsrTypeDto {
   ERASURE = 'ERASURE',
   WITHDRAWAL = 'WITHDRAWAL',
   GRIEVANCE = 'GRIEVANCE',
+  NOMINATION = 'NOMINATION',
 }
 
 export enum DsrStatusDto {
   OPEN = 'OPEN',
+  RECEIVED = 'RECEIVED',
+  VERIFYING = 'VERIFYING',
   IN_PROGRESS = 'IN_PROGRESS',
+  RESPONDED = 'RESPONDED',
   COMPLETED = 'COMPLETED',
   REJECTED = 'REJECTED',
+  CLOSED = 'CLOSED',
 }
 
 export class CreateDsrRequestDto {
@@ -559,6 +596,19 @@ export class UpdateDsrRequestDto {
   @IsOptional()
   @IsString()
   resolutionNote?: string;
+
+  @IsOptional()
+  @IsEnum(['CLIENT_VERIFIED', 'STAFF_VERIFIED'])
+  verificationMethod?: 'CLIENT_VERIFIED' | 'STAFF_VERIFIED';
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  linkedEventIds?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  recordWithdrawal?: boolean;
 }
 
 export class UpdateConsentOrgSettingsDto {
@@ -569,10 +619,22 @@ export class UpdateConsentOrgSettingsDto {
   dsrDefaultDueDays?: number;
 
   @IsOptional()
+  @IsObject()
+  dsrDueDaysByType?: Record<string, number>;
+
+  @IsOptional()
+  @IsObject()
+  dsrResponseTemplates?: Record<string, string>;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
   postErasureRetentionDays?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  noticeApprovalRequired?: boolean;
 }
 
 export class ReportViolationIncidentDto {
@@ -639,8 +701,8 @@ export class ManualDeliveryActionDto {
 }
 
 export class CreateConsentExportDto {
-  @IsEnum(['DO_NOT_PROCESS', 'CHANGES_SINCE'])
-  exportType: 'DO_NOT_PROCESS' | 'CHANGES_SINCE';
+  @IsEnum(['DO_NOT_PROCESS', 'CHANGES_SINCE', 'NEEDS_RECONSENT', 'DSR_ACCESS_SUMMARY'])
+  exportType: 'DO_NOT_PROCESS' | 'CHANGES_SINCE' | 'NEEDS_RECONSENT' | 'DSR_ACCESS_SUMMARY';
 
   @IsEnum(['CSV', 'JSON'])
   format: 'CSV' | 'JSON';
@@ -648,6 +710,10 @@ export class CreateConsentExportDto {
   @IsOptional()
   @IsString()
   purposeCode?: string;
+
+  @IsOptional()
+  @IsString()
+  subjectRef?: string;
 
   @IsOptional()
   @IsDateString()

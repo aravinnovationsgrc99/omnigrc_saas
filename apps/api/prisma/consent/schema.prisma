@@ -90,13 +90,18 @@ enum DsrType {
   ERASURE
   WITHDRAWAL
   GRIEVANCE
+  NOMINATION
 }
 
 enum DsrStatus {
   OPEN
+  RECEIVED
+  VERIFYING
   IN_PROGRESS
+  RESPONDED
   COMPLETED
   REJECTED
+  CLOSED
 }
 
 model Purpose {
@@ -106,9 +111,10 @@ model Purpose {
   name               String
   description        String?
   legalBasis         String
-  dataCategories     String[]
-  retentionDays      Int           @default(365)
-  required           Boolean       @default(false)
+  dataCategories      String[]
+  retentionDays       Int           @default(365)
+  consentValidityDays Int?
+  required            Boolean       @default(false)
   processorVendorIds String[]
   version            Int           @default(1)
   status             PurposeStatus @default(ACTIVE)
@@ -130,9 +136,14 @@ model Notice {
   purposeIds  String[]
   language    String       @default("en")
   text        String
-  version     Int          @default(1)
-  status      NoticeStatus @default(DRAFT)
-  publishedAt DateTime?
+  version              Int          @default(1)
+  status               NoticeStatus @default(DRAFT)
+  materialChange       Boolean      @default(false)
+  reconsentGraceDays   Int          @default(0)
+  reconsentEffectiveAt DateTime?
+  approvalInstanceId   String?
+  approvalStatus       String?
+  publishedAt          DateTime?
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
@@ -211,10 +222,14 @@ model ConsentState {
   purposeId     String
   status        ConsentAction
   noticeVersion Int
-  lastEventId   String
-  lastEventHash String
-  channel       String
-  updatedAt     DateTime      @updatedAt
+  lastEventId            String
+  lastEventHash          String
+  channel                String
+  requiresReconsent      Boolean       @default(false)
+  reconsentDueAt         DateTime?
+  reconsentNoticeId      String?
+  reconsentNoticeVersion Int?
+  updatedAt              DateTime      @updatedAt
 
   subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   purpose Purpose @relation(fields: [purposeId], references: [id], onDelete: Cascade)
@@ -222,6 +237,7 @@ model ConsentState {
   @@unique([organizationId, subjectId, purposeId])
   @@index([organizationId, subjectId])
   @@index([organizationId, purposeId])
+  @@index([organizationId, requiresReconsent])
   @@map("consent_states")
 }
 
@@ -394,9 +410,14 @@ model ConsentDsrRequest {
   details          String?
   dueAt            DateTime
   assignee         String?
-  resolutionNote   String?
-  complianceTaskId String?
-  closedAt         DateTime?
+  resolutionNote     String?
+  complianceTaskId   String?
+  verifiedByUserId   String?
+  verificationMethod String?
+  verifiedAt         DateTime?
+  linkedEventIds     String[]  @default([])
+  responseExportId   String?
+  closedAt           DateTime?
   createdById      String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -409,7 +430,10 @@ model ConsentOrgSettings {
   id                       String   @id @default(uuid())
   organizationId           String   @unique
   dsrDefaultDueDays        Int      @default(30)
+  dsrDueDaysByType         Json?
+  dsrResponseTemplates     Json?
   postErasureRetentionDays Int      @default(1095)
+  noticeApprovalRequired   Boolean  @default(false)
   updatedById              String?
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt

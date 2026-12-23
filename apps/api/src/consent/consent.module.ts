@@ -8,6 +8,7 @@ import { RegulatoryIntelligenceModule } from '../regulatory-intelligence/regulat
 import { NotificationsModule } from '../notifications/notifications.module';
 import { EvidenceVaultModule } from '../evidence/evidence-vault.module';
 import { IncidentsModule } from '../incidents/incidents.module';
+import { ApprovalEngineModule } from '../approval/approval-engine.module';
 import { ConsentPrismaService } from './consent-prisma.service';
 import { ConsentService } from './consent.service';
 import { ConsentIntegrationsService } from './consent-integrations.service';
@@ -32,6 +33,7 @@ import { ConsentLicenseGuard } from './consent-license.guard';
     NotificationsModule,
     EvidenceVaultModule,
     IncidentsModule,
+    ApprovalEngineModule,
   ],
   controllers: [ConsentController, ConsentV1Controller],
   providers: [

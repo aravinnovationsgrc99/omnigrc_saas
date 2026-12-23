@@ -22,7 +22,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { BypassLicenseCheck } from '../common/decorators/requires-active-license.decorator';
-import { Role } from '@omnigrc/shared';
+import { DecisionAction, Role } from '@omnigrc/shared';
 import { ConsentService } from './consent.service';
 import { ConsentIntegrationsService } from './consent-integrations.service';
 import { ConsentGovernanceService } from './consent-governance.service';
@@ -160,6 +160,64 @@ export class ConsentController {
       throw new BadRequestException('Organization context required.');
     }
     return this.consentService.updateNotice(organizationId, actorId, id, dto);
+  }
+
+  @Post('notices/:id/request-approval')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async requestNoticeApproval(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.requestNoticeApproval(organizationId, actorId, id);
+  }
+
+  @Post('notices/:id/decision')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async decideNoticeApproval(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @CurrentUser('role') role: Role,
+    @Param('id') id: string,
+    @Body() body: { action: DecisionAction; comment?: string },
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.decideNoticeApproval(
+      organizationId,
+      actorId,
+      role,
+      id,
+      body.action,
+      body.comment,
+    );
+  }
+
+  @Post('notices/:id/publish')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async publishNotice(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Body() body?: { materialChange?: boolean; reconsentGraceDays?: number },
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.publishNotice(organizationId, actorId, id, body);
+  }
+
+  @Post('expiry/run')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async runExpiryJob(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.expireLapsedConsents(organizationId);
   }
 
   @Delete('notices/:id')
@@ -742,6 +800,25 @@ export class ConsentController {
       throw new BadRequestException('Organization context required.');
     }
     return this.governanceService.updateDsrRequest(organizationId, actorId, id, dto);
+  }
+
+  @Post('dsr/:id/access-export')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async createDsrAccessExport(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Body() body?: { format?: 'CSV' | 'JSON' },
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.createDsrAccessExport(
+      organizationId,
+      actorId,
+      id,
+      body?.format === 'CSV' ? 'CSV' : 'JSON',
+    );
   }
 
   @Get('settings')

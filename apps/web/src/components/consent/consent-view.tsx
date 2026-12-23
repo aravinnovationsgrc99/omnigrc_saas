@@ -60,6 +60,7 @@ interface PurposeItem {
   legalBasis: string;
   dataCategories: string[];
   retentionDays: number;
+  consentValidityDays?: number | null;
   required: boolean;
   processorVendorIds: string[];
   version: number;
@@ -74,6 +75,10 @@ interface NoticeItem {
   text: string;
   version: number;
   status: 'DRAFT' | 'ACTIVE' | 'RETIRED';
+  materialChange?: boolean;
+  reconsentGraceDays?: number;
+  approvalInstanceId?: string | null;
+  approvalStatus?: string | null;
   publishedAt?: string | null;
   updatedAt: string;
 }
@@ -173,6 +178,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [pBasis, setPBasis] = useState('CONSENT');
   const [pCategories, setPCategories] = useState('identity, contact');
   const [pRetention, setPRetention] = useState(365);
+  const [pValidity, setPValidity] = useState<string>('');
   const [pRequired, setPRequired] = useState(false);
 
   const [noticeModalOpen, setNoticeModalOpen] = useState(false);
@@ -181,6 +187,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [nLang, setNLang] = useState('en');
   const [nText, setNText] = useState('');
   const [nStatus, setNStatus] = useState<'DRAFT' | 'ACTIVE' | 'RETIRED'>('DRAFT');
+  const [nMaterialChange, setNMaterialChange] = useState(false);
+  const [nGraceDays, setNGraceDays] = useState(0);
   const [nPurposeIds, setNPurposeIds] = useState<string[]>([]);
 
   const [eventModalOpen, setEventModalOpen] = useState(false);
@@ -201,10 +209,11 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [dsrStatusFilter, setDsrStatusFilter] = useState<string>('ALL');
   const [dsrModalOpen, setDsrModalOpen] = useState(false);
   const [dsrSubjectRef, setDsrSubjectRef] = useState('');
-  const [dsrTypeInput, setDsrTypeInput] = useState<'ACCESS' | 'CORRECTION' | 'ERASURE' | 'WITHDRAWAL' | 'GRIEVANCE'>('ACCESS');
+  const [dsrTypeInput, setDsrTypeInput] = useState<'ACCESS' | 'CORRECTION' | 'ERASURE' | 'WITHDRAWAL' | 'GRIEVANCE' | 'NOMINATION'>('ACCESS');
   const [dsrDetailsInput, setDsrDetailsInput] = useState('');
   const [dsrCloseTarget, setDsrCloseTarget] = useState<any | null>(null);
-  const [dsrCloseStatus, setDsrCloseStatus] = useState<'IN_PROGRESS' | 'COMPLETED' | 'REJECTED'>('COMPLETED');
+  const [dsrCloseStatus, setDsrCloseStatus] = useState<'RECEIVED' | 'VERIFYING' | 'IN_PROGRESS' | 'RESPONDED' | 'CLOSED' | 'COMPLETED' | 'REJECTED'>('CLOSED');
+  const [dsrVerifyMethod, setDsrVerifyMethod] = useState<'' | 'CLIENT_VERIFIED' | 'STAFF_VERIFIED'>('');
   const [dsrCloseNote, setDsrCloseNote] = useState('');
 
   const [templatePacks, setTemplatePacks] = useState<any[]>([]);
@@ -219,6 +228,9 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
 
   const [retentionDays, setRetentionDays] = useState<number>(1095);
   const [dsrDueDays, setDsrDueDays] = useState<number>(30);
+  const [dsrDueByType, setDsrDueByType] = useState<Record<string, number>>({});
+  const [noticeApprovalRequired, setNoticeApprovalRequired] = useState<boolean>(false);
+  const [noticeApprovalEnvForced, setNoticeApprovalEnvForced] = useState<boolean>(false);
   const [legalGuidanceNote, setLegalGuidanceNote] = useState<string>('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [lastErasureSummary, setLastErasureSummary] = useState<string | null>(null);
@@ -326,6 +338,9 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
       if (settingsRes) {
         setRetentionDays(settingsRes.postErasureRetentionDays ?? 1095);
         setDsrDueDays(settingsRes.dsrDefaultDueDays ?? 30);
+        setDsrDueByType(settingsRes.dsrDueDaysByType || {});
+        setNoticeApprovalRequired(Boolean(settingsRes.noticeApprovalRequired));
+        setNoticeApprovalEnvForced(Boolean(settingsRes.noticeApprovalEnvForced));
         setLegalGuidanceNote(settingsRes.legalGuidanceNote || '');
       }
     } catch (err: any) {
@@ -420,6 +435,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             legalBasis: pBasis,
             dataCategories,
             retentionDays: Number(pRetention),
+            consentValidityDays: pValidity.trim() ? Number(pValidity) : null,
             required: pRequired,
           }),
         });
@@ -434,6 +450,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             legalBasis: pBasis,
             dataCategories,
             retentionDays: Number(pRetention),
+            consentValidityDays: pValidity.trim() ? Number(pValidity) : null,
             required: pRequired,
           }),
         });
@@ -467,6 +484,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             language: nLang,
             text: nText,
             status: nStatus,
+            materialChange: nMaterialChange,
+            reconsentGraceDays: Number(nGraceDays) || 0,
             purposeIds: nPurposeIds,
           }),
         });
@@ -479,6 +498,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             language: nLang,
             text: nText,
             status: nStatus,
+            materialChange: nMaterialChange,
+            reconsentGraceDays: Number(nGraceDays) || 0,
             purposeIds: nPurposeIds,
           }),
         });
@@ -618,10 +639,12 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         body: JSON.stringify({
           status: dsrCloseStatus,
           resolutionNote: dsrCloseNote.trim() || undefined,
+          ...(dsrVerifyMethod ? { verificationMethod: dsrVerifyMethod } : {}),
         }),
       });
       setDsrCloseTarget(null);
       setDsrCloseNote('');
+      setDsrVerifyMethod('');
       if (res.pseudonymised) {
         const msg =
           res.erasureSummary ||
@@ -645,7 +668,9 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         method: 'PUT',
         body: JSON.stringify({
           dsrDefaultDueDays: Number(dsrDueDays),
+          dsrDueDaysByType: dsrDueByType,
           postErasureRetentionDays: Number(retentionDays),
+          noticeApprovalRequired,
         }),
       });
       showToast('Consent retention and DSR SLA settings saved.', 'success');
@@ -886,6 +911,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     setPBasis('CONSENT');
     setPCategories('identity, contact');
     setPRetention(365);
+    setPValidity('');
     setPRequired(false);
     setPurposeModalOpen(true);
   };
@@ -898,6 +924,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     setPBasis(p.legalBasis);
     setPCategories((p.dataCategories || []).join(', '));
     setPRetention(p.retentionDays);
+    setPValidity(p.consentValidityDays != null ? String(p.consentValidityDays) : '');
     setPRequired(p.required);
     setPurposeModalOpen(true);
   };
@@ -908,6 +935,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     setNLang('en');
     setNText('');
     setNStatus('DRAFT');
+    setNMaterialChange(false);
+    setNGraceDays(0);
     setNPurposeIds(purposes.map((p) => p.id));
     setNoticeModalOpen(true);
   };
@@ -1204,20 +1233,84 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-700">{n.language.toUpperCase()} · v{n.version}</td>
                       <td className="py-3 px-4 text-slate-700">{n.purposeIds.length} purposes</td>
-                      <td className="py-3 px-4"><StatusBadge label={n.status} variant={statusVariant(n.status)} /></td>
+                      <td className="py-3 px-4"><StatusBadge label={n.status} variant={statusVariant(n.status)} />{n.approvalStatus && <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">{n.approvalStatus}</span>}</td>
                       {canManage && (
                         <td className="py-3 px-4 text-right space-x-2">
+                          {n.status === 'DRAFT' && noticeApprovalRequired && n.approvalStatus !== 'PENDING' && n.approvalStatus !== 'APPROVED' && (
+                            <button
+                              type="button"
+                              className="text-xs font-semibold text-amber-700 hover:text-amber-900 underline"
+                              onClick={async () => {
+                                try {
+                                  await apiRequest(`/consent/notices/${n.id}/request-approval`, { method: 'POST' });
+                                  showToast('Approval request submitted to Approval Center.', 'success');
+                                  await loadAll(subjectSearch, deliveryFilter, true);
+                                } catch (err: any) {
+                                  showToast(err?.message || 'Approval request failed.', 'error');
+                                }
+                              }}
+                            >
+                              Request Approval
+                            </button>
+                          )}
+                          {n.status === 'DRAFT' && n.approvalStatus === 'PENDING' && (
+                            <>
+                              <button
+                                type="button"
+                                className="text-xs font-semibold text-emerald-700 underline"
+                                onClick={async () => {
+                                  try {
+                                    await apiRequest(`/consent/notices/${n.id}/decision`, {
+                                      method: 'POST',
+                                      body: JSON.stringify({ action: 'APPROVE' }),
+                                    });
+                                    showToast('Notice approved.', 'success');
+                                    await loadAll(subjectSearch, deliveryFilter, true);
+                                  } catch (err: any) {
+                                    showToast(err?.message || 'Approval failed.', 'error');
+                                  }
+                                }}
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                className="text-xs font-semibold text-rose-700 underline"
+                                onClick={async () => {
+                                  try {
+                                    await apiRequest(`/consent/notices/${n.id}/decision`, {
+                                      method: 'POST',
+                                      body: JSON.stringify({ action: 'REJECT' }),
+                                    });
+                                    showToast('Notice rejected.', 'success');
+                                    await loadAll(subjectSearch, deliveryFilter, true);
+                                  } catch (err: any) {
+                                    showToast(err?.message || 'Reject failed.', 'error');
+                                  }
+                                }}
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
                           {n.status === 'DRAFT' && (
                             <button
                               type="button"
                               className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline"
                               onClick={async () => {
-                                await apiRequest(`/consent/notices/${n.id}`, {
-                                  method: 'PATCH',
-                                  body: JSON.stringify({ status: 'ACTIVE' }),
-                                });
-                                showToast(`Notice v${n.version} published ACTIVE.`, 'success');
-                                await loadAll(subjectSearch);
+                                try {
+                                  await apiRequest(`/consent/notices/${n.id}/publish`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({
+                                      materialChange: Boolean(n.materialChange),
+                                      reconsentGraceDays: n.reconsentGraceDays || 0,
+                                    }),
+                                  });
+                                  showToast('Notice published.', 'success');
+                                  await loadAll(subjectSearch, deliveryFilter, true);
+                                } catch (err: any) {
+                                  showToast(err?.message || 'Publish failed.', 'error');
+                                }
                               }}
                             >
                               Publish
@@ -1703,6 +1796,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                 <option value="ERASURE">ERASURE</option>
                 <option value="WITHDRAWAL">WITHDRAWAL</option>
                 <option value="GRIEVANCE">GRIEVANCE</option>
+                <option value="NOMINATION">NOMINATION</option>
               </select>
               <select
                 aria-label="Filter DSR by status"
@@ -1711,8 +1805,12 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                 className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
               >
                 <option value="ALL">All Statuses</option>
-                <option value="OPEN">OPEN</option>
+                <option value="RECEIVED">RECEIVED</option>
+                <option value="VERIFYING">VERIFYING</option>
                 <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="RESPONDED">RESPONDED</option>
+                <option value="CLOSED">CLOSED</option>
+                <option value="OPEN">OPEN</option>
                 <option value="COMPLETED">COMPLETED</option>
                 <option value="REJECTED">REJECTED</option>
               </select>
@@ -1756,17 +1854,27 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                         <td className="py-3 px-4">
                           <div className="font-mono font-semibold text-slate-900">{d.subjectRef}</div>
                           {d.details && <div className="text-[11px] text-slate-500 mt-0.5">{d.details}</div>}
+                          {d.verificationMethod && (
+                            <div className="text-[10px] font-semibold text-teal-800 mt-0.5">
+                              Verified: {d.verificationMethod}
+                            </div>
+                          )}
+                          {Array.isArray(d.linkedEventIds) && d.linkedEventIds.length > 0 && (
+                            <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                              Linked events: {d.linkedEventIds.length}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-mono">{d.type}</td>
                         <td className="py-3 px-4">
                           <StatusBadge
                             label={d.status}
                             variant={
-                              d.status === 'COMPLETED'
+                              d.status === 'COMPLETED' || d.status === 'CLOSED'
                                 ? 'teal'
                                 : d.status === 'REJECTED'
                                   ? 'rose'
-                                  : d.status === 'IN_PROGRESS'
+                                  : d.status === 'IN_PROGRESS' || d.status === 'VERIFYING' || d.status === 'RESPONDED'
                                     ? 'slate'
                                     : 'amber'
                             }
@@ -1775,14 +1883,34 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                         <td className="py-3 px-4 text-slate-600">{new Date(d.dueAt).toLocaleDateString()}</td>
                         <td className="py-3 px-4 text-slate-600">{d.resolutionNote || '—'}</td>
                         {canManage && (
-                          <td className="py-3 px-4 text-right">
-                            {d.status !== 'COMPLETED' && d.status !== 'REJECTED' && (
+                          <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                            {d.type === 'ACCESS' && (
+                              <button
+                                type="button"
+                                className="omni-btn-secondary text-[11px] px-2 py-1"
+                                onClick={async () => {
+                                  try {
+                                    await apiRequest(`/consent/dsr/${d.id}/access-export`, {
+                                      method: 'POST',
+                                      body: JSON.stringify({ format: 'CSV' }),
+                                    });
+                                    showToast('Access summary CSV export created in Exports tab.', 'success');
+                                  } catch (err: any) {
+                                    showToast(err?.message || 'Access export failed.', 'error');
+                                  }
+                                }}
+                              >
+                                Export Summary
+                              </button>
+                            )}
+                            {d.status !== 'CLOSED' && d.status !== 'COMPLETED' && d.status !== 'REJECTED' && (
                               <button
                                 type="button"
                                 className="omni-btn-secondary text-[11px] px-2.5 py-1"
                                 onClick={() => {
                                   setDsrCloseTarget(d);
-                                  setDsrCloseStatus('COMPLETED');
+                                  setDsrCloseStatus('CLOSED');
+                                  setDsrVerifyMethod(d.verificationMethod || '');
                                   setDsrCloseNote('');
                                 }}
                               >
@@ -1891,32 +2019,66 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                   'Configured by your organization administrator based on applicable statutory retention requirements. Completed erasure pseudonymises subject identifiers while keeping the tamper-evident ledger; downstream client systems must erase external records separately.'}
               </p>
             </div>
-            <form onSubmit={handleSaveSettings} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Retention After Erasure (Days)
+            <form onSubmit={handleSaveSettings} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Retention After Erasure (Days)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    disabled={!isAdmin}
+                    value={retentionDays}
+                    onChange={(e) => setRetentionDays(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Default DSR Due Window (Days)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    disabled={!isAdmin}
+                    value={dsrDueDays}
+                    onChange={(e) => setDsrDueDays(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 pb-2">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin || noticeApprovalEnvForced}
+                    checked={noticeApprovalRequired}
+                    onChange={(e) => setNoticeApprovalRequired(e.target.checked)}
+                  />
+                  Require Approval Center review before publishing notices{noticeApprovalEnvForced ? ' (forced by env)' : ''}
                 </label>
-                <input
-                  type="number"
-                  min={1}
-                  disabled={!isAdmin}
-                  value={retentionDays}
-                  onChange={(e) => setRetentionDays(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Default DSR Due Window (Days)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  disabled={!isAdmin}
-                  value={dsrDueDays}
-                  onChange={(e) => setDsrDueDays(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                />
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                {['ACCESS', 'CORRECTION', 'ERASURE', 'WITHDRAWAL', 'GRIEVANCE', 'NOMINATION'].map((t) => (
+                  <div key={t}>
+                    <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">{t} (days)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      disabled={!isAdmin}
+                      placeholder={String(dsrDueDays)}
+                      value={dsrDueByType[t] ?? ''}
+                      onChange={(e) =>
+                        setDsrDueByType((prev) => {
+                          const next = { ...prev };
+                          if (e.target.value === '') delete next[t];
+                          else next[t] = Number(e.target.value);
+                          return next;
+                        })
+                      }
+                      className="w-full px-2 py-1 text-xs border border-slate-300 rounded"
+                    />
+                  </div>
+                ))}
               </div>
               {isAdmin && (
                 <div>
@@ -1925,7 +2087,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                     disabled={savingSettings}
                     className="omni-btn-primary text-xs px-4 py-2"
                   >
-                    {savingSettings ? 'Saving...' : 'Save Retention Settings'}
+                    {savingSettings ? 'Saving...' : 'Save Consent Settings'}
                   </button>
                 </div>
               )}
@@ -2206,14 +2368,18 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
               <label className="block text-xs font-semibold text-slate-700 mb-1">Description</label>
               <textarea value={pDesc} onChange={(e) => setPDesc(e.target.value)} rows={2} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Legal Basis</label>
                 <input required value={pBasis} onChange={(e) => setPBasis(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Retention (Days)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Retention (d)</label>
                 <input type="number" min={1} value={pRetention} onChange={(e) => setPRetention(Number(e.target.value))} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Validity (d)</label>
+                <input type="number" min={1} value={pValidity} onChange={(e) => setPValidity(e.target.value)} placeholder="Optional" className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
               </div>
             </div>
             <div>
@@ -2261,6 +2427,18 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Notice Text</label>
               <textarea required rows={4} value={nText} onChange={(e) => setNText(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div className="grid grid-cols-2 gap-3 items-center">
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input type="checkbox" checked={nMaterialChange} onChange={(e) => setNMaterialChange(e.target.checked)} />
+                Material change (triggers re-consent)
+              </label>
+              {nMaterialChange && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Grace Days (default 0)</label>
+                  <input type="number" min={0} value={nGraceDays} onChange={(e) => setNGraceDays(Number(e.target.value))} className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg" />
+                </div>
+              )}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setNoticeModalOpen(false)}>Cancel</button>
@@ -2649,6 +2827,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                 <option value="ERASURE">ERASURE</option>
                 <option value="WITHDRAWAL">WITHDRAWAL</option>
                 <option value="GRIEVANCE">GRIEVANCE</option>
+                <option value="NOMINATION">NOMINATION</option>
               </select>
             </div>
             <div>
@@ -2733,17 +2912,29 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">New Status</label>
               <select value={dsrCloseStatus} onChange={(e) => setDsrCloseStatus(e.target.value as any)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg">
+                <option value="RECEIVED">RECEIVED</option>
+                <option value="VERIFYING">VERIFYING</option>
                 <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="RESPONDED">RESPONDED</option>
+                <option value="CLOSED">CLOSED (Close)</option>
                 <option value="COMPLETED">COMPLETED (Close)</option>
                 <option value="REJECTED">REJECTED (Close)</option>
               </select>
             </div>
             <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Verification Method (optional)</label>
+              <select value={dsrVerifyMethod} onChange={(e) => setDsrVerifyMethod(e.target.value as any)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white">
+                <option value="">— No change —</option>
+                <option value="CLIENT_VERIFIED">CLIENT_VERIFIED</option>
+                <option value="STAFF_VERIFIED">STAFF_VERIFIED</option>
+              </select>
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Resolution Note {dsrCloseStatus !== 'IN_PROGRESS' ? '(Required to close)' : ''}
+                Resolution Note {['CLOSED', 'COMPLETED', 'REJECTED'].includes(dsrCloseStatus) ? '(Required to close)' : ''}
               </label>
               <textarea
-                required={dsrCloseStatus !== 'IN_PROGRESS'}
+                required={['CLOSED', 'COMPLETED', 'REJECTED'].includes(dsrCloseStatus)}
                 rows={3}
                 value={dsrCloseNote}
                 onChange={(e) => setDsrCloseNote(e.target.value)}
