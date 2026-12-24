@@ -173,3 +173,16 @@ All consent cryptographic keys are injected from environment variables; no maste
 | Refresh-token rotation with family revocation on reuse & configurable idle timeout | `apps/api/src/auth/auth.service.ts`, `refresh_token_sessions` (`FORCE ROW LEVEL SECURITY`) | `apps/api/test/phase-k.e2e-spec.ts` |
 | Metadata-only authentication auditing (no passwords, secrets, or tokens logged) | `AuditLogsService` events: `USER_LOGIN`, `USER_LOGIN_FAILED`, `OIDC_LOGIN_SUCCESS`, `OIDC_LOGIN_DENIED`, `BREAK_GLASS_LOGIN`, `MFA_ENROLLED`, `MFA_VERIFIED`, `MFA_VERIFY_FAILED`, `MFA_DISABLED`, `REFRESH_TOKEN_REUSE_DETECTED`, `SESSION_IDLE_TIMEOUT` | `apps/api/test/phase-k.e2e-spec.ts` |
 | PostgreSQL `FORCE ROW LEVEL SECURITY` on `oidc_configs`, `oidc_auth_states`, `refresh_token_sessions` | `apps/api/prisma/migrations/20261224193000_phase_k_auth_sso_mfa/migration.sql` | `apps/api/test/phase-k.e2e-spec.ts` + direct `psql` check |
+
+---
+
+## What We Do Not Claim
+
+- **No certification:** This software does not hold SOC 2, ISO 27001, HIPAA, GDPR, or DPDP certifications.
+- **No penetration test:** No third-party penetration test report has been produced for this release.
+- **No automated scanning:** Data Inventory and "Where Is Data?" are strictly **inventory-based (not scanned)** against live databases or object stores.
+- **No account provisioning:** Access Governance records, approves, and tracks grants, revocations, certifications, and leavers; it does **not** provision or deprovision external accounts.
+- **No automatic deletion in client systems:** Retention schedules, DSR fan-out, and discovery hygiene actions generate review tasks, approvals, and signed events; they never delete or move client data.
+- **No ABDM integration:** Ayushman Bharat Digital Mission / ABHA connectivity is not included.
+- **Not a registered Consent Manager:** OMNiGRC is software deployed for Data Fiduciaries; it is not registered as a Consent Manager under the DPDP Act.
+- **No SCIM 2.0:** Automated SCIM user/group sync is not included in this release.

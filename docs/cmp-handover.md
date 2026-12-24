@@ -118,6 +118,29 @@ Measured local single-replica load test (`POST /v1/consent/check`, real NestJS +
 
 | Target RPS | Duration | Total Requests | Errors | p50 | p95 | p99 | Max | DB Conns |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+
+---
+
+## 9. Phases G–K Operational Summary
+
+- **Phase G (Release Hardening)**: Self-hosted `@fontsource` fonts (zero build-time Google Font network fetches), parameterised Compose stacks (`omnigrc-*`), `Purpose.withdrawalAction` + `exceptionNote`, purpose deviation alerts with daily deduplicated tasks, HMAC-signed `/audit-log/stream`, and daily audit digests in `consent_checkpoints`.
+- **Phase H (`DATA_GOVERNANCE`)**: Metadata-only Data Inventory, retention schedules and evidence-gated reviews, Approval Engine purpose-reuse requests, consent-aware views, dashboard drill-throughs, and healthcare template pack.
+- **Phase I (Rights Fan-Out & Breach Impact)**: DSR per-system fan-out with SLA escalation (`1x` task, `2x` risk) and CSV/PDF timelines, inventory-based "Where Is Data?" subject map, privacy-breach impact assessments with PII-free subject CSV import, severity formula, 72h checklist, Approval Engine decision log, DPIA input packs, and SDF checklist.
+- **Phase J (`ACCESS_GOVERNANCE` & Discovery API)**: DSR `NEEDS_SYSTEM_SELECTION` fail-safe with remembered choices and configurable cap (`50`), standalone `RegisteredSystem` register, inbound discovery API (`/v1/data/elements/batch`, `/v1/data/findings` with `data:write` scope and human review queue), access resources/requests/JIT grants/certifications/leavers, and generalised signed outbound events (`access.granted`, `access.revoked`, `access.expired`, `retention.action_required`).
+- **Phase K (`PRIVACY_OFFICER`, OIDC SSO, TOTP MFA & Sessions)**: Dedicated least-privilege `PRIVACY_OFFICER` role, per-org OIDC SSO (PKCE `S256`, `RS256` JWKS validation, opt-in auto-provisioning, optional `enforceSso` with audited break-glass admin), RFC 6238 TOTP MFA with recovery codes and org policy, refresh-token rotation with family revocation on reuse, and configurable idle timeout.
+
+---
+
+## 10. What We Do Not Claim
+
+- **No formal compliance certification** (e.g., SOC 2 Type II, ISO 27001, HIPAA, GDPR, DPDP certification).
+- **No external penetration test report** or third-party security attestation.
+- **No automated data scanning** of client databases or file stores ("Where Is Data?" is explicitly inventory-based, not scanned).
+- **No account provisioning or deprovisioning** in external IAM, SaaS, or database systems (Access Governance records, approves, and tracks only).
+- **No automatic deletion or movement of client data** inside downstream systems (retention schedules and hygiene findings generate tasks/approvals only).
+- **No ABDM / ABHA integration.**
+- **Not a registered Consent Manager** under the DPDP Act (OMNiGRC is software operated by a Data Fiduciary).
+- **No SCIM 2.0 provisioning** in this release.
 | 50 | 120 s | 6,000 | 0 (0%) | 10.22 ms | 13.78 ms | 18.77 ms | 57.27 ms | 20 |
 | 200 | 120 s | 24,000 | 0 (0%) | 5.72 ms | 6.65 ms | 9.46 ms | 29.04 ms | 20 |
 
