@@ -267,6 +267,10 @@ model Organization {
   directoryIntegrationConfig                  DirectoryIntegrationConfig?
   directoryGroupMappings                      DirectoryGroupMapping[]
   directorySyncLogs                           DirectorySyncLog[]
+  dataElements                                DataElement[]
+  retentionSchedules                          RetentionSchedule[]
+  retentionReviews                            RetentionReview[]
+  purposeReuseRequests                        PurposeReuseRequest[]
 
   @@index([parentOrganizationId])
   @@map("organizations")
@@ -365,6 +369,7 @@ model Asset {
   risks               Risk[]
   vulnerabilityAssets VulnerabilityAsset[]
   incidents           Incident[]
+  dataElements        DataElement[]
 
   @@index([organizationId])
   @@index([departmentId])
@@ -454,6 +459,9 @@ model User {
   invitationsSent                   Invitation[]                      @relation("InvitedUsers")
   dashboardPreferences              UserDashboardPreference[]
   auditFindingVerificationHistories AuditFindingVerificationHistory[]
+  ownedDataElements                 DataElement[]                     @relation("DataElementOwner")
+  retentionReviewApprovals          RetentionReview[]                 @relation("RetentionReviewApprover")
+  purposeReuseRequestsSubmitted     PurposeReuseRequest[]             @relation("PurposeReuseRequester")
 
   @@index([organizationId])
   @@index([externalDirectoryId])
@@ -781,6 +789,7 @@ model ComplianceTask {
   control               Control?                   @relation(fields: [controlId], references: [id], onDelete: SetNull)
   vendorAssessments     VendorAssessment[]
   regulatoryRemediation RegulatoryRemediationTask?
+  retentionReviews      RetentionReview[]
 
   @@index([organizationId])
   @@index([departmentId])
@@ -1740,6 +1749,7 @@ model Evidence {
   frameworkReferences       EvidenceFrameworkReference[]
   approvalAssociations      EvidenceApproval[]
   documentAnalyses          DocumentAnalysis[]
+  retentionReviews          RetentionReview[]
 
   @@index([organizationId])
   @@index([departmentId])
@@ -3245,5 +3255,181 @@ model DirectorySyncLog {
   @@index([configId])
   @@index([startedAt])
   @@map("directory_sync_logs")
+}
+
+// --------------------------------------------------
+// CMP PHASE H — DATA INVENTORY & PURPOSE BINDING
+// --------------------------------------------------
+
+enum DataElementCategory {
+  IDENTITY
+  CONTACT
+  HEALTH
+  FINANCIAL
+  BIOMETRIC
+  CHILDREN
+  OTHER
+}
+
+enum DataSensitivity {
+  PUBLIC
+  INTERNAL
+  CONFIDENTIAL
+  RESTRICTED
+}
+
+enum DataElementSource {
+  MANUAL
+  IMPORT
+  TOOL
+}
+
+enum RetentionTrigger {
+  COLLECTION
+  LAST_ACTIVITY
+  CONSENT_END
+  CONTRACT_END
+}
+
+enum RetentionAction {
+  REVIEW
+  ARCHIVE
+  DELETE
+  ANONYMISE
+}
+
+enum RetentionReviewStatus {
+  PENDING
+  IN_REVIEW
+  COMPLETED
+  OVERDUE
+  DEFERRED
+}
+
+enum PurposeReuseOutcome {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model RetentionSchedule {
+  id               String           @id @default(uuid())
+  organizationId   String
+  name             String
+  periodDays       Int
+  trigger          RetentionTrigger @default(COLLECTION)
+  action           RetentionAction  @default(REVIEW)
+  legalSource      String?
+  requiresApproval Boolean          @default(false)
+  createdById      String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  dataElements DataElement[]
+  reviews      RetentionReview[]
+
+  @@index([organizationId])
+  @@map("retention_schedules")
+}
+
+model DataElement {
+  id                     String              @id @default(uuid())
+  organizationId         String
+  name                   String
+  description            String?
+  category               DataElementCategory @default(OTHER)
+  sensitivity            DataSensitivity     @default(INTERNAL)
+  assetId                String?
+  ownerUserId            String?
+  purposeCodes           String[]            @default([])
+  legalBasisNote         String?
+  retentionScheduleId    String?
+  retentionReferenceDate DateTime?
+  crossBorder            Boolean             @default(false)
+  crossBorderRegions     String?
+  processorVendorIds     String[]            @default([])
+  source                 DataElementSource   @default(MANUAL)
+  externalToolRef        String?
+  createdById            String?
+  deletedAt              DateTime?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  organization      Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  asset             Asset?                @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  owner             User?                 @relation("DataElementOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  retentionSchedule RetentionSchedule?    @relation(fields: [retentionScheduleId], references: [id], onDelete: SetNull)
+  retentionReviews  RetentionReview[]
+  reuseRequests     PurposeReuseRequest[]
+
+  @@index([organizationId])
+  @@index([assetId])
+  @@index([ownerUserId])
+  @@index([retentionScheduleId])
+  @@index([category])
+  @@index([sensitivity])
+  @@index([deletedAt])
+  @@map("data_elements")
+}
+
+model RetentionReview {
+  id                  String                @id @default(uuid())
+  organizationId      String
+  elementId           String
+  retentionScheduleId String?
+  dueAt               DateTime
+  cycleKey            String
+  status              RetentionReviewStatus @default(PENDING)
+  approverId          String?
+  approverName        String?
+  evidenceId          String?
+  complianceTaskId    String?
+  approvalInstanceId  String?
+  notes               String?
+  completedAt         DateTime?
+  completedById       String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  element           DataElement        @relation(fields: [elementId], references: [id], onDelete: Cascade)
+  retentionSchedule RetentionSchedule? @relation(fields: [retentionScheduleId], references: [id], onDelete: SetNull)
+  approver          User?              @relation("RetentionReviewApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  evidence          Evidence?          @relation(fields: [evidenceId], references: [id], onDelete: SetNull)
+  complianceTask    ComplianceTask?    @relation(fields: [complianceTaskId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, elementId, cycleKey])
+  @@index([organizationId, status])
+  @@index([elementId])
+  @@index([complianceTaskId])
+  @@index([approvalInstanceId])
+  @@map("retention_reviews")
+}
+
+model PurposeReuseRequest {
+  id                 String              @id @default(uuid())
+  organizationId     String
+  elementId          String
+  newPurposeCode     String
+  justification      String
+  requesterId        String
+  approvalInstanceId String?
+  outcome            PurposeReuseOutcome @default(PENDING)
+  decidedById        String?
+  decisionNote       String?
+  decidedAt          DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  element      DataElement  @relation(fields: [elementId], references: [id], onDelete: Cascade)
+  requester    User         @relation("PurposeReuseRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, elementId])
+  @@index([organizationId, outcome])
+  @@index([approvalInstanceId])
+  @@map("purpose_reuse_requests")
 }
 

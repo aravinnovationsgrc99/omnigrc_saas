@@ -7,7 +7,7 @@ import {
   LayoutDashboard, ShieldAlert, Boxes, GitMerge, KanbanSquare,
   Settings, Globe2, FileText, Lock, FileCheck, Building2, Bug, ClipboardList, FileSpreadsheet,
   CheckSquare, FileArchive, ShieldCheck, Library, Layers, Sparkles, Building, CheckCircle2,
-  X, Scale, ChevronLeft, ChevronRight, UserCheck, type LucideIcon
+  X, Scale, ChevronLeft, ChevronRight, UserCheck, Database, type LucideIcon
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -65,6 +65,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { key: 'vendors', label: 'Vendor Risk', icon: Building2, capabilityCode: 'VENDOR_RISK', enabled: true },
       { key: 'evidence', label: 'Evidence Vault', icon: FileArchive, capabilityCode: 'EVIDENCE_VAULT', enabled: true },
       { key: 'consent', label: 'Consent', icon: UserCheck, capabilityCode: 'CONSENT_MANAGEMENT', hideUnlessLicensed: true, enabled: true },
+      { key: 'data-inventory', label: 'Data Inventory', icon: Database, capabilityCode: 'DATA_GOVERNANCE', hideUnlessLicensed: true, enabled: true },
       { key: 'board', label: 'Compliance Board', icon: KanbanSquare, capabilityCode: 'GRC_CORE_TASKS', enabled: true },
     ],
   },
@@ -275,7 +276,7 @@ export function Sidebar({
             );
             const isConsentStandalone = Boolean(
               capabilities &&
-                (hasCapability('CONSENT_MANAGEMENT') || consentArchiveAllowed) &&
+                (hasCapability('CONSENT_MANAGEMENT') || hasCapability('DATA_GOVERNANCE') || consentArchiveAllowed) &&
                 !hasCapability('GRC_CORE_CONTROLS') &&
                 !hasCapability('GRC_CORE_RISKS') &&
                 !hasCapability('FRAMEWORK_LIBRARY') &&
@@ -288,7 +289,7 @@ export function Sidebar({
                 const isMsspOrg = organization?.type === OrgType.MSSP_PROVIDER;
                 if (!isMsspRole && !isMsspOrg) return false;
               }
-              if (isConsentStandalone && !['dashboard', 'consent', 'audit', 'settings'].includes(item.key)) {
+              if (isConsentStandalone && !['dashboard', 'consent', 'data-inventory', 'audit', 'settings'].includes(item.key)) {
                 return false;
               }
               if (

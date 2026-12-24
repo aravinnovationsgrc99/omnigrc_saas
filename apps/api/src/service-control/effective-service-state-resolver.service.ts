@@ -25,6 +25,7 @@ export const KNOWN_CAPABILITY_CODES = new Set([
   'INTEGRATIONS_HUB',
   'REGULATORY_INTELLIGENCE',
   'CONSENT_MANAGEMENT',
+  'DATA_GOVERNANCE',
 ]);
 
 export interface EffectiveServiceStateResult {
@@ -150,10 +151,11 @@ export class EffectiveServiceStateResolver {
             const enabledServices = entitlements.filter(
               (e: any) => typeof e?.code === 'string' && e.code.startsWith('service:') && e.enabled !== false,
             );
+            const standalonePrivacyCaps = new Set(['service:CONSENT_MANAGEMENT', 'service:DATA_GOVERNANCE']);
             const isConsentOnlyV2 =
               isV2 &&
-              enabledServices.length === 1 &&
-              enabledServices[0].code === 'service:CONSENT_MANAGEMENT';
+              enabledServices.length > 0 &&
+              enabledServices.every((e: any) => standalonePrivacyCaps.has(e.code));
 
             if (capabilityCode === 'GRC_CORE_ASSETS' && !isConsentOnlyV2) {
               // Base module is always allowed under valid non-standalone commercial license

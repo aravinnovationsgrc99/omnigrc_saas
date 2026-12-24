@@ -57,5 +57,95 @@
       "purposeCodes": ["CARE_COMMUNICATIONS", "BILLING_PAYMENTS", "CLINICAL_RESEARCH", "INSURER_SHARING", "MARKETING_OUTREACH"],
       "text": "[HOSPITAL_NAME] (effective [EFFECTIVE_DATE]) Notice Header — Data Collected: [DATA_COLLECTED]. Specific Purposes: [PURPOSES]. How to Withdraw Consent: [HOW_TO_WITHDRAW]. How to Exercise Your Rights (Access, Correction, Erasure): [HOW_TO_EXERCISE_RIGHTS]. How to Complain / Grievance Contact: [HOW_TO_COMPLAIN]."
     }
-  ]
+  ],
+  "dataGovernance": {
+    "retentionSchedules": [
+      {
+        "name": "Clinical 10-Year Paediatric & Care Review",
+        "periodDays": 3650,
+        "trigger": "COLLECTION",
+        "action": "REVIEW",
+        "legalSource": "Clinical Establishments Act & ICMR Clinical Data Guidelines",
+        "requiresApproval": true
+      },
+      {
+        "name": "Healthcare Billing 7-Year Statutory Retention",
+        "periodDays": 2555,
+        "trigger": "CONTRACT_END",
+        "action": "ARCHIVE",
+        "legalSource": "Income Tax Act & GST Record Retention Rules",
+        "requiresApproval": true
+      },
+      {
+        "name": "Research & Insurer Sharing 3-Year Review",
+        "periodDays": 1095,
+        "trigger": "CONSENT_END",
+        "action": "ANONYMISE",
+        "legalSource": "DPDP Act Sec. 8(7) Erasure & Purpose Limitation",
+        "requiresApproval": false
+      }
+    ],
+    "dataElements": [
+      {
+        "name": "Patient Encounter & Triage Metadata",
+        "description": "Outpatient and inpatient encounter timestamps, triage codes, and department routing.",
+        "category": "HEALTH",
+        "sensitivity": "RESTRICTED",
+        "purposeCodes": ["CARE_COMMUNICATIONS"],
+        "legalBasisNote": "Explicit Consent / Legitimate Medical Care",
+        "retentionScheduleName": "Clinical 10-Year Paediatric & Care Review",
+        "crossBorder": false
+      },
+      {
+        "name": "Paediatric Immunization Registry",
+        "description": "Child vaccination schedule milestones and guardian notification channel.",
+        "category": "CHILDREN",
+        "sensitivity": "RESTRICTED",
+        "purposeCodes": ["CARE_COMMUNICATIONS"],
+        "legalBasisNote": "DPDP Sec. 9 Verifiable Guardian Consent",
+        "retentionScheduleName": "Clinical 10-Year Paediatric & Care Review",
+        "crossBorder": false
+      },
+      {
+        "name": "Hospital Claims & TPA Coordination Record",
+        "description": "Policy tier identifier and pre-authorisation claim reference metadata.",
+        "category": "FINANCIAL",
+        "sensitivity": "CONFIDENTIAL",
+        "purposeCodes": ["BILLING_PAYMENTS", "INSURER_SHARING"],
+        "legalBasisNote": "Contract & Insurer Claim Authorisation",
+        "retentionScheduleName": "Healthcare Billing 7-Year Statutory Retention",
+        "crossBorder": false
+      },
+      {
+        "name": "Pseudonymised Clinical Cohort Outcome Flag",
+        "description": "De-identified outcome score for ethics-board approved cohort studies.",
+        "category": "HEALTH",
+        "sensitivity": "CONFIDENTIAL",
+        "purposeCodes": ["CLINICAL_RESEARCH"],
+        "legalBasisNote": "Voluntary Explicit Research Consent",
+        "retentionScheduleName": "Research & Insurer Sharing 3-Year Review",
+        "crossBorder": false
+      },
+      {
+        "name": "Patient Diagnostic Appointment Contact Preference",
+        "description": "Preferred messaging channel flag for lab report and appointment reminders.",
+        "category": "CONTACT",
+        "sensitivity": "CONFIDENTIAL",
+        "purposeCodes": ["CARE_COMMUNICATIONS"],
+        "legalBasisNote": "Care Communication Preference",
+        "retentionScheduleName": "Research & Insurer Sharing 3-Year Review",
+        "crossBorder": false
+      },
+      {
+        "name": "Health Camp Outreach Subscription Tier",
+        "description": "Topic interest tag for preventive wellness and seasonal clinic newsletters.",
+        "category": "OTHER",
+        "sensitivity": "INTERNAL",
+        "purposeCodes": ["MARKETING_OUTREACH"],
+        "legalBasisNote": "Opt-in Explicit Consent",
+        "retentionScheduleName": "Research & Insurer Sharing 3-Year Review",
+        "crossBorder": false
+      }
+    ]
+  }
 }

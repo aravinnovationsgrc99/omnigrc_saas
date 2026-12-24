@@ -353,7 +353,7 @@ export class ApprovalEngineService {
         // Final Step Approved!
         nextStatus = ApprovalInstanceStatus.APPROVED;
         completedAt = new Date();
-        await this.executeResourceStatusCallback(organizationId, instance, DecisionAction.APPROVE);
+        await this.executeResourceStatusCallback(organizationId, instance, DecisionAction.APPROVE, actorId);
       }
     } else if (dto.action === DecisionAction.REJECT) {
       await this.prisma.approvalInstanceStep.update({
@@ -362,14 +362,14 @@ export class ApprovalEngineService {
       });
       nextStatus = ApprovalInstanceStatus.REJECTED;
       completedAt = new Date();
-      await this.executeResourceStatusCallback(organizationId, instance, DecisionAction.REJECT);
+      await this.executeResourceStatusCallback(organizationId, instance, DecisionAction.REJECT, actorId);
     } else if (dto.action === DecisionAction.REQUEST_CHANGES) {
       await this.prisma.approvalInstanceStep.update({
         where: { id: activeStep.id },
         data: { status: ApprovalStepStatus.CHANGES_REQUESTED },
       });
       nextStatus = ApprovalInstanceStatus.CHANGES_REQUESTED;
-      await this.executeResourceStatusCallback(organizationId, instance, DecisionAction.REQUEST_CHANGES);
+      await this.executeResourceStatusCallback(organizationId, instance, DecisionAction.REQUEST_CHANGES, actorId);
     }
 
     await this.prisma.approvalInstance.update({
@@ -467,6 +467,7 @@ export class ApprovalEngineService {
     organizationId: string,
     instance: { resourceType: string; resourceId: string; purpose?: string | null },
     action: DecisionAction,
+    actorId?: string,
   ): Promise<void> {
     return TenantContext.run({ organizationId }, async () => {
       try {
@@ -556,6 +557,87 @@ export class ApprovalEngineService {
             where: { id: resourceId, organizationId },
             data: { status: targetStatus as any },
           });
+        } else if (resourceType === 'PURPOSE_REUSE') {
+          const reuseReq = await this.prisma.purposeReuseRequest.findFirst({
+            where: { id: resourceId, organizationId },
+          });
+          if (reuseReq) {
+            if (action === DecisionAction.APPROVE) {
+              const element = await this.prisma.dataElement.findFirst({
+                where: { id: reuseReq.elementId, organizationId },
+              });
+              if (element) {
+                const nextCodes = Array.from(
+                  new Set([...(element.purposeCodes || []), reuseReq.newPurposeCode]),
+                );
+                await this.prisma.dataElement.update({
+                  where: { id: element.id },
+                  data: { purposeCodes: nextCodes },
+                });
+              }
+              await this.prisma.purposeReuseRequest.update({
+                where: { id: reuseReq.id },
+                data: {
+                  outcome: 'APPROVED',
+                  decidedById: actorId || null,
+                  decidedAt: new Date(),
+                },
+              });
+            } else if (action === DecisionAction.REJECT) {
+              await this.prisma.purposeReuseRequest.update({
+                where: { id: reuseReq.id },
+                data: {
+                  outcome: 'REJECTED',
+                  decidedById: actorId || null,
+                  decidedAt: new Date(),
+                },
+              });
+            }
+          }
+        } else if (resourceType === 'RETENTION_REVIEW') {
+          const review = await this.prisma.retentionReview.findFirst({
+            where: { id: resourceId, organizationId },
+          });
+          if (review) {
+            if (action === DecisionAction.APPROVE) {
+              const ev = review.evidenceId
+                ? await this.prisma.evidence.findFirst({
+                    where: { id: review.evidenceId, organizationId },
+                  })
+                : null;
+              if (ev && ev.status === 'ACTIVE' && ev.scanStatus === 'CLEAN') {
+                const approverUser = actorId
+                  ? await this.prisma.user.findFirst({ where: { id: actorId }, select: { name: true, email: true } })
+                  : null;
+                await this.prisma.retentionReview.update({
+                  where: { id: review.id },
+                  data: {
+                    status: 'COMPLETED',
+                    approverId: actorId || null,
+                    approverName: approverUser?.name || approverUser?.email || null,
+                    completedAt: new Date(),
+                  },
+                });
+                if (review.complianceTaskId) {
+                  await this.prisma.complianceTask.updateMany({
+                    where: { id: review.complianceTaskId, organizationId },
+                    data: { status: 'COMPLETE', lastCompletedAt: new Date() },
+                  });
+                }
+              }
+            } else if (action === DecisionAction.REJECT || action === DecisionAction.REQUEST_CHANGES) {
+              await this.prisma.retentionReview.update({
+                where: { id: review.id },
+                data: { status: 'PENDING' },
+              });
+              if (review.complianceTaskId) {
+                await this.prisma.complianceTask.updateMany({
+                  where: { id: review.complianceTaskId, organizationId },
+                  data: { status: 'IN_PROGRESS' },
+                });
+              }
+            }
+          }
         }
       } catch {
         // Non-fatal callback execution
@@ -592,6 +674,12 @@ export class ApprovalEngineService {
         break;
       case 'EVIDENCE':
         exists = !!(await this.prisma.evidence.findFirst({ where: { id: resourceId, organizationId } }));
+        break;
+      case 'PURPOSE_REUSE':
+        exists = !!(await this.prisma.purposeReuseRequest.findFirst({ where: { id: resourceId, organizationId } }));
+        break;
+      case 'RETENTION_REVIEW':
+        exists = !!(await this.prisma.retentionReview.findFirst({ where: { id: resourceId, organizationId } }));
         break;
       default:
         exists = true;

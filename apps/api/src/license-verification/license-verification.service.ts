@@ -74,7 +74,8 @@ function extractEnabledCapabilitiesFromPayload(payload: SignedLicensePayload): s
         }
       }
     } else if (!explicitlyDisabled.has('GRC_CORE_ASSETS')) {
-      const isConsentOnly = enabled.size === 1 && enabled.has('CONSENT_MANAGEMENT');
+      const standalonePrivacyCaps = new Set(['CONSENT_MANAGEMENT', 'DATA_GOVERNANCE']);
+      const isConsentOnly = enabled.size > 0 && Array.from(enabled).every((c) => standalonePrivacyCaps.has(c));
       if (!isConsentOnly) {
         enabled.add('GRC_CORE_ASSETS');
       }

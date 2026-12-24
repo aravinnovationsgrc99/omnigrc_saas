@@ -56,6 +56,10 @@ import {
   DEMO_DPDP_OBLIGATIONS,
   daysFromNow,
 } from './bank-demo-data';
+import {
+  DEMO_DATA_ELEMENTS,
+  seedDataGovernanceDemoData,
+} from './data-governance-demo-data';
 
 const prisma = new PrismaClient();
 
@@ -322,6 +326,7 @@ async function main() {
     'REPORTING_MODULE',
     'REGULATORY_INTELLIGENCE',
     'CONSENT_MANAGEMENT',
+    'DATA_GOVERNANCE',
   ];
   const demoLicenseArtifact = generateDevSignedLicenseArtifact({
     licenseId: 'demo-license-meridian-bank-001',
@@ -1178,12 +1183,14 @@ async function main() {
   }
 
   await seedConsentDemoSample(org.id, createdUsers[0]?.id);
+  await seedDataGovernanceDemoData(prisma, org.id, createdUsers);
 
   console.log(
     `Bank demo seed completed: ${DEMO_ASSETS.length} assets, ${DEMO_VENDORS.length} vendors, ` +
       `${DEMO_RISKS.length} risks, ${DEMO_CONTROLS.length} controls, ${DEMO_POLICIES.length} policies, ` +
       `${DEMO_INCIDENTS.length} incidents, 30 evidence items (CLEAN=${evCleanCount}, PENDING=${evPendingCount}), ` +
-      `${DEMO_TASKS.length} compliance tasks, ${DEMO_DPDP_OBLIGATIONS.length} DPDP Rules 2025 obligations.`,
+      `${DEMO_TASKS.length} compliance tasks, ${DEMO_DPDP_OBLIGATIONS.length} DPDP Rules 2025 obligations, ` +
+      `${DEMO_DATA_ELEMENTS.length} data inventory elements.`,
   );
 }
 

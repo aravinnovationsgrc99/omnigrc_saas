@@ -9,6 +9,7 @@ export const SCHEDULER_LOCKS = {
   DUE_DATE_REMINDER: BigInt('80102001'),
   RISK_ESCALATION: BigInt('80102002'),
   WEEKLY_DIGEST: BigInt('80102003'),
+  RETENTION_REVIEW_SWEEP: BigInt('80102004'),
 };
 
 export interface SchedulerLockResult<T> {

@@ -18,6 +18,27 @@ Note: Administrative consent event recording uses `POST /consent/events` with a 
 - `GET /audit-log/stream?since=<cursor>` streams HMAC-SHA256-signed NDJSON lines (`application/x-ndjson`, `X-Audit-Signature-Alg: hmac-sha256`, `X-Audit-Next-Cursor`) for SIEM pull using either a `SECRET` API key with `ADMIN` scope (`scopes: ["ADMIN"]`) or an `ADMIN` JWT.
 - Daily checkpoints write both the consent ledger chain-head hash and a tamper-evident daily digest (count + SHA-256 of ordered main audit log IDs and timestamps) to `consent_checkpoints`, surfaced in compliance audit reports.
 
+## Data Inventory & Discovery Tool CSV Columns (`/data-inventory/*`, capability `DATA_GOVERNANCE`)
+
+`POST /data-inventory/elements/import` accepts structural metadata only (`dryRun: true|false`, plus multipart upload on `POST /data-inventory/elements/import-file`). Rows containing personal data or personal-identifier column headers (`email`, `phone`, `aadhaar`, `pan`, `ssn`, `patient_name`, etc.) are rejected with `400`:
+
+| Column | Required | Notes |
+| --- | --- | --- |
+| `name` | Yes | Structural data element name |
+| `category` | Yes | `IDENTITY`, `CONTACT`, `HEALTH`, `FINANCIAL`, `BIOMETRIC`, `CHILDREN`, `OTHER` |
+| `sensitivity` | Yes | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` |
+| `assetName` or `assetId` | No | Holding system asset in tenant `Asset` inventory |
+| `ownerEmail` | No | Internal GRC user email in the organization |
+| `purposeCodes` | No | Semicolon or pipe separated codes (validated against Consent Management when licensed) |
+| `legalBasisNote` | No | Statutory / contractual lawful basis note |
+| `retentionScheduleName` or `retentionScheduleId` | No | Tenant `RetentionSchedule` reference |
+| `retentionReferenceDate` | No | ISO date (`YYYY-MM-DD`) overriding schedule baseline cadence |
+| `crossBorder` | No | `true` or `false` |
+| `crossBorderRegions` | No | Transfer jurisdiction note (no personal data) |
+| `processorVendorNames` or `processorVendorIds` | No | Semicolon or pipe separated `Vendor` names or IDs |
+| `source` | No | `MANUAL`, `IMPORT`, `TOOL` |
+| `description` | No | Element schema description (no personal data) |
+
 ## Versioning Policy
 
 - All public endpoints use the `/v1/consent/*` URI prefix.

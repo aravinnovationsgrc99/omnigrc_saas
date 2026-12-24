@@ -100,6 +100,12 @@ export const DIRECT_TENANT_MODELS = [
   // Phase 7 Regulatory Remediation Planning and Task Tracking
   'RegulatoryRemediationTask',
   'RegulatoryRemediationHistory',
+
+  // CMP Phase H Data Inventory & Purpose Binding
+  'DataElement',
+  'RetentionSchedule',
+  'RetentionReview',
+  'PurposeReuseRequest',
 ];
 
 export const CHILD_TENANT_MODELS: Record<string, string> = {

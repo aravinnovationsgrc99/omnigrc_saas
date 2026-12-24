@@ -28,6 +28,7 @@ import { AttentionRequiredWidget } from './widgets/attention-required-widget';
 import { EntitledFrameworkCoverageWidget } from './widgets/entitled-framework-coverage-widget';
 import { OpenFindingsBySeverityWidget } from './widgets/open-findings-by-severity-widget';
 import { ConsentHealthWidget } from './widgets/consent-health-widget';
+import { DataGovernanceWidget } from './widgets/data-governance-widget';
 
 interface DashboardViewProps {
   onNavigateToView?: (view: string, params?: Record<string, any>) => void;
@@ -52,9 +53,10 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
     hasCapability('CONSENT_MANAGEMENT') ||
     organization?.consentLicenseState?.state === 'IN_GRACE' ||
     organization?.consentLicenseState?.state === 'GRACE_EXPIRED';
+  const canDataGovernance = hasCapability('DATA_GOVERNANCE');
   const isConsentStandalone = Boolean(
     capabilities &&
-      canConsent &&
+      (canConsent || canDataGovernance) &&
       !hasCapability('GRC_CORE_CONTROLS') &&
       !hasCapability('GRC_CORE_RISKS') &&
       !hasCapability('FRAMEWORK_LIBRARY') &&
@@ -235,7 +237,8 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
           </div>
         )}
 
-        <ConsentHealthWidget onNavigateToView={onNavigateToView} />
+        {canConsent && <ConsentHealthWidget onNavigateToView={onNavigateToView} />}
+        {canDataGovernance && <DataGovernanceWidget onNavigateToView={onNavigateToView} />}
       </div>
     );
   }
@@ -308,6 +311,9 @@ export function DashboardView({ onNavigateToView }: DashboardViewProps) {
 
       {/* 3b. Consent Health Widget (shown only when CONSENT_MANAGEMENT is licensed) */}
       {canConsent && <ConsentHealthWidget onNavigateToView={onNavigateToView} />}
+
+      {/* 3c. Data Governance Widget (shown only when DATA_GOVERNANCE is licensed) */}
+      {canDataGovernance && <DataGovernanceWidget onNavigateToView={onNavigateToView} />}
 
       {/* 4. Domain Widget Grid */}
       {metrics && (
