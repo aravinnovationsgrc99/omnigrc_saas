@@ -41,7 +41,7 @@ function toAuthCtx(user: any): ResourceAuthContext {
 
 @Controller('incidents')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+@Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
 @RequireCapability('INCIDENT_MGMT')
 export class BreachImpactController {
   constructor(private readonly breachImpactService: BreachImpactService) {}
@@ -53,7 +53,7 @@ export class BreachImpactController {
 
   @Post(':id/breach-assessment')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   upsertAssessment(
     @CurrentUser() user: any,
     @Param('id') incidentId: string,
@@ -64,7 +64,7 @@ export class BreachImpactController {
 
   @Post(':id/breach-assessment/import-subjects')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   importSubjectsJson(
     @CurrentUser() user: any,
     @Param('id') incidentId: string,
@@ -79,7 +79,7 @@ export class BreachImpactController {
 
   @Post(':id/breach-assessment/import-subjects-file')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   @UseInterceptors(FileInterceptor('file'))
   importSubjectsFile(
     @CurrentUser() user: any,
@@ -98,7 +98,7 @@ export class BreachImpactController {
 
   @Patch(':id/breach-assessment/checklist/:itemId')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   updateChecklistItem(
     @CurrentUser() user: any,
     @Param('id') incidentId: string,
@@ -115,7 +115,7 @@ export class BreachImpactController {
 
   @Post(':id/breach-assessment/decisions')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   createDecision(
     @CurrentUser() user: any,
     @Param('id') incidentId: string,
@@ -126,7 +126,7 @@ export class BreachImpactController {
 
   @Post(':id/breach-assessment/decisions/:decisionId/decide')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   decideDecision(
     @CurrentUser() user: any,
     @Param('id') incidentId: string,

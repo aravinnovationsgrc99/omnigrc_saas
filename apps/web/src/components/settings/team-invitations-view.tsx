@@ -410,6 +410,7 @@ export function TeamInvitationsView() {
                     className="omni-input w-full text-xs h-9 bg-white cursor-pointer"
                   >
                     <option value={Role.ANALYST}>ANALYST (Standard View & Operations)</option>
+                    <option value={Role.PRIVACY_OFFICER}>PRIVACY_OFFICER (DPO / Privacy Workflows)</option>
                     <option value={Role.ADMIN}>ADMIN (Full Governance & Settings Control)</option>
                   </select>
                 </div>

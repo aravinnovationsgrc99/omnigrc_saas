@@ -4,6 +4,9 @@ import { PassportModule } from '@nestjs/passport';
 import { getRequiredSecret } from '@omnigrc/shared';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
+import { OidcMfaController } from './oidc-mfa.controller';
+import { MfaService } from './mfa.service';
+import { OidcService } from './oidc.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { SamlStrategyStub } from './sso/saml.strategy';
 import { RolesGuard } from './guards/roles.guard';
@@ -22,8 +25,8 @@ import { ServiceControlModule } from '../service-control/service-control.module'
     }),
     ServiceControlModule,
   ],
-  controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, SamlStrategyStub, RolesGuard, ResourceAuthorizationService, ResourceAuthorizationGuard],
-  exports: [AuthService, JwtStrategy, RolesGuard, ResourceAuthorizationService, ResourceAuthorizationGuard],
+  controllers: [AuthController, OidcMfaController],
+  providers: [AuthService, MfaService, OidcService, JwtStrategy, SamlStrategyStub, RolesGuard, ResourceAuthorizationService, ResourceAuthorizationGuard],
+  exports: [AuthService, MfaService, OidcService, JwtStrategy, RolesGuard, ResourceAuthorizationService, ResourceAuthorizationGuard],
 })
 export class AuthModule {}

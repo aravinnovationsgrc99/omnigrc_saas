@@ -78,7 +78,7 @@ export class DataDiscoveryV1Controller {
  */
 @Controller('data-inventory')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+@Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
 @RequireCapability('DATA_GOVERNANCE')
 export class DataDiscoveryController {
   constructor(private readonly discoveryService: DataDiscoveryService) {}
@@ -120,7 +120,7 @@ export class DataDiscoveryController {
   }
 
   @Post('findings/:id/review')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   reviewFinding(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -131,7 +131,7 @@ export class DataDiscoveryController {
   }
 
   @Post('findings/:id/request-approval')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   requestFindingApproval(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -146,7 +146,7 @@ export class DataDiscoveryController {
   }
 
   @Post('findings/:id/decide-approval')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   decideFindingApproval(
     @CurrentUser() user: any,
     @Param('id') id: string,

@@ -121,6 +121,11 @@ export const DIRECT_TENANT_MODELS = [
   'AccessCertificationCampaign',
   'AccessCertificationItem',
   'AccessLeaver',
+
+  // CMP Phase K OIDC SSO, MFA & Session Tracking
+  'OidcConfig',
+  'OidcAuthState',
+  'RefreshTokenSession',
 ];
 
 export const CHILD_TENANT_MODELS: Record<string, string> = {

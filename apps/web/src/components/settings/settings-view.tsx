@@ -43,6 +43,7 @@ import { TeamInvitationsView } from './team-invitations-view';
 import { OrganizationHierarchyView } from '@/components/organization/organization-hierarchy-view';
 import { PolicyCategoriesSettingsCard } from './policy-categories-settings-card';
 import { DirectoryIntegrationSettingsCard } from './directory-integration-settings-card';
+import { SecuritySsoMfaCard } from './security-sso-mfa-card';
 
 export function SettingsView() {
   const { user, organization } = useAuth();
@@ -653,6 +654,9 @@ export function SettingsView() {
 
       {/* 6. ACTIVE DIRECTORY / MICROSOFT ENTRA ID INTEGRATION */}
       <DirectoryIntegrationSettingsCard />
+
+      {/* 6b. PHASE K: TOTP MFA, OIDC SSO & SESSION POLICY */}
+      <SecuritySsoMfaCard />
 
       {/* 7. USER PREFERENCES CARD */}
       <div className="bg-white border border-[#E2E6E4] rounded-lg p-5 shadow-sm">

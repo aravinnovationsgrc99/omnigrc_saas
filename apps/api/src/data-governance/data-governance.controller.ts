@@ -45,7 +45,7 @@ function toAuthCtx(user: any): ResourceAuthContext {
 
 @Controller('data-inventory')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+@Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
 @RequireCapability('DATA_GOVERNANCE')
 export class DataGovernanceController {
   constructor(private readonly dataGovernanceService: DataGovernanceService) {}
@@ -212,7 +212,7 @@ export class DataGovernanceController {
 
   @Post('retention-reviews/run-sweep')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   runRetentionSweep(@CurrentUser() user: any) {
     return this.dataGovernanceService.runRetentionReviewSweep(
       user.organizationId,
@@ -222,7 +222,7 @@ export class DataGovernanceController {
 
   @Post('retention-reviews/:id/complete')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   @UseInterceptors(FileInterceptor('file'))
   completeReview(
     @CurrentUser() user: any,
@@ -235,7 +235,7 @@ export class DataGovernanceController {
 
   @Post('retention-reviews/:id/decide')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   decideReviewApproval(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -267,7 +267,7 @@ export class DataGovernanceController {
 
   @Post('reuse-requests/:id/decide')
   @RequiresActiveLicense()
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   decideReuseRequest(
     @CurrentUser() user: any,
     @Param('id') id: string,

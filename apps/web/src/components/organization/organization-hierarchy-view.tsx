@@ -574,6 +574,7 @@ export function OrganizationHierarchyView() {
                   >
                     <option value={Role.ADMIN}>ADMIN (Full Control)</option>
                     <option value={Role.ANALYST}>ANALYST (Operational GRC)</option>
+                    <option value={Role.PRIVACY_OFFICER}>PRIVACY_OFFICER (DPO / Privacy Workflows)</option>
                     <option value={Role.EXTERNAL_AUDITOR}>EXTERNAL_AUDITOR (Read-Only Audit)</option>
                   </select>
                 </div>

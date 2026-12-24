@@ -64,7 +64,7 @@ export class ConsentController {
   ) {}
 
   @Get('license-status')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async getConsentLicenseStatus(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -77,7 +77,7 @@ export class ConsentController {
   // ==========================================
 
   @Get('purposes')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listPurposes(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -130,7 +130,7 @@ export class ConsentController {
   // ==========================================
 
   @Get('notices')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listNotices(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -166,7 +166,7 @@ export class ConsentController {
   }
 
   @Post('notices/:id/request-approval')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async requestNoticeApproval(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -179,7 +179,7 @@ export class ConsentController {
   }
 
   @Post('notices/:id/decision')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async decideNoticeApproval(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -201,7 +201,7 @@ export class ConsentController {
   }
 
   @Post('notices/:id/publish')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async publishNotice(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -446,7 +446,7 @@ export class ConsentController {
   }
 
   @Get('subjects')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listSubjects(
     @CurrentUser('organizationId') organizationId: string,
     @Query('search') search?: string,
@@ -471,7 +471,7 @@ export class ConsentController {
   }
 
   @Get('subjects/:ref/state')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async getSubjectState(
     @CurrentUser('organizationId') organizationId: string,
     @Param('ref') ref: string,
@@ -483,7 +483,7 @@ export class ConsentController {
   }
 
   @Get('subjects/:ref/verify')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async verifySubjectChain(
     @CurrentUser('organizationId') organizationId: string,
     @Param('ref') ref: string,
@@ -495,7 +495,7 @@ export class ConsentController {
   }
 
   @Get('subjects/:ref/export')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async exportSubjectConsent(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -516,7 +516,7 @@ export class ConsentController {
   }
 
   @Post('checkpoint')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async triggerCheckpoint(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -525,7 +525,7 @@ export class ConsentController {
   }
 
   @Get('outbox/status')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async outboxStatus(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -547,7 +547,7 @@ export class ConsentController {
   // ==========================================
 
   @Get('api-keys')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listApiKeys(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -595,7 +595,7 @@ export class ConsentController {
   }
 
   @Get('deviations')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listPurposeDeviations(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -608,7 +608,7 @@ export class ConsentController {
   // ==========================================
 
   @Get('integrations')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listIntegrations(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -703,7 +703,7 @@ export class ConsentController {
   }
 
   @Get('deliveries')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listDeliveries(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') userId: string,
@@ -731,7 +731,7 @@ export class ConsentController {
   }
 
   @Get('deliveries/:id')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async getDeliveryDetail(
     @CurrentUser('organizationId') organizationId: string,
     @Param('id') id: string,
@@ -760,7 +760,7 @@ export class ConsentController {
   // ==========================================
 
   @Get('metrics')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async getMetrics(@CurrentUser('organizationId') organizationId: string, @Req() req: any) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -809,7 +809,7 @@ export class ConsentController {
   }
 
   @Get('dsr')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listDsrRequests(
     @CurrentUser('organizationId') organizationId: string,
     @Query('type') type?: string,
@@ -823,7 +823,7 @@ export class ConsentController {
   }
 
   @Post('dsr')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async createDsrRequest(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -836,7 +836,7 @@ export class ConsentController {
   }
 
   @Patch('dsr/:id')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async updateDsrRequest(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -850,7 +850,7 @@ export class ConsentController {
   }
 
   @Post('dsr/:id/access-export')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async createDsrAccessExport(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -869,7 +869,7 @@ export class ConsentController {
   }
 
   @Get('dsr/:id/actions')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listDsrActions(
     @CurrentUser('organizationId') organizationId: string,
     @Param('id') id: string,
@@ -881,7 +881,7 @@ export class ConsentController {
   }
 
   @Patch('dsr/:id/actions/:actionId')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async updateDsrAction(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -896,7 +896,7 @@ export class ConsentController {
   }
 
   @Post('dsr/:id/select-systems')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async selectDsrSystems(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -910,7 +910,7 @@ export class ConsentController {
   }
 
   @Get('systems')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listAvailableSystems(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -945,7 +945,7 @@ export class ConsentController {
   }
 
   @Post('dsr/evaluate-sla')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async evaluateDsrActionSla(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -954,7 +954,7 @@ export class ConsentController {
   }
 
   @Get('dsr/:id/timeline')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async exportDsrTimeline(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -978,7 +978,7 @@ export class ConsentController {
   }
 
   @Get('settings')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async getSettings(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -1019,7 +1019,7 @@ export class ConsentController {
   }
 
   @Get('templates')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   listTemplates() {
     return this.governanceService.listTemplatePacks();
   }
@@ -1042,7 +1042,7 @@ export class ConsentController {
   // ==========================================
 
   @Get('exports')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async listExports(@CurrentUser('organizationId') organizationId: string) {
     if (!organizationId) {
       throw new BadRequestException('Organization context required.');
@@ -1051,7 +1051,7 @@ export class ConsentController {
   }
 
   @Post('exports')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async createExport(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,
@@ -1064,7 +1064,7 @@ export class ConsentController {
   }
 
   @Get('exports/:id/download')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async downloadExport(
     @CurrentUser('organizationId') organizationId: string,
     @Param('id') id: string,
@@ -1085,7 +1085,7 @@ export class ConsentController {
   }
 
   @Post('reports/compliance')
-  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  @Roles(Role.ADMIN, Role.ANALYST, Role.PRIVACY_OFFICER, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async generateComplianceReport(
     @CurrentUser('organizationId') organizationId: string,
     @CurrentUser('userId') actorId: string,

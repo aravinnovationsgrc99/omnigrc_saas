@@ -138,3 +138,38 @@ All consent cryptographic keys are injected from environment variables; no maste
 | `consent_exports` table enforces PostgreSQL RLS (`FORCE ROW LEVEL SECURITY`) with least-privilege runtime grants (`omnigrc_app`, `omnigrc_consent_app`) | `apps/api/prisma/consent/migrations/20261221100000_consent_phase_b_standalone/migration.sql:45`, `apps/api/prisma/consent/migrations/20261221100000_consent_phase_b_standalone/migration.sql:65`, `apps/api/prisma/consent/migrations/20261221100000_consent_phase_b_standalone/migration.sql:81` |
 | Suppression (`DO_NOT_PROCESS`) and `CHANGES_SINCE` exports are `ADMIN`/`ANALYST` only (`EXTERNAL_AUDITOR` gets `403`), record SHA-256 + metadata audit entry, verify HMAC-signed expiring download tokens (`403` tampered, `410` expired), and never email files | `apps/api/src/consent/consent-standalone.service.ts:962`, `apps/api/src/consent/consent-standalone.service.ts:1159`, `apps/api/src/consent/consent-crypto.util.ts:241`, `apps/api/src/consent/consent-crypto.util.ts:259`, `apps/api/src/consent/consent.controller.ts:792`, `apps/api/src/consent/consent.controller.ts:801`, `apps/api/src/consent/consent.controller.ts:814`; `apps/api/test/consent-phase-b.e2e-spec.ts:640` |
 | API key create/rotate/revoke restricted strictly to `ADMIN`/`MSSP_ADMIN` (`ANALYST` and `EXTERNAL_AUDITOR` get `403`) | `apps/api/src/consent/consent.controller.ts:453`, `apps/api/src/consent/consent.controller.ts:462`, `apps/api/src/consent/consent.controller.ts:475`, `apps/api/src/consent/consent.controller.ts:488` |
+
+---
+
+## Phase K: `PRIVACY_OFFICER` Permission Matrix, OIDC SSO, TOTP MFA & Session Controls
+
+> **Directory sync / SCIM:** SCIM 2.0 provisioning is **not included** in this release. Organizations use OIDC SSO with group-to-role mapping and optional per-org auto-provisioning (least-privilege default role `EXTERNAL_AUDITOR`).
+
+### `PRIVACY_OFFICER` Permission Matrix (K2)
+
+| Endpoint Family | `ADMIN` | `ANALYST` | `PRIVACY_OFFICER` | `EXTERNAL_AUDITOR` |
+| --- | :---: | :---: | :---: | :---: |
+| Consent Notices (`request-approval`, `decision`, `publish`) | Allow | Allow | **Allow** | Deny (`403`) |
+| DSR Workflows (`create`, `patch`, `select-systems`, `actions`, `access-export`, `evaluate-sla`) | Allow | Allow | **Allow** | Deny (`403`) |
+| Consent Exports & Compliance Reports (`exports`, `reports/compliance`, `checkpoint`) | Allow | Allow | **Allow** | Read / Report |
+| Retention Reviews (`run-sweep`, `complete`, `decide`) & Purpose Reuse (`decide`) | Allow | Allow | **Allow** | Deny (`403`) |
+| Breach Impact Assessments & Counsel Decisions (`/incidents/:id/breach-assessment*`) | Allow | Allow | **Allow** | Read only |
+| Discovery Findings Review Queue (`/data-inventory/findings/*`) | Allow | Allow | **Allow** | Read only |
+| View All Consent & Data Governance Data (`GET`) | Allow | Allow | **Allow** | Read only |
+| Manage API Keys (`POST`, `rotate`, `revoke`) | Allow | Deny (`403`) | **Deny (`403`)** | Deny (`403`) |
+| Manage Integrations (`POST`, `PATCH`, `DELETE`, `rotate-secret`) | Allow | Deny (`403`) | **Deny (`403`)** | Deny (`403`) |
+| Consent Settings (`PUT /consent/settings`, logo upload, `retention/purge`) | Allow | Deny (`403`) | **Deny (`403`)** | Deny (`403`) |
+| Users, Invitations, SSO Config & Security Policy (`PUT`) | Allow | Deny (`403`) | **Deny (`403`)** | Deny (`403`) |
+
+### Phase K Claim & Evidence Table (K6)
+
+| Security Claim | Implementation | Verification Evidence |
+| --- | --- | --- |
+| Least-privilege `PRIVACY_OFFICER` role enforced server-side & hidden in UI | `packages/shared/src/index.ts`, `consent.controller.ts`, `data-governance.controller.ts`, `breach-impact.controller.ts`, `data-discovery.controller.ts`, `approval-engine.service.ts` | `apps/api/test/phase-k.e2e-spec.ts` (allowed & denied families), `scripts/k6-verify.ts` |
+| OIDC SSO with PKCE (`S256`), `state`, `nonce`, and `RS256` JWKS validation (`iss`, `aud`, `exp`, `signature`) | `apps/api/src/auth/oidc.service.ts`, `apps/api/src/auth/oidc-mfa.controller.ts` | `apps/api/test/phase-k.e2e-spec.ts` against `docs/cmp-demo/mock-oidc-idp.js` |
+| Per-tenant encrypted OIDC client secret & TOTP secrets (`AES-256-GCM`, HMAC-SHA256 derived per-org key) | `apps/api/src/auth/mfa.service.ts`, `oidc.service.ts` (`clientSecretEncrypted` omitted from GET responses) | `apps/api/test/phase-k.e2e-spec.ts` |
+| No auto-provisioning unless explicitly enabled; optional `enforceSso` with audited break-glass admin | `apps/api/src/auth/oidc.service.ts`, `apps/api/src/auth/auth.service.ts` (`BREAK_GLASS_LOGIN`) | `apps/api/test/phase-k.e2e-spec.ts` |
+| TOTP MFA (RFC 6238), single-use hashed recovery codes, per-user rate limits, org policy for `ADMIN` & `PRIVACY_OFFICER` | `apps/api/src/auth/mfa.service.ts` (reusing control-plane `OperatorSecurityService` algorithm) | `apps/api/test/phase-k.e2e-spec.ts`, `scripts/k6-verify.ts` |
+| Refresh-token rotation with family revocation on reuse & configurable idle timeout | `apps/api/src/auth/auth.service.ts`, `refresh_token_sessions` (`FORCE ROW LEVEL SECURITY`) | `apps/api/test/phase-k.e2e-spec.ts` |
+| Metadata-only authentication auditing (no passwords, secrets, or tokens logged) | `AuditLogsService` events: `USER_LOGIN`, `USER_LOGIN_FAILED`, `OIDC_LOGIN_SUCCESS`, `OIDC_LOGIN_DENIED`, `BREAK_GLASS_LOGIN`, `MFA_ENROLLED`, `MFA_VERIFIED`, `MFA_VERIFY_FAILED`, `MFA_DISABLED`, `REFRESH_TOKEN_REUSE_DETECTED`, `SESSION_IDLE_TIMEOUT` | `apps/api/test/phase-k.e2e-spec.ts` |
+| PostgreSQL `FORCE ROW LEVEL SECURITY` on `oidc_configs`, `oidc_auth_states`, `refresh_token_sessions` | `apps/api/prisma/migrations/20261224193000_phase_k_auth_sso_mfa/migration.sql` | `apps/api/test/phase-k.e2e-spec.ts` + direct `psql` check |

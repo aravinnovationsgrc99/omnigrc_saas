@@ -313,7 +313,11 @@ export class ApprovalEngineService {
     }
 
     // 2. Approver Authorization Evaluation
-    const isAuthorized = this.canUserApproveStep(activeStep as any, userContext);
+    const isAuthorized = this.canUserApproveStep(
+      activeStep as any,
+      userContext,
+      instance.resourceType,
+    );
     if (!isAuthorized) {
       throw new ForbiddenException(`User is not authorized to act on step ${activeStep.stepNumber} (${activeStep.name}).`);
     }
@@ -438,12 +442,29 @@ export class ApprovalEngineService {
   public canUserApproveStep(
     step: { approverType: ApproverType; targetRole?: Role | null; targetDepartmentId?: string | null; targetProjectId?: string | null; specificUserId?: string | null },
     userContext?: { userId: string; role: Role; departmentIds: string[]; projectIds: string[] },
+    resourceType?: string,
   ): boolean {
     if (!userContext) return false;
+
+    const PRIVACY_APPROVAL_TYPES = new Set([
+      'CONSENT_NOTICE',
+      'BREACH_DECISION',
+      'RETENTION_REVIEW',
+      'PURPOSE_REUSE',
+      'DATA_FINDING_ACTION',
+    ]);
 
     // External auditor cannot approve unless step explicitly configured for auditor
     if (userContext.role === Role.EXTERNAL_AUDITOR && step.targetRole !== Role.EXTERNAL_AUDITOR) {
       return false;
+    }
+
+    if (
+      userContext.role === Role.PRIVACY_OFFICER &&
+      resourceType &&
+      PRIVACY_APPROVAL_TYPES.has(resourceType)
+    ) {
+      return true;
     }
 
     if (step.approverType === ApproverType.ROLE) {

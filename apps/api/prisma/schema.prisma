@@ -11,6 +11,7 @@ generator client {
 enum Role {
   ADMIN
   ANALYST
+  PRIVACY_OFFICER
   EXTERNAL_AUDITOR
   MSSP_ADMIN
   MSSP_ANALYST
@@ -282,6 +283,10 @@ model Organization {
   accessCertificationCampaigns                AccessCertificationCampaign[]
   accessCertificationItems                    AccessCertificationItem[]
   accessLeavers                               AccessLeaver[]
+  oidcConfig                                  OidcConfig?
+  refreshTokenSessions                        RefreshTokenSession[]
+  requireMfaForPrivileged                     Boolean                           @default(false)
+  sessionIdleTimeoutMinutes                   Int                               @default(480)
 
   @@index([parentOrganizationId])
   @@map("organizations")
@@ -460,6 +465,12 @@ model User {
   directorySyncedAt     DateTime?
   status                ProductAccessStatus @default(ACTIVE)
   jobTitle              String?
+  mfaEnabled            Boolean             @default(false)
+  mfaSecretEncrypted    String?
+  mfaRecoveryHashes     String[]            @default([])
+  mfaEnrolledAt         DateTime?
+  authSource            String              @default("LOCAL")
+  isBreakGlassAdmin     Boolean             @default(false)
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @default(now()) @updatedAt
 
@@ -3801,5 +3812,72 @@ model AccessLeaver {
 
   @@index([organizationId, leaveDate])
   @@map("access_leavers")
+}
+
+// ==========================================
+// CMP Phase K: OIDC SSO, MFA Policy & Refresh Token Sessions
+// ==========================================
+
+model OidcConfig {
+  id                    String   @id @default(uuid())
+  organizationId        String   @unique
+  enabled               Boolean  @default(false)
+  discoveryUrl          String
+  clientId              String
+  clientSecretEncrypted String
+  allowedEmailDomains   String[] @default([])
+  groupToRoleMapping    Json     @default("{}")
+  defaultRole           Role     @default(EXTERNAL_AUDITOR)
+  autoProvision         Boolean  @default(false)
+  enforceSso            Boolean  @default(false)
+  breakGlassAdminEmail  String?
+  issuer                String?
+  authorizationEndpoint String?
+  tokenEndpoint         String?
+  jwksUri               String?
+  updatedById           String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("oidc_configs")
+}
+
+model OidcAuthState {
+  id             String   @id @default(uuid())
+  organizationId String
+  state          String   @unique
+  nonce          String
+  codeVerifier   String
+  redirectUri    String
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([expiresAt])
+  @@map("oidc_auth_states")
+}
+
+model RefreshTokenSession {
+  id             String    @id @default(uuid())
+  organizationId String
+  userId         String
+  familyId       String
+  tokenHash      String    @unique
+  authMethod     String    @default("PASSWORD")
+  lastActivityAt DateTime  @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  replacedById   String?
+  ipPrefix       String?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId])
+  @@index([familyId])
+  @@map("refresh_token_sessions")
 }
 

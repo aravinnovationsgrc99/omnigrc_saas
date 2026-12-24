@@ -12,6 +12,8 @@ export function LoginScreen() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [mfaPrompt, setMfaPrompt] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -38,9 +40,13 @@ export function LoginScreen() {
         await login({
           email: email.trim(),
           password,
-        });
+          ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+        } as any);
       }
     } catch (err: any) {
+      if (err?.message?.toLowerCase().includes('authenticator') || err?.message?.toLowerCase().includes('mfa')) {
+        setMfaPrompt(true);
+      }
       setErrorMsg(err.message || 'Authentication failed. Please check your credentials.');
     } finally {
       setSubmitting(false);
@@ -345,6 +351,31 @@ export function LoginScreen() {
                 }}
               />
             </div>
+
+            {!isRegisterMode && mfaPrompt && (
+              <div>
+                <label
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5,
+                    fontWeight: 700, color: '#F8FAFC', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8,
+                  }}
+                >
+                  <Shield size={13} color="#5EEAD4" /> Authenticator / Recovery Code
+                </label>
+                <input
+                  type="text"
+                  data-testid="login-totp-input"
+                  placeholder="123456 or XXXXX-XXXXX"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  style={{
+                    width: '100%', padding: '10px 14px', background: '#0A111F',
+                    border: '1px solid #334155', borderRadius: 10, color: '#FFFFFF',
+                    fontSize: 14, outline: 'none', fontWeight: 500,
+                  }}
+                />
+              </div>
+            )}
 
             {/* Primary Action Button - Vibrant Orange (#F15E1C) */}
             <button
