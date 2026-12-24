@@ -27,7 +27,7 @@ import {
   Building,
 } from 'lucide-react';
 
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, getApiBaseUrl, getStoredTokens } from '@/lib/api-client';
 import { DEMO_INCIDENTS } from '@/lib/demo-data';
 import { isStaticFallbackAllowed, SampleDataBanner } from '@/lib/demo-fallback';
 
@@ -88,6 +88,17 @@ export function IncidentListView({
   // Approval Submission State
   const [submittingApproval, setSubmittingApproval] = useState(false);
   const [approvalMessage, setApprovalMessage] = useState<string | null>(null);
+
+  // I3 Breach Impact Assessment State
+  const [breachData, setBreachData] = useState<any | null>(null);
+  const [breachLoading, setBreachLoading] = useState(false);
+  const [breachAssetIds, setBreachAssetIds] = useState<string[]>([]);
+  const [breachElementIds, setBreachElementIds] = useState<string[]>([]);
+  const [breachHours, setBreachHours] = useState<number>(72);
+  const [breachSubjectsCsv, setBreachSubjectsCsv] = useState<string>('externalRef\n');
+  const [decisionType, setDecisionType] = useState<'NOTIFY_BOARD_AND_PRINCIPALS' | 'NOTIFY_BOARD_ONLY' | 'NOTIFY_PRINCIPALS_ONLY' | 'DO_NOT_NOTIFY'>('NOTIFY_BOARD_AND_PRINCIPALS');
+  const [decisionCounsel, setDecisionCounsel] = useState('');
+  const [decisionReason, setDecisionReason] = useState('');
 
   const filterDemoIncidents = (): PaginatedIncidentsDto => {
     let filtered = [...DEMO_INCIDENTS];
@@ -166,10 +177,124 @@ export function IncidentListView({
       setRcaSavedSuccess(false);
       setApprovalMessage(null);
       fetchIncidentActions(selectedIncident.id);
+      if (/breach|privacy|pii|disclosure|leak/i.test(String(selectedIncident.category || ''))) {
+        fetchBreachAssessment(selectedIncident.id);
+      } else {
+        setBreachData(null);
+      }
     } else {
       setActions([]);
+      setBreachData(null);
     }
   }, [selectedIncident]);
+
+  const fetchBreachAssessment = async (incidentId: string) => {
+    setBreachLoading(true);
+    try {
+      const res = await apiRequest(`/incidents/${incidentId}/breach-assessment`);
+      setBreachData(res);
+      const ass = res?.assessment;
+      setBreachAssetIds(ass?.affectedAssetIds || (res?.incident?.affectedAssetId ? [res.incident.affectedAssetId] : []));
+      setBreachElementIds(ass?.affectedElementIds || []);
+      setBreachHours(ass?.boardDetailedHours || 72);
+    } catch {
+      setBreachData(null);
+    } finally {
+      setBreachLoading(false);
+    }
+  };
+
+  const handleSaveBreachAssessment = async () => {
+    if (!selectedIncident) return;
+    setBreachLoading(true);
+    try {
+      const res = await apiRequest(`/incidents/${selectedIncident.id}/breach-assessment`, {
+        method: 'POST',
+        body: JSON.stringify({
+          affectedAssetIds: breachAssetIds,
+          affectedElementIds: breachElementIds,
+          boardDetailedHours: Number(breachHours) || 72,
+        }),
+      });
+      setBreachData(res);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to save breach assessment');
+    } finally {
+      setBreachLoading(false);
+    }
+  };
+
+  const handleImportBreachSubjects = async () => {
+    if (!selectedIncident || !breachSubjectsCsv.trim()) return;
+    setBreachLoading(true);
+    try {
+      const res = await apiRequest(`/incidents/${selectedIncident.id}/breach-assessment/import-subjects`, {
+        method: 'POST',
+        body: JSON.stringify({ csv: breachSubjectsCsv }),
+      });
+      setBreachData(res);
+    } catch (err: any) {
+      alert(err?.message || 'Subject import failed');
+    } finally {
+      setBreachLoading(false);
+    }
+  };
+
+  const handleUpdateChecklistStatus = async (itemId: string, status: string) => {
+    if (!selectedIncident) return;
+    await apiRequest(`/incidents/${selectedIncident.id}/breach-assessment/checklist/${itemId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    await fetchBreachAssessment(selectedIncident.id);
+  };
+
+  const handleLogBreachDecision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedIncident || !decisionReason.trim()) return;
+    await apiRequest(`/incidents/${selectedIncident.id}/breach-assessment/decisions`, {
+      method: 'POST',
+      body: JSON.stringify({
+        notifyDecision: decisionType,
+        counselName: decisionCounsel.trim() || undefined,
+        reason: decisionReason.trim(),
+      }),
+    });
+    setDecisionReason('');
+    await fetchBreachAssessment(selectedIncident.id);
+  };
+
+  const handleDecideBreachApproval = async (decisionId: string, action: 'APPROVE' | 'REJECT') => {
+    if (!selectedIncident) return;
+    try {
+      await apiRequest(`/incidents/${selectedIncident.id}/breach-assessment/decisions/${decisionId}/decide`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+      await fetchBreachAssessment(selectedIncident.id);
+    } catch (err: any) {
+      alert(err?.message || 'Approval decision failed');
+    }
+  };
+
+  const handleDownloadBreachReport = async (fmt: 'pdf' | 'csv') => {
+    if (!selectedIncident) return;
+    const { accessToken } = getStoredTokens();
+    const res = await fetch(
+      `${getApiBaseUrl()}/incidents/${selectedIncident.id}/breach-assessment/report?format=${fmt}`,
+      { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} },
+    );
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `breach-impact-${selectedIncident.id.slice(0, 8)}.${fmt}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const fetchIncidentActions = async (incidentId: string) => {
     setLoadingActions(true);
@@ -1161,6 +1286,251 @@ export function IncidentListView({
                   </button>
                 </div>
               </div>
+
+              {/* I3: Privacy Breach Impact Assessment Panel */}
+              {/breach|privacy|pii|disclosure|leak/i.test(String(selectedIncident.category || '')) && (
+                <div
+                  data-testid="breach-impact-panel"
+                  className="border border-rose-200 rounded-xl p-4 bg-rose-50/30 shadow-sm space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-700" />
+                      <h3 className="text-sm font-bold text-rose-950">Privacy Breach Impact Assessment</h3>
+                    </div>
+                    {breachData?.assessment && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="breach-report-pdf-btn"
+                          onClick={() => handleDownloadBreachReport('pdf')}
+                          className="px-2 py-1 rounded bg-white border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          PDF Report
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="breach-report-csv-btn"
+                          onClick={() => handleDownloadBreachReport('csv')}
+                          className="px-2 py-1 rounded bg-white border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          CSV Report
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
+                    {breachData?.counselDisclaimer ||
+                      'Counsel decides legal notification thresholds and triggers; this tool records operational triage counts and deadlines only.'}
+                  </div>
+
+                  {breachLoading && <div className="text-slate-500">Loading breach impact assessment...</div>}
+
+                  {breachData && (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Affected Systems</label>
+                          <select
+                            multiple
+                            size={3}
+                            value={breachAssetIds}
+                            onChange={(e) =>
+                              setBreachAssetIds(Array.from(e.target.selectedOptions).map((o) => o.value))
+                            }
+                            className="w-full p-1.5 rounded border border-slate-300 bg-white text-[11px]"
+                          >
+                            {(breachData.availableAssets || []).map((a: any) => (
+                              <option key={a.id} value={a.id}>{a.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Affected Data Elements</label>
+                          <select
+                            multiple
+                            size={3}
+                            value={breachElementIds}
+                            onChange={(e) =>
+                              setBreachElementIds(Array.from(e.target.selectedOptions).map((o) => o.value))
+                            }
+                            className="w-full p-1.5 rounded border border-slate-300 bg-white text-[11px]"
+                          >
+                            {(breachData.availableElements || []).map((el: any) => (
+                              <option key={el.id} value={el.id}>{el.name} ({el.sensitivity})</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                          Detailed Report SLA (hours):
+                          <input
+                            type="number"
+                            min={1}
+                            max={720}
+                            value={breachHours}
+                            onChange={(e) => setBreachHours(Number(e.target.value))}
+                            className="w-20 px-2 py-1 rounded border border-slate-300 bg-white"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          data-testid="save-breach-assessment-btn"
+                          onClick={handleSaveBreachAssessment}
+                          className="px-3 py-1.5 rounded bg-rose-700 hover:bg-rose-800 text-white font-semibold"
+                        >
+                          Save Scope &amp; Compute Impact
+                        </button>
+                      </div>
+
+                      {/* Subject References Import (CSV, No PII) */}
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2">
+                        <div className="font-semibold text-slate-800">
+                          Import Affected Subject References (CSV, externalRef only — zero personal data)
+                        </div>
+                        <textarea
+                          rows={2}
+                          data-testid="breach-subjects-csv-input"
+                          value={breachSubjectsCsv}
+                          onChange={(e) => setBreachSubjectsCsv(e.target.value)}
+                          className="w-full p-2 rounded border border-slate-300 font-mono text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          data-testid="import-breach-subjects-btn"
+                          onClick={handleImportBreachSubjects}
+                          className="px-3 py-1 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-800"
+                        >
+                          Import Subject Refs CSV
+                        </button>
+                      </div>
+
+                      {breachData.assessment && (
+                        <>
+                          <div
+                            data-testid="breach-computed-metrics"
+                            className="p-3 rounded-lg bg-white border border-slate-200 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-slate-900">
+                                Severity: {breachData.assessment.severityBand} (Score {breachData.assessment.severityScore})
+                              </span>
+                              <span className="text-[11px] text-slate-500">
+                                Subjects: {breachData.assessment.subjectCount} · Matched: {breachData.assessment.matchedSubjectCount} · Minors: {breachData.assessment.minorCount}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              {breachData.documentedFormula}
+                            </div>
+                            <div className="text-[11px] text-slate-700">
+                              Cross-border elements: {breachData.assessment.crossBorderElementCount} · Sensitivity: {JSON.stringify(breachData.assessment.bySensitivity)} · Consent states: {JSON.stringify(breachData.assessment.byConsentState)}
+                            </div>
+                          </div>
+
+                          {/* Checklist */}
+                          <div className="space-y-1.5">
+                            <div className="font-bold text-slate-800">Notification Checklist (Board Intimation &amp; Data Principals)</div>
+                            {(breachData.assessment.checklist || []).map((item: any) => (
+                              <div
+                                key={item.id}
+                                data-testid={`breach-checklist-${item.itemType}`}
+                                className="flex items-center justify-between p-2 rounded bg-white border border-slate-200"
+                              >
+                                <div>
+                                  <div className="font-semibold text-slate-900">{item.title}</div>
+                                  <div className="text-[10px] text-slate-500">
+                                    Status: {item.status} · Deadline: {item.deadlineAt ? new Date(item.deadlineAt).toLocaleString() : 'Immediate'}
+                                  </div>
+                                </div>
+                                {item.status !== 'COMPLETED' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateChecklistStatus(item.id, 'COMPLETED')}
+                                    className="px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-semibold"
+                                  >
+                                    Mark Done
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Decision Log */}
+                          <form
+                            onSubmit={handleLogBreachDecision}
+                            className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2"
+                          >
+                            <div className="font-bold text-slate-800">Notification Decision Log (Approval Engine)</div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <select
+                                data-testid="breach-decision-select"
+                                value={decisionType}
+                                onChange={(e) => setDecisionType(e.target.value as any)}
+                                className="px-2 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                              >
+                                <option value="NOTIFY_BOARD_AND_PRINCIPALS">Notify Board &amp; Data Principals</option>
+                                <option value="NOTIFY_BOARD_ONLY">Notify Board Only</option>
+                                <option value="NOTIFY_PRINCIPALS_ONLY">Notify Principals Only</option>
+                                <option value="DO_NOT_NOTIFY">Do Not Notify (Counsel Rationale)</option>
+                              </select>
+                              <input
+                                type="text"
+                                placeholder="Counsel name / reference"
+                                value={decisionCounsel}
+                                onChange={(e) => setDecisionCounsel(e.target.value)}
+                                className="px-2 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                              />
+                            </div>
+                            <input
+                              type="text"
+                              required
+                              minLength={5}
+                              data-testid="breach-decision-reason"
+                              placeholder="Counsel decision rationale..."
+                              value={decisionReason}
+                              onChange={(e) => setDecisionReason(e.target.value)}
+                              className="w-full px-2 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                            />
+                            <button
+                              type="submit"
+                              data-testid="submit-breach-decision-btn"
+                              className="px-3 py-1 rounded bg-slate-900 text-white text-[11px] font-semibold"
+                            >
+                              Submit Decision for Approval
+                            </button>
+
+                            {(breachData.assessment.decisions || []).map((d: any) => (
+                              <div
+                                key={d.id}
+                                data-testid={`breach-decision-row-${d.id}`}
+                                className="flex items-center justify-between p-2 rounded bg-slate-50 border border-slate-200 text-[11px]"
+                              >
+                                <div>
+                                  <span className="font-bold">{d.notifyDecision}</span> · {d.approvalStatus}
+                                  <div className="text-slate-600">{d.reason}</div>
+                                </div>
+                                {d.approvalStatus === 'PENDING' && (
+                                  <button
+                                    type="button"
+                                    data-testid={`approve-breach-decision-${d.id}`}
+                                    onClick={() => handleDecideBreachApproval(d.id, 'APPROVE')}
+                                    className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold"
+                                  >
+                                    Approve
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </form>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Drawer Footer */}

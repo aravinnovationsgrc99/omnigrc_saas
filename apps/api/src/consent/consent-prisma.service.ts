@@ -24,6 +24,7 @@ export const CONSENT_TENANT_MODELS = [
   'ConsentDelivery',
   'ConsentAcknowledgement',
   'ConsentDsrRequest',
+  'ConsentDsrSystemAction',
   'ConsentOrgSettings',
   'ConsentExport',
   'ConsentPurposeDeviation',

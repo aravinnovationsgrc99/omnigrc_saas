@@ -271,6 +271,9 @@ model Organization {
   retentionSchedules                          RetentionSchedule[]
   retentionReviews                            RetentionReview[]
   purposeReuseRequests                        PurposeReuseRequest[]
+  breachAssessments                           IncidentBreachAssessment[]
+  breachChecklistItems                        BreachNotificationChecklistItem[]
+  breachDecisionLogs                          BreachDecisionLog[]
 
   @@index([parentOrganizationId])
   @@map("organizations")
@@ -1534,6 +1537,7 @@ model Incident {
   actions              IncidentAction[]
   evidenceAssociations IncidentEvidence[]
   approvalAssociations IncidentApproval[]
+  breachAssessment     IncidentBreachAssessment?
 
   @@index([organizationId])
   @@index([departmentId])
@@ -3431,5 +3435,89 @@ model PurposeReuseRequest {
   @@index([organizationId, outcome])
   @@index([approvalInstanceId])
   @@map("purpose_reuse_requests")
+}
+
+// --------------------------------------------------
+// CMP PHASE I — PRIVACY BREACH IMPACT ASSESSMENT
+// --------------------------------------------------
+
+model IncidentBreachAssessment {
+  id                      String   @id @default(uuid())
+  organizationId          String
+  incidentId              String   @unique
+  affectedAssetIds        String[] @default([])
+  affectedElementIds      String[] @default([])
+  affectedSubjectRefs     String[] @default([])
+  subjectCount            Int      @default(0)
+  matchedSubjectCount     Int      @default(0)
+  minorCount              Int      @default(0)
+  crossBorderElementCount Int      @default(0)
+  byPurpose               Json     @default("{}")
+  byConsentState          Json     @default("{}")
+  bySensitivity           Json     @default("{}")
+  severityScore           Int      @default(0)
+  severityBand            String   @default("LOW")
+  severityFormula         String
+  boardDetailedHours      Int      @default(72)
+  assessedAt              DateTime @default(now())
+  notes                   String?
+  createdById             String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  organization Organization                      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident                          @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  checklist    BreachNotificationChecklistItem[]
+  decisions    BreachDecisionLog[]
+
+  @@index([organizationId])
+  @@map("incident_breach_assessments")
+}
+
+model BreachNotificationChecklistItem {
+  id               String    @id @default(uuid())
+  organizationId   String
+  assessmentId     String
+  itemType         String
+  title            String
+  deadlineAt       DateTime?
+  status           String    @default("PENDING")
+  complianceTaskId String?
+  completedAt      DateTime?
+  completedById    String?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assessment   IncidentBreachAssessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([assessmentId])
+  @@map("breach_notification_checklist_items")
+}
+
+model BreachDecisionLog {
+  id                 String    @id @default(uuid())
+  organizationId     String
+  assessmentId       String
+  notifyDecision     String
+  reason             String
+  counselName        String?
+  requesterId        String
+  approvalInstanceId String?
+  approvalStatus     String    @default("PENDING")
+  approverId         String?
+  approverName       String?
+  decidedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assessment   IncidentBreachAssessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([assessmentId])
+  @@map("breach_decision_logs")
 }
 

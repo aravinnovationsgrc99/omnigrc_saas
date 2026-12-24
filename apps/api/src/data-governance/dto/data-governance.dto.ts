@@ -294,3 +294,72 @@ export class CompleteRetentionReviewDto {
   @MaxLength(1000)
   notes?: string;
 }
+
+export class UpsertBreachAssessmentDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  affectedAssetIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  affectedElementIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  affectedSubjectRefs?: string[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  boardDetailedHours?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string;
+}
+
+export class ImportAffectedSubjectsDto {
+  @IsString()
+  @MinLength(1)
+  csv!: string;
+}
+
+export class UpdateBreachChecklistItemDto {
+  @IsEnum(['PENDING', 'IN_PROGRESS', 'COMPLETED', 'NOT_REQUIRED'])
+  status!: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'NOT_REQUIRED';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class CreateBreachDecisionDto {
+  @IsEnum([
+    'NOTIFY_BOARD_AND_PRINCIPALS',
+    'NOTIFY_BOARD_ONLY',
+    'NOTIFY_PRINCIPALS_ONLY',
+    'DO_NOT_NOTIFY',
+  ])
+  notifyDecision!:
+    | 'NOTIFY_BOARD_AND_PRINCIPALS'
+    | 'NOTIFY_BOARD_ONLY'
+    | 'NOTIFY_PRINCIPALS_ONLY'
+    | 'DO_NOT_NOTIFY';
+
+  @IsString()
+  @MinLength(5)
+  @MaxLength(2000)
+  reason!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  counselName?: string;
+}

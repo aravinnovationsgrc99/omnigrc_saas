@@ -638,6 +638,29 @@ export class ApprovalEngineService {
               }
             }
           }
+        } else if (resourceType === 'BREACH_DECISION') {
+          const decisionLog = await this.prisma.breachDecisionLog.findFirst({
+            where: { id: resourceId, organizationId },
+          });
+          if (decisionLog) {
+            const approverUser = actorId
+              ? await this.prisma.user.findFirst({ where: { id: actorId }, select: { name: true, email: true } })
+              : null;
+            await this.prisma.breachDecisionLog.update({
+              where: { id: decisionLog.id },
+              data: {
+                approvalStatus:
+                  action === DecisionAction.APPROVE
+                    ? 'APPROVED'
+                    : action === DecisionAction.REJECT
+                      ? 'REJECTED'
+                      : 'PENDING',
+                approverId: actorId || null,
+                approverName: approverUser?.name || approverUser?.email || null,
+                decidedAt: new Date(),
+              },
+            });
+          }
         }
       } catch {
         // Non-fatal callback execution
@@ -680,6 +703,9 @@ export class ApprovalEngineService {
         break;
       case 'RETENTION_REVIEW':
         exists = !!(await this.prisma.retentionReview.findFirst({ where: { id: resourceId, organizationId } }));
+        break;
+      case 'BREACH_DECISION':
+        exists = !!(await this.prisma.breachDecisionLog.findFirst({ where: { id: resourceId, organizationId } }));
         break;
       default:
         exists = true;

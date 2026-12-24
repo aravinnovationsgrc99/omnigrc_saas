@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -14,6 +15,7 @@ import {
   IncidentSeverity,
   IncidentStatus,
   ObligationCadence,
+  RiskStatus,
   Role,
   TaskStatus,
 } from '@omnigrc/shared';
@@ -23,6 +25,11 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { EvidenceService } from '../evidence/evidence.service';
 import { IncidentsService } from '../incidents/incidents.service';
 import { ComplianceTasksService } from '../compliance-tasks/compliance-tasks.service';
+import { RisksService } from '../risks/risks.service';
+import {
+  SchedulerLockService,
+  SCHEDULER_LOCKS,
+} from '../notifications/cron/scheduler-lock.service';
 import { ConsentService } from './consent.service';
 import { ConsentStandaloneService } from './consent-standalone.service';
 import { ResourceAuthContext } from '../auth/resource-authorization.service';
@@ -35,9 +42,11 @@ import {
 import {
   CreateDsrRequestDto,
   DsrStatusDto,
+  DsrSystemActionStatusDto,
   ReportViolationIncidentDto,
   UpdateConsentOrgSettingsDto,
   UpdateDsrRequestDto,
+  UpdateDsrSystemActionDto,
 } from './dto/consent.dto';
 
 function escapeCsvCell(raw: unknown): string {
@@ -199,6 +208,8 @@ export class ConsentGovernanceService {
     @Optional() private readonly incidentsService?: IncidentsService,
     @Optional() private readonly consentService?: ConsentService,
     @Optional() private readonly standaloneService?: ConsentStandaloneService,
+    @Optional() private readonly risksService?: RisksService,
+    @Optional() private readonly schedulerLock?: SchedulerLockService,
   ) {}
 
   private runWithOrgContext<T>(
@@ -1178,8 +1189,106 @@ export class ConsentGovernanceService {
 
     return this.consentPrisma.consentDsrRequest.findMany({
       where,
+      include: {
+        systemActions: {
+          orderBy: [{ createdAt: 'asc' }],
+        },
+      },
       orderBy: [{ createdAt: 'desc' }],
       take: 200,
+    });
+  }
+
+  private async resolveFanOutSystemsForDsr(
+    organizationId: string,
+    subjectRef: string,
+    defaultAssignee: string,
+  ): Promise<
+    Array<{
+      assetId: string | null;
+      systemName: string;
+      purposeCodes: string[];
+      assignee: string;
+    }>
+  > {
+    // 1. Discover subject's purpose codes from Consent state (if known)
+    const subject = await this.consentPrisma.subject.findFirst({
+      where: { organizationId, externalRef: subjectRef },
+      select: { id: true },
+    });
+
+    let subjectPurposeCodes: string[] = [];
+    if (subject) {
+      const states = await this.consentPrisma.consentState.findMany({
+        where: { organizationId, subjectId: subject.id },
+        include: { purpose: { select: { code: true } } },
+      });
+      const grants = states.filter((s) => s.status === 'GRANT').map((s) => s.purpose.code);
+      subjectPurposeCodes = grants.length > 0 ? grants : states.map((s) => s.purpose.code);
+      subjectPurposeCodes = Array.from(new Set(subjectPurposeCodes));
+    }
+
+    // 2. Match systems from Data Inventory (DataElement -> Asset)
+    return TenantContext.run({ organizationId }, async () => {
+      const elements = await this.mainPrisma.dataElement.findMany({
+        where: { organizationId, deletedAt: null, assetId: { not: null } },
+        include: {
+          asset: { select: { id: true, name: true, owner: true } },
+          owner: { select: { id: true, name: true, email: true } },
+        },
+      });
+
+      const byAsset = new Map<
+        string,
+        { assetId: string; systemName: string; purposeCodes: Set<string>; assignee: string }
+      >();
+
+      const matchedElements =
+        subjectPurposeCodes.length > 0
+          ? elements.filter((el) =>
+              (el.purposeCodes || []).some((pc) => subjectPurposeCodes.includes(pc)),
+            )
+          : [];
+
+      const sourceElements = matchedElements.length > 0 ? matchedElements : elements;
+
+      for (const el of sourceElements) {
+        if (!el.asset) continue;
+        const entry = byAsset.get(el.asset.id) || {
+          assetId: el.asset.id,
+          systemName: el.asset.name,
+          purposeCodes: new Set<string>(),
+          assignee: el.owner?.name || el.owner?.email || el.asset.owner || defaultAssignee,
+        };
+        for (const pc of el.purposeCodes || []) {
+          if (subjectPurposeCodes.length === 0 || subjectPurposeCodes.includes(pc)) {
+            entry.purposeCodes.add(pc);
+          }
+        }
+        byAsset.set(el.asset.id, entry);
+      }
+
+      if (byAsset.size > 0) {
+        return Array.from(byAsset.values()).map((x) => ({
+          assetId: x.assetId,
+          systemName: x.systemName,
+          purposeCodes: Array.from(x.purposeCodes),
+          assignee: x.assignee,
+        }));
+      }
+
+      // Fallback when Data Inventory has no asset-linked elements yet
+      const assets = await this.mainPrisma.asset.findMany({
+        where: { organizationId, deletedAt: null },
+        select: { id: true, name: true, owner: true },
+        take: 50,
+      });
+      return assets.map((a) => ({
+        assetId: a.id,
+        systemName: a.name,
+        purposeCodes: subjectPurposeCodes,
+        assignee: a.owner || defaultAssignee,
+      }));
     });
   }
 
@@ -1244,6 +1353,40 @@ export class ConsentGovernanceService {
       },
     });
 
+    // I1 DSR Fan-Out for ACCESS, CORRECTION, ERASURE, WITHDRAWAL
+    let systemActions: any[] = [];
+    if (['ACCESS', 'CORRECTION', 'ERASURE', 'WITHDRAWAL'].includes(dto.type)) {
+      const manualIntegration = await this.consentPrisma.consentIntegration.findFirst({
+        where: { organizationId, type: 'MANUAL', status: 'ACTIVE' },
+        select: { slaHours: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      const slaHours = dto.slaHours || manualIntegration?.slaHours || 24;
+      const slaDueAt = new Date(Date.now() + slaHours * 3600_000);
+      const fanOutTargets = await this.resolveFanOutSystemsForDsr(
+        organizationId,
+        resolvedRef,
+        dto.assignee?.trim() || authCtx.userId,
+      );
+
+      for (const target of fanOutTargets) {
+        const act = await this.consentPrisma.consentDsrSystemAction.create({
+          data: {
+            organizationId,
+            dsrId: created.id,
+            assetId: target.assetId,
+            systemName: target.systemName,
+            purposeCodes: target.purposeCodes,
+            assignee: target.assignee,
+            slaHours,
+            slaDueAt,
+            status: 'PENDING',
+          },
+        });
+        systemActions.push(act);
+      }
+    }
+
     await this.runWithOrgContext(organizationId, actorId, () =>
       this.auditLogsService.log({
         organizationId,
@@ -1256,11 +1399,12 @@ export class ConsentGovernanceService {
           status: created.status,
           dueAt: created.dueAt.toISOString(),
           complianceTaskId: task.id,
+          fanOutActionCount: systemActions.length,
         },
       }),
     );
 
-    return created;
+    return { ...created, systemActions };
   }
 
   async updateDsrRequest(
@@ -1274,6 +1418,21 @@ export class ConsentGovernanceService {
     });
     if (!existing) {
       throw new NotFoundException(`DSR request "${id}" not found.`);
+    }
+
+    if (dto.status === DsrStatusDto.RESPONDED) {
+      const openActionsCount = await this.consentPrisma.consentDsrSystemAction.count({
+        where: {
+          organizationId,
+          dsrId: id,
+          status: { notIn: ['APPLIED', 'NOT_APPLICABLE', 'CLOSED'] },
+        },
+      });
+      if (openActionsCount > 0) {
+        throw new BadRequestException(
+          `Cannot move DSR request to RESPONDED while ${openActionsCount} system fan-out action(s) remain open. Close every system action first.`,
+        );
+      }
     }
 
     const isClosing =
@@ -1441,6 +1600,379 @@ export class ConsentGovernanceService {
       data: { responseExportId: exp.export.id },
     });
     return { dsrId: dsr.id, ...exp };
+  }
+
+  // ==========================================
+  // E2. I1 DSR FAN-OUT ACTIONS, SLA & TIMELINE EXPORT
+  // ==========================================
+
+  async listDsrActions(organizationId: string, dsrId: string) {
+    const dsr = await this.consentPrisma.consentDsrRequest.findFirst({
+      where: { id: dsrId, organizationId },
+      select: { id: true, type: true, status: true, subjectRef: true },
+    });
+    if (!dsr) {
+      throw new NotFoundException(`DSR request "${dsrId}" not found.`);
+    }
+    const actions = await this.consentPrisma.consentDsrSystemAction.findMany({
+      where: { organizationId, dsrId },
+      orderBy: [{ createdAt: 'asc' }],
+    });
+    return { dsr, actions };
+  }
+
+  async updateDsrAction(
+    organizationId: string,
+    actorId: string,
+    dsrId: string,
+    actionId: string,
+    dto: UpdateDsrSystemActionDto,
+  ) {
+    const action = await this.consentPrisma.consentDsrSystemAction.findFirst({
+      where: { id: actionId, dsrId, organizationId },
+    });
+    if (!action) {
+      throw new NotFoundException(`DSR system action "${actionId}" not found.`);
+    }
+
+    const nextStatus = dto.status || action.status;
+    const isClosing = ['APPLIED', 'NOT_APPLICABLE', 'CLOSED'].includes(nextStatus);
+    const ackNote =
+      dto.acknowledgementNote !== undefined
+        ? dto.acknowledgementNote.trim()
+        : action.acknowledgementNote || '';
+
+    if (isClosing && !ackNote) {
+      throw new BadRequestException(
+        'An acknowledgementNote is required when closing a DSR system action.',
+      );
+    }
+
+    let verifiedEvidenceId = action.evidenceId;
+    if (dto.evidenceId) {
+      const ev = await TenantContext.run({ organizationId }, () =>
+        this.mainPrisma.evidence.findFirst({
+          where: { id: dto.evidenceId, organizationId, deletedAt: null },
+          select: { id: true, status: true, scanStatus: true },
+        }),
+      );
+      if (!ev) {
+        throw new NotFoundException(`Evidence "${dto.evidenceId}" not found.`);
+      }
+      if (ev.status !== 'ACTIVE' || ev.scanStatus !== 'CLEAN') {
+        throw new BadRequestException(
+          `Evidence must be ACTIVE and CLEAN before attaching to a DSR action (status=${ev.status}, scanStatus=${ev.scanStatus}).`,
+        );
+      }
+      verifiedEvidenceId = ev.id;
+    }
+
+    const updated = await this.consentPrisma.consentDsrSystemAction.update({
+      where: { id: action.id },
+      data: {
+        status: nextStatus,
+        ...(dto.assignee !== undefined ? { assignee: dto.assignee.trim() || null } : {}),
+        ...(dto.acknowledgementNote !== undefined ? { acknowledgementNote: ackNote || null } : {}),
+        evidenceId: verifiedEvidenceId,
+        ...(isClosing ? { acknowledgedAt: new Date(), acknowledgedById: actorId } : {}),
+      },
+    });
+
+    if (isClosing && action.slaTaskId) {
+      try {
+        const authCtx = await this.resolveAuthContext(organizationId, actorId);
+        await this.runWithOrgContext(organizationId, authCtx.userId, () =>
+          this.complianceTasksService.update(authCtx, action.slaTaskId!, {
+            status: TaskStatus.COMPLETE,
+          }),
+        );
+      } catch (err: any) {
+        this.logger.warn(`Failed completing DSR action SLA task: ${err?.message}`);
+      }
+    }
+
+    await this.runWithOrgContext(organizationId, actorId, () =>
+      this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'CONSENT_DSR_SYSTEM_ACTION_UPDATED',
+        entityType: 'CONSENT_DSR_SYSTEM_ACTION',
+        entityId: updated.id,
+        metadata: {
+          dsrId,
+          assetId: updated.assetId,
+          status: updated.status,
+          hasEvidence: Boolean(updated.evidenceId),
+          hasNote: Boolean(updated.acknowledgementNote),
+        },
+      }),
+    );
+
+    return updated;
+  }
+
+  @Cron('*/5 * * * *')
+  async scheduledDsrActionSlaCheck(): Promise<void> {
+    if (process.env.SCHEDULER_ENABLED === 'false') {
+      return;
+    }
+    if (this.schedulerLock) {
+      await this.schedulerLock.withLock(
+        SCHEDULER_LOCKS.DSR_ACTION_SLA_EVALUATION,
+        'ConsentDsrActionSlaEvaluation',
+        async () => this.evaluateDsrActionSlaBreaches(),
+      );
+      return;
+    }
+    await this.evaluateDsrActionSlaBreaches();
+  }
+
+  async evaluateDsrActionSlaBreaches(
+    targetOrganizationId?: string,
+    nowOverride?: Date,
+  ): Promise<{ tasksCreated: number; risksCreated: number }> {
+    const now = nowOverride || new Date();
+    let tasksCreated = 0;
+    let risksCreated = 0;
+
+    const orgIds = targetOrganizationId
+      ? [targetOrganizationId]
+      : await TenantContext.run({ isSystemContext: true }, async () => {
+          const orgs = await this.mainPrisma.organization.findMany({ select: { id: true } });
+          return orgs.map((o) => o.id);
+        });
+
+    for (const orgId of orgIds) {
+      const overdue = await TenantContext.run({ organizationId: orgId }, () =>
+        this.consentPrisma.consentDsrSystemAction.findMany({
+          where: {
+            organizationId: orgId,
+            status: { notIn: ['APPLIED', 'NOT_APPLICABLE', 'CLOSED'] },
+            slaDueAt: { lte: now },
+            OR: [{ slaTaskId: null }, { slaRiskId: null }],
+          },
+          include: { dsr: { select: { id: true, type: true, subjectRef: true } } },
+          take: 100,
+        }),
+      );
+      if (overdue.length === 0) continue;
+
+      let authCtx: ResourceAuthContext;
+      let ownerName = 'Privacy Lead';
+      try {
+        authCtx = await this.resolveAuthContext(orgId);
+        const ownerUser = await TenantContext.run({ organizationId: orgId }, () =>
+          this.mainPrisma.user.findFirst({
+            where: { id: authCtx.userId },
+            select: { name: true, email: true },
+          }),
+        );
+        ownerName = ownerUser?.name || ownerUser?.email || 'Privacy Lead';
+      } catch {
+        continue;
+      }
+
+      for (const act of overdue) {
+        await this.runWithOrgContext(orgId, authCtx.userId, async () => {
+          const slaHours = act.slaHours || 24;
+          const twoXSlaAt = new Date(
+            new Date(act.createdAt).getTime() + 2 * slaHours * 3600_000,
+          );
+
+          // 1x SLA -> ComplianceTask
+          if (!act.slaTaskId) {
+            const task = await this.complianceTasksService.create(authCtx, {
+              title: `Overdue DSR [${act.dsr.type}] action: ${act.systemName}`,
+              description: `DSR system action ${act.id} for "${act.dsr.subjectRef}" on ${act.systemName} missed its ${slaHours}h SLA.`,
+              owner: act.assignee || ownerName,
+              dueDate: new Date(now.getTime() + 86_400_000).toISOString(),
+              status: TaskStatus.NOT_STARTED,
+              cadence: ObligationCadence.ONE_OFF,
+              category: 'CONSENT_DSR_SYSTEM_SLA',
+              obligationReference: `consent-dsr-action-sla:${act.id}`,
+            });
+            await this.consentPrisma.consentDsrSystemAction.update({
+              where: { id: act.id },
+              data: { slaTaskId: task.id },
+            });
+            await this.auditLogsService.log({
+              organizationId: orgId,
+              actorId: authCtx.userId,
+              action: 'CONSENT_DSR_ACTION_SLA_BREACH',
+              entityType: 'CONSENT_DSR_SYSTEM_ACTION',
+              entityId: act.id,
+              metadata: { dsrId: act.dsrId, slaHours, taskId: task.id },
+            });
+            tasksCreated++;
+          }
+
+          // 2x SLA -> Risk
+          if (!act.slaRiskId && now >= twoXSlaAt && this.risksService) {
+            const risk = await this.risksService.create(authCtx, {
+              title: `DSR action overdue >2x SLA: ${act.systemName} (${act.dsr.type})`,
+              description: `System action ${act.id} on ${act.systemName} for subject "${act.dsr.subjectRef}" remains open past ${2 * slaHours}h (2x SLA).`,
+              category: 'Privacy & DSR Compliance',
+              likelihood: 4,
+              impact: 4,
+              owner: act.assignee || ownerName,
+              status: RiskStatus.OPEN,
+              treatmentPlan: `Complete DSR fan-out action ${act.id} and record acknowledgement.`,
+            });
+            await this.consentPrisma.consentDsrSystemAction.update({
+              where: { id: act.id },
+              data: { slaRiskId: risk.id },
+            });
+            await this.auditLogsService.log({
+              organizationId: orgId,
+              actorId: authCtx.userId,
+              action: 'CONSENT_DSR_ACTION_2X_SLA_RISK',
+              entityType: 'Risk',
+              entityId: risk.id,
+              metadata: { dsrId: act.dsrId, actionId: act.id, slaHours },
+            });
+            risksCreated++;
+          }
+        });
+      }
+    }
+
+    return { tasksCreated, risksCreated };
+  }
+
+  async exportDsrTimeline(
+    organizationId: string,
+    actorId: string,
+    dsrId: string,
+    format: 'csv' | 'pdf' = 'pdf',
+  ): Promise<{ filename: string; contentType: string; data: Buffer | string }> {
+    const dsr = await this.consentPrisma.consentDsrRequest.findFirst({
+      where: { id: dsrId, organizationId },
+      include: { systemActions: { orderBy: [{ createdAt: 'asc' }] } },
+    });
+    if (!dsr) {
+      throw new NotFoundException(`DSR request "${dsrId}" not found.`);
+    }
+
+    const events =
+      dsr.linkedEventIds && dsr.linkedEventIds.length > 0
+        ? await this.consentPrisma.consentEvent.findMany({
+            where: { organizationId, id: { in: dsr.linkedEventIds } },
+            include: { purpose: { select: { code: true } } },
+            orderBy: { occurredAt: 'asc' },
+          })
+        : [];
+
+    const timeline: Array<{
+      timestamp: string;
+      event: string;
+      actorOrSystem: string;
+      status: string;
+      detail: string;
+    }> = [];
+
+    timeline.push({
+      timestamp: dsr.createdAt.toISOString(),
+      event: 'DSR_CREATED',
+      actorOrSystem: dsr.createdById || 'SUBJECT_OR_STAFF',
+      status: 'RECEIVED',
+      detail: `Type=${dsr.type}; DueAt=${dsr.dueAt.toISOString()}; SubjectRef=${dsr.subjectRef}`,
+    });
+
+    if (dsr.verifiedAt) {
+      timeline.push({
+        timestamp: dsr.verifiedAt.toISOString(),
+        event: 'IDENTITY_VERIFIED',
+        actorOrSystem: dsr.verifiedByUserId || 'STAFF',
+        status: dsr.verificationMethod || 'VERIFIED',
+        detail: `Method=${dsr.verificationMethod || 'VERIFIED'}`,
+      });
+    }
+
+    for (const act of dsr.systemActions) {
+      timeline.push({
+        timestamp: act.createdAt.toISOString(),
+        event: 'SYSTEM_ACTION_CREATED',
+        actorOrSystem: act.systemName,
+        status: 'PENDING',
+        detail: `Assignee=${act.assignee || 'Unassigned'}; SLA=${act.slaHours}h; SlaDueAt=${act.slaDueAt.toISOString()}`,
+      });
+      if (act.acknowledgedAt) {
+        timeline.push({
+          timestamp: act.acknowledgedAt.toISOString(),
+          event: 'SYSTEM_ACTION_CLOSED',
+          actorOrSystem: act.systemName,
+          status: act.status,
+          detail: `Note=${act.acknowledgementNote || ''}${act.evidenceId ? `; EvidenceId=${act.evidenceId}` : ''}`,
+        });
+      }
+    }
+
+    for (const ev of events) {
+      timeline.push({
+        timestamp: ev.recordedAt.toISOString(),
+        event: 'CONSENT_LEDGER_EVENT',
+        actorOrSystem: ev.purpose?.code || ev.purposeId,
+        status: ev.action,
+        detail: `EventId=${ev.id}; OccurredAt=${ev.occurredAt.toISOString()}; Seq=${ev.seq}`,
+      });
+    }
+
+    if (dsr.closedAt) {
+      timeline.push({
+        timestamp: dsr.closedAt.toISOString(),
+        event: 'DSR_CLOSED',
+        actorOrSystem: dsr.assignee || 'STAFF',
+        status: dsr.status,
+        detail: dsr.resolutionNote || '',
+      });
+    }
+
+    timeline.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+    await this.runWithOrgContext(organizationId, actorId, () =>
+      this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'CONSENT_DSR_TIMELINE_EXPORTED',
+        entityType: 'CONSENT_DSR',
+        entityId: dsr.id,
+        metadata: { format, entryCount: timeline.length },
+      }),
+    );
+
+    if (format === 'csv') {
+      const headers = ['timestamp', 'event', 'actorOrSystem', 'status', 'detail'];
+      const rows = [
+        headers.join(','),
+        ...timeline.map((t) =>
+          [t.timestamp, t.event, t.actorOrSystem, t.status, t.detail]
+            .map(escapeCsvCell)
+            .join(','),
+        ),
+      ];
+      return {
+        filename: `dsr-timeline-${dsr.id.slice(0, 8)}.csv`,
+        contentType: 'text/csv; charset=utf-8',
+        data: rows.join('\n'),
+      };
+    }
+
+    const lines = [
+      `DSR ID: ${dsr.id}`,
+      `Type: ${dsr.type} | Status: ${dsr.status} | Subject Ref: ${dsr.subjectRef}`,
+      `Created: ${dsr.createdAt.toISOString()} | Due: ${dsr.dueAt.toISOString()}`,
+      `System Fan-Out Actions: ${dsr.systemActions.length}`,
+      '',
+      'Timestamped Event Timeline:',
+      ...timeline.map(
+        (t) => `${t.timestamp} | ${t.event} | ${t.actorOrSystem} [${t.status}] ${t.detail}`,
+      ),
+    ];
+    return {
+      filename: `dsr-timeline-${dsr.id.slice(0, 8)}.pdf`,
+      contentType: 'application/pdf',
+      data: buildSimplePdf(`OMNiGRC DSR Timeline Report - ${dsr.type}`, lines),
+    };
   }
 
   // ==========================================

@@ -19,6 +19,7 @@ import {
 } from '../notifications/cron/scheduler-lock.service';
 import { ConsentPrismaService } from '../consent/consent-prisma.service';
 import { detectExternalRefPii } from '../consent/consent-crypto.util';
+import { buildSimplePdf } from '../consent/consent-pdf.util';
 import { TenantContext } from '../tenant/tenant.context';
 import { ResourceAuthContext } from '../auth/resource-authorization.service';
 import {
@@ -2357,6 +2358,497 @@ export class DataGovernanceService {
       packCode: cleanCode,
       schedulesCreated,
       elementsCreated,
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // I2: WHERE IS THE DATA (PER-SUBJECT INVENTORY MAP)
+  // ------------------------------------------------------------------
+
+  async getSubjectDataMap(organizationId: string, subjectRef: string) {
+    const cleanRef = String(subjectRef || '').trim();
+    if (!cleanRef) {
+      throw new BadRequestException('subjectRef is required.');
+    }
+
+    const consentLicensed = await this.isConsentLicensed(organizationId);
+    let subjectRecord: any = null;
+    let consentPurposes: Array<{
+      purposeCode: string;
+      purposeName: string;
+      legalBasis: string;
+      consentStatus: string;
+      noticeVersion: number;
+      channel: string;
+      updatedAt: string;
+    }> = [];
+
+    if (consentLicensed && this.consentPrisma) {
+      subjectRecord = await TenantContext.run({ organizationId }, () =>
+        this.consentPrisma!.subject.findFirst({
+          where: { organizationId, externalRef: cleanRef },
+          select: { id: true, externalRef: true, isMinor: true, erasedAt: true },
+        }),
+      );
+
+      if (subjectRecord) {
+        const states = await TenantContext.run({ organizationId }, () =>
+          this.consentPrisma!.consentState.findMany({
+            where: { organizationId, subjectId: subjectRecord.id },
+            include: { purpose: { select: { code: true, name: true, legalBasis: true } } },
+            orderBy: { updatedAt: 'desc' },
+          }),
+        );
+        consentPurposes = states.map((s) => ({
+          purposeCode: s.purpose.code,
+          purposeName: s.purpose.name,
+          legalBasis: s.purpose.legalBasis,
+          consentStatus: s.status,
+          noticeVersion: s.noticeVersion,
+          channel: s.channel,
+          updatedAt: s.updatedAt.toISOString(),
+        }));
+      }
+    }
+
+    const activeOrWithdrawnCodes = Array.from(
+      new Set(
+        consentPurposes
+          .filter((p) => ['GRANT', 'WITHDRAW', 'DENY', 'EXPIRE'].includes(p.consentStatus))
+          .map((p) => p.purposeCode),
+      ),
+    );
+
+    const allElements = await this.prisma.dataElement.findMany({
+      where: { organizationId, deletedAt: null },
+      include: {
+        asset: { select: { id: true, name: true, criticality: true, environment: true } },
+        retentionSchedule: true,
+        retentionReviews: { orderBy: { dueAt: 'desc' }, take: 3 },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    const matchingElements =
+      activeOrWithdrawnCodes.length > 0
+        ? allElements.filter((el) =>
+            (el.purposeCodes || []).some((pc) => activeOrWithdrawnCodes.includes(pc)),
+          )
+        : allElements;
+
+    const vendors = await this.prisma.vendor.findMany({
+      where: { organizationId, deletedAt: null },
+      select: { id: true, name: true, category: true, criticality: true },
+    });
+    const vendorMap = new Map(vendors.map((v) => [v.id, v]));
+
+    const systemMap = new Map<
+      string,
+      { assetId: string; assetName: string; criticality: string; environment: string; elementsCount: number }
+    >();
+    const processorMap = new Map<
+      string,
+      { id: string; name: string; category: string | null; criticality: string }
+    >();
+
+    const mappedElements = matchingElements.map((el) => {
+      if (el.asset) {
+        const cur = systemMap.get(el.asset.id) || {
+          assetId: el.asset.id,
+          assetName: el.asset.name,
+          criticality: el.asset.criticality,
+          environment: el.asset.environment,
+          elementsCount: 0,
+        };
+        cur.elementsCount++;
+        systemMap.set(el.asset.id, cur);
+      }
+
+      const procs = (el.processorVendorIds || [])
+        .map((vid) => vendorMap.get(vid))
+        .filter((v): v is NonNullable<typeof v> => Boolean(v));
+      for (const p of procs) {
+        processorMap.set(p.id, p);
+      }
+
+      const openReview = (el.retentionReviews || []).find((r) =>
+        ['PENDING', 'IN_REVIEW', 'OVERDUE'].includes(r.status),
+      );
+      const lastCompleted = (el.retentionReviews || []).find((r) => r.status === 'COMPLETED');
+      let nextReviewAt: string | null = null;
+      if (openReview) {
+        nextReviewAt = openReview.dueAt.toISOString();
+      } else if (el.retentionSchedule) {
+        const baseline =
+          lastCompleted?.completedAt || el.retentionReferenceDate || el.createdAt;
+        nextReviewAt = new Date(
+          baseline.getTime() + el.retentionSchedule.periodDays * 86_400_000,
+        ).toISOString();
+      }
+
+      return {
+        id: el.id,
+        name: el.name,
+        category: el.category,
+        sensitivity: el.sensitivity,
+        purposeCodes: el.purposeCodes,
+        crossBorder: el.crossBorder,
+        asset: el.asset,
+        processors: procs,
+        retentionSchedule: el.retentionSchedule
+          ? {
+              name: el.retentionSchedule.name,
+              periodDays: el.retentionSchedule.periodDays,
+              action: el.retentionSchedule.action,
+              trigger: el.retentionSchedule.trigger,
+            }
+          : null,
+        nextReviewAt,
+        nextReviewStatus: openReview?.status || null,
+      };
+    });
+
+    return {
+      subjectRef: cleanRef,
+      consentLicensed,
+      subjectExists: Boolean(subjectRecord),
+      isMinor: Boolean(subjectRecord?.isMinor),
+      erasedAt: subjectRecord?.erasedAt ? subjectRecord.erasedAt.toISOString() : null,
+      inventoryBased: true,
+      automatedScan: false,
+      disclaimer:
+        'Inventory-based view (not scanned): Systems, processors, and retention review dates shown here are derived from the declared Data Inventory and Consent ledger, not automated scanning of production datastores.',
+      purposes: consentPurposes,
+      matchedToSubjectPurposes: activeOrWithdrawnCodes.length > 0,
+      systems: Array.from(systemMap.values()),
+      processors: Array.from(processorMap.values()),
+      elements: mappedElements,
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // I4: DPIA INPUT PACK EXPORT (NO LEGAL CONCLUSIONS)
+  // ------------------------------------------------------------------
+
+  async generateDpiaInputPack(
+    authCtx: ResourceAuthContext,
+    opts: { purposeCode?: string; assetId?: string; format?: 'json' | 'csv' | 'pdf' },
+  ): Promise<{
+    pack?: any;
+    filename?: string;
+    contentType?: string;
+    data?: Buffer | string;
+  }> {
+    const cleanPurpose = opts.purposeCode?.trim().toUpperCase() || undefined;
+    const cleanAssetId = opts.assetId?.trim() || undefined;
+
+    const where: any = {
+      organizationId: authCtx.organizationId,
+      deletedAt: null,
+    };
+    if (cleanPurpose) {
+      where.purposeCodes = { has: cleanPurpose };
+    }
+    if (cleanAssetId) {
+      where.assetId = cleanAssetId;
+    }
+
+    const elements = await this.prisma.dataElement.findMany({
+      where,
+      include: {
+        asset: {
+          include: {
+            risks: {
+              where: { deletedAt: null },
+              select: { id: true, title: true, score: true, status: true },
+            },
+          },
+        },
+        retentionSchedule: true,
+        retentionReviews: { orderBy: { dueAt: 'desc' }, take: 3 },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    const allRiskIds = Array.from(
+      new Set(
+        elements.flatMap((e) => (e.asset?.risks || []).map((r) => r.id)),
+      ),
+    );
+    const riskControlLinks =
+      allRiskIds.length > 0
+        ? await this.prisma.riskControl.findMany({
+            where: { organizationId: authCtx.organizationId, riskId: { in: allRiskIds } },
+            include: { control: { select: { id: true, name: true, category: true } } },
+          })
+        : [];
+    const controlsByRiskId = new Map<string, Array<{ id: string; name: string; category: string | null }>>();
+    for (const link of riskControlLinks) {
+      const arr = controlsByRiskId.get(link.riskId) || [];
+      if (link.control) arr.push(link.control);
+      controlsByRiskId.set(link.riskId, arr);
+    }
+
+    const enriched = await this.enrichElements(authCtx.organizationId, elements);
+
+    const risksMap = new Map<string, any>();
+    const controlsMap = new Map<string, any>();
+    const vendorsMap = new Map<string, any>();
+    const consentStatsByPurpose = new Map<string, any>();
+
+    for (let i = 0; i < elements.length; i++) {
+      const rawEl = elements[i];
+      const enEl = enriched[i];
+      for (const p of enEl.consentSummary?.purposes || []) {
+        consentStatsByPurpose.set(p.code, p);
+      }
+      for (const v of enEl.processorVendors || []) {
+        vendorsMap.set(v.id, v);
+      }
+      if (rawEl.asset) {
+        for (const r of rawEl.asset.risks || []) {
+          risksMap.set(r.id, {
+            id: r.id,
+            title: r.title,
+            score: r.score,
+            status: r.status,
+            assetName: rawEl.asset.name,
+          });
+          for (const ctrl of controlsByRiskId.get(r.id) || []) {
+            controlsMap.set(ctrl.id, ctrl);
+          }
+        }
+      }
+    }
+
+    const pack = {
+      generatedAt: new Date().toISOString(),
+      filter: { purposeCode: cleanPurpose || null, assetId: cleanAssetId || null },
+      notice:
+        'DPIA input pack containing factual inventory elements, bound purposes, retention schedules, processor vendors, cross-border indicators, linked risks, controls, and consent counts. Contains no legal conclusions.',
+      elements: enriched.map((e: any) => ({
+        id: e.id,
+        name: e.name,
+        category: e.category,
+        sensitivity: e.sensitivity,
+        assetName: e.assetName,
+        purposeCodes: e.purposeCodes,
+        retentionScheduleName: e.retentionScheduleName,
+        nextReviewAt: e.nextReviewAt,
+        crossBorder: e.crossBorder,
+        crossBorderRegions: e.crossBorderRegions,
+        processors: (e.processorVendors || []).map((v: any) => v.name),
+      })),
+      processors: Array.from(vendorsMap.values()),
+      linkedRisks: Array.from(risksMap.values()),
+      linkedControls: Array.from(controlsMap.values()),
+      consentStats: Array.from(consentStatsByPurpose.values()),
+    };
+
+    await this.auditLogsService.log({
+      organizationId: authCtx.organizationId,
+      actorId: authCtx.userId,
+      action: 'DPIA_INPUT_PACK_GENERATED',
+      entityType: 'DpiaInputPack',
+      entityId: cleanAssetId || cleanPurpose || authCtx.organizationId,
+      metadata: {
+        format: opts.format || 'json',
+        elementCount: pack.elements.length,
+        riskCount: pack.linkedRisks.length,
+        controlCount: pack.linkedControls.length,
+      },
+    });
+
+    if (opts.format === 'csv') {
+      const rows = [
+        [
+          'elementName',
+          'category',
+          'sensitivity',
+          'system',
+          'purposeCodes',
+          'retentionSchedule',
+          'nextReviewAt',
+          'crossBorder',
+          'processors',
+        ].join(','),
+        ...pack.elements.map((e: any) =>
+          [
+            e.name,
+            e.category,
+            e.sensitivity,
+            e.assetName || '',
+            (e.purposeCodes || []).join(';'),
+            e.retentionScheduleName || '',
+            e.nextReviewAt || '',
+            String(Boolean(e.crossBorder)),
+            (e.processors || []).join(';'),
+          ]
+            .map(escapeCsvCell)
+            .join(','),
+        ),
+        '',
+        ['linkedType', 'identifierOrTitle', 'detail'].join(','),
+        ...pack.linkedRisks.map((r: any) =>
+          ['RISK', r.title, `score=${r.score}; status=${r.status}`].map(escapeCsvCell).join(','),
+        ),
+        ...pack.linkedControls.map((c: any) =>
+          ['CONTROL', c.name, `category=${c.category || ''}`].map(escapeCsvCell).join(','),
+        ),
+        ...pack.consentStats.map((cs: any) =>
+          [
+            'CONSENT_STAT',
+            cs.code,
+            `granted=${cs.grantedCount}; denied=${cs.deniedCount}; withdrawn=${cs.withdrawnCount}; rate=${cs.grantRatePct}%`,
+          ]
+            .map(escapeCsvCell)
+            .join(','),
+        ),
+      ];
+      return {
+        filename: `dpia-input-pack-${(cleanPurpose || cleanAssetId || 'all').slice(0, 16)}.csv`,
+        contentType: 'text/csv; charset=utf-8',
+        data: rows.join('\n'),
+      };
+    }
+
+    if (opts.format === 'pdf') {
+      const lines = [
+        `Scope: Purpose=${cleanPurpose || 'ALL'} | SystemAsset=${cleanAssetId || 'ALL'}`,
+        `Note: ${pack.notice}`,
+        '',
+        `Elements (${pack.elements.length}):`,
+        ...pack.elements.map(
+          (e: any) =>
+            ` - ${e.name} [${e.category}/${e.sensitivity}] | Asset=${e.assetName || 'N/A'} | CrossBorder=${e.crossBorder} | Purposes=${(e.purposeCodes || []).join(',') || 'None'}`,
+        ),
+        '',
+        `Processors (${pack.processors.length}): ${pack.processors.map((v: any) => v.name).join(', ') || 'None'}`,
+        `Linked Risks (${pack.linkedRisks.length}): ${pack.linkedRisks.map((r: any) => `${r.title} (${r.score})`).join('; ') || 'None'}`,
+        `Linked Controls (${pack.linkedControls.length}): ${pack.linkedControls.map((c: any) => c.name).join('; ') || 'None'}`,
+        `Consent Stats: ${pack.consentStats.map((s: any) => `${s.code}: ${s.grantRatePct}% (${s.grantedCount}/${s.totalSubjectsDecided})`).join('; ') || 'N/A'}`,
+      ];
+      return {
+        filename: `dpia-input-pack-${(cleanPurpose || cleanAssetId || 'all').slice(0, 16)}.pdf`,
+        contentType: 'application/pdf',
+        data: buildSimplePdf('OMNiGRC DPIA Input Pack (Structural Metadata)', lines),
+      };
+    }
+
+    return { pack };
+  }
+
+  // ------------------------------------------------------------------
+  // I5: SDF CHECKLIST (DPO APPOINTED, DPIA DONE, INDEPENDENT AUDIT DONE)
+  // ------------------------------------------------------------------
+
+  async getSdfChecklist(organizationId: string) {
+    const [users, controls, tasks, assessments] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { organizationId },
+        select: { id: true, name: true, email: true, role: true, jobTitle: true, status: true },
+      }),
+      this.prisma.control.findMany({
+        where: { organizationId, deletedAt: null },
+        select: {
+          id: true,
+          name: true,
+          category: true,
+          mappings: { select: { status: true } },
+        },
+      }),
+      this.prisma.complianceTask.findMany({
+        where: { organizationId, deletedAt: null },
+        select: { id: true, title: true, status: true, category: true, dueDate: true, lastCompletedAt: true },
+      }),
+      this.prisma.auditAssessment.findMany({
+        where: { organizationId },
+        include: { auditPlan: { select: { id: true, title: true, status: true } } },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    const dpoUsers = users.filter((u) =>
+      /dpo|data protection officer|privacy/i.test(`${u.jobTitle || ''} ${u.name || ''}`),
+    );
+    const dpoControls = controls.filter((c) =>
+      /dpo|data protection officer|grievance/i.test(`${c.category || ''} ${c.name}`),
+    );
+    const dpoTasks = tasks.filter((t) =>
+      /dpo|data protection officer|appoint/i.test(`${t.category || ''} ${t.title}`),
+    );
+
+    const dpiaControls = controls.filter((c) =>
+      /dpia|impact assessment|privacy risk/i.test(`${c.category || ''} ${c.name}`),
+    );
+    const dpiaTasks = tasks.filter((t) =>
+      /dpia|impact assessment|data retention/i.test(`${t.category || ''} ${t.title}`),
+    );
+
+    const auditControls = controls.filter((c) =>
+      /independent.*audit|data audit|dpdp.*audit|audit readiness/i.test(`${c.category || ''} ${c.name}`),
+    );
+    const auditTasks = tasks.filter((t) =>
+      /independent.*audit|data audit|audit/i.test(`${t.category || ''} ${t.title}`),
+    );
+    const completedAssessments = assessments.filter((a) => a.status === 'COMPLETED');
+
+    const hasApprovedMapping = (ctrl: (typeof controls)[number]) =>
+      (ctrl.mappings || []).some((m) => m.status === 'APPROVED' || m.status === 'OVERRIDDEN');
+
+    const dpoComplete =
+      dpoUsers.length > 0 &&
+      (dpoControls.some(hasApprovedMapping) ||
+        dpoTasks.some((t) => t.status === 'COMPLETE'));
+    const dpiaComplete =
+      dpiaControls.some(hasApprovedMapping) ||
+      dpiaTasks.some((t) => t.status === 'COMPLETE');
+    const auditComplete = completedAssessments.length > 0;
+
+    return {
+      disclaimer:
+        'Significant Data Fiduciary readiness indicators synthesized from existing Controls, Compliance Tasks, and Audit Assessments. Not a legal determination of SDF designation.',
+      items: [
+        {
+          key: 'DPO_APPOINTED',
+          title: 'Data Protection Officer (DPO) Appointed',
+          status: dpoComplete ? 'EVIDENCED' : dpoUsers.length > 0 ? 'IN_PROGRESS' : 'NOT_STARTED',
+          summary: `${dpoUsers.length} privacy/DPO user(s), ${dpoControls.length} control(s), ${dpoTasks.length} task(s)`,
+          users: dpoUsers.map((u) => ({ id: u.id, name: u.name, jobTitle: u.jobTitle, email: u.email })),
+          controls: dpoControls,
+          tasks: dpoTasks,
+        },
+        {
+          key: 'DPIA_DONE',
+          title: 'Data Protection Impact Assessment (DPIA) Completed',
+          status: dpiaComplete
+            ? 'EVIDENCED'
+            : dpiaControls.length + dpiaTasks.length > 0
+              ? 'IN_PROGRESS'
+              : 'NOT_STARTED',
+          summary: `${dpiaControls.length} control(s), ${dpiaTasks.length} task(s)`,
+          controls: dpiaControls,
+          tasks: dpiaTasks,
+        },
+        {
+          key: 'INDEPENDENT_AUDIT_DONE',
+          title: 'Periodic Independent Data Audit Completed',
+          status: auditComplete
+            ? 'EVIDENCED'
+            : assessments.length + auditControls.length > 0
+              ? 'IN_PROGRESS'
+              : 'NOT_STARTED',
+          summary: `${completedAssessments.length} completed audit assessment(s) / ${assessments.length} total, ${auditControls.length} control(s), ${auditTasks.length} task(s)`,
+          audits: assessments.slice(0, 10).map((a) => ({
+            id: a.id,
+            title: a.auditPlan?.title || a.id,
+            status: a.status,
+            score: a.score,
+          })),
+          controls: auditControls,
+          tasks: auditTasks,
+        },
+      ],
     };
   }
 }

@@ -232,6 +232,13 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [dsrCloseStatus, setDsrCloseStatus] = useState<'RECEIVED' | 'VERIFYING' | 'IN_PROGRESS' | 'RESPONDED' | 'CLOSED' | 'COMPLETED' | 'REJECTED'>('CLOSED');
   const [dsrVerifyMethod, setDsrVerifyMethod] = useState<'' | 'CLIENT_VERIFIED' | 'STAFF_VERIFIED'>('');
   const [dsrCloseNote, setDsrCloseNote] = useState('');
+  const [dsrFanoutTarget, setDsrFanoutTarget] = useState<any | null>(null);
+  const [dsrFanoutActions, setDsrFanoutActions] = useState<any[]>([]);
+  const [dsrFanoutLoading, setDsrFanoutLoading] = useState(false);
+  const [dsrActionAckTarget, setDsrActionAckTarget] = useState<any | null>(null);
+  const [dsrActionAckNote, setDsrActionAckNote] = useState('');
+  const [dsrActionAckStatus, setDsrActionAckStatus] = useState<'APPLIED' | 'NOT_APPLICABLE' | 'CLOSED'>('APPLIED');
+  const [dsrActionEvidenceId, setDsrActionEvidenceId] = useState('');
 
   const [templatePacks, setTemplatePacks] = useState<any[]>([]);
   const [selectedPackCode, setSelectedPackCode] = useState<string>('healthcare');
@@ -714,6 +721,65 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
       await loadAll(subjectSearch, deliveryFilter);
     } catch (err: any) {
       showToast(err?.message || 'Failed to update DSR request.', 'error');
+    }
+  };
+
+  const openDsrFanoutDrawer = async (dsr: any) => {
+    setDsrFanoutTarget(dsr);
+    setDsrFanoutLoading(true);
+    try {
+      const res = await apiRequest<{ dsr: any; actions: any[] }>(`/consent/dsr/${dsr.id}/actions`);
+      setDsrFanoutActions(res.actions || []);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to load DSR fan-out actions.', 'error');
+      setDsrFanoutActions(dsr.systemActions || []);
+    } finally {
+      setDsrFanoutLoading(false);
+    }
+  };
+
+  const handleCloseDsrSystemAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dsrFanoutTarget || !dsrActionAckTarget) return;
+    try {
+      await apiRequest(`/consent/dsr/${dsrFanoutTarget.id}/actions/${dsrActionAckTarget.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: dsrActionAckStatus,
+          acknowledgementNote: dsrActionAckNote.trim(),
+          ...(dsrActionEvidenceId.trim() ? { evidenceId: dsrActionEvidenceId.trim() } : {}),
+        }),
+      });
+      showToast(`System action "${dsrActionAckTarget.systemName}" updated to ${dsrActionAckStatus}.`, 'success');
+      setDsrActionAckTarget(null);
+      setDsrActionAckNote('');
+      setDsrActionEvidenceId('');
+      await openDsrFanoutDrawer(dsrFanoutTarget);
+      await loadAll(subjectSearch, deliveryFilter);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update system action.', 'error');
+    }
+  };
+
+  const downloadDsrTimeline = async (dsrId: string, fmt: 'csv' | 'pdf') => {
+    try {
+      const { accessToken } = getStoredTokens();
+      const res = await fetch(`${API_BASE_URL}/consent/dsr/${dsrId}/timeline?format=${fmt}`, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
+      if (!res.ok) throw new Error(`Download failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `dsr-timeline-${dsrId.slice(0, 8)}.${fmt}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded DSR timeline (${fmt.toUpperCase()}).`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Timeline export failed.', 'error');
     }
   };
 
@@ -1608,6 +1674,19 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                       <td className="py-3 px-4 text-slate-700">{s._count?.events ?? 0}</td>
                       <td className="py-3 px-4 text-right space-x-2">
                         <button
+                          type="button"
+                          data-testid={`where-is-data-btn-${s.externalRef}`}
+                          className="omni-btn-secondary text-[11px] px-2.5 py-1"
+                          onClick={() =>
+                            onNavigateToView?.('data-inventory', {
+                              initialTab: 'subject-map',
+                              subjectRef: s.externalRef,
+                            })
+                          }
+                        >
+                          Where Is Data?
+                        </button>
+                        <button
                           className="omni-btn-secondary text-[11px] px-2.5 py-1"
                           onClick={() => openSubjectDrawer(s.externalRef)}
                         >
@@ -2074,6 +2153,14 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                         <td className="py-3 px-4 text-slate-600">{d.resolutionNote || '—'}</td>
                         {canManage && (
                           <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              data-testid={`dsr-fanout-btn-${d.id}`}
+                              className="omni-btn-secondary text-[11px] px-2 py-1"
+                              onClick={() => openDsrFanoutDrawer(d)}
+                            >
+                              Fan-Out ({Array.isArray(d.systemActions) ? d.systemActions.length : 0}) &amp; Timeline
+                            </button>
                             {d.type === 'ACCESS' && (
                               <button
                                 type="button"
@@ -3367,6 +3454,194 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
               <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Save DSR Update</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* I1: DSR System Fan-Out & Timeline Drawer */}
+      {dsrFanoutTarget && (
+        <div
+          data-testid="dsr-fanout-drawer"
+          className="fixed inset-0 z-50 flex justify-end bg-black/40"
+          onClick={() => {
+            setDsrFanoutTarget(null);
+            setDsrActionAckTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-2xl bg-white h-full overflow-y-auto p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  DSR System Fan-Out · {dsrFanoutTarget.type} ({dsrFanoutTarget.subjectRef})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  One action per holding system. All actions must be closed before moving DSR to RESPONDED. SLA escalates Task at 1× and Risk at 2×.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="close-dsr-fanout-drawer"
+                onClick={() => {
+                  setDsrFanoutTarget(null);
+                  setDsrActionAckTarget(null);
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="dsr-timeline-pdf-btn"
+                  onClick={() => downloadDsrTimeline(dsrFanoutTarget.id, 'pdf')}
+                  className="omni-btn-secondary text-xs px-2.5 py-1 inline-flex items-center gap-1"
+                >
+                  <Download size={12} /> Timeline PDF
+                </button>
+                <button
+                  type="button"
+                  data-testid="dsr-timeline-csv-btn"
+                  onClick={() => downloadDsrTimeline(dsrFanoutTarget.id, 'csv')}
+                  className="omni-btn-secondary text-xs px-2.5 py-1 inline-flex items-center gap-1"
+                >
+                  <Download size={12} /> Timeline CSV
+                </button>
+              </div>
+              {onNavigateToView && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ref = dsrFanoutTarget.subjectRef;
+                    setDsrFanoutTarget(null);
+                    onNavigateToView('data-inventory', {
+                      initialTab: 'subject-map',
+                      subjectRef: ref,
+                    });
+                  }}
+                  className="text-teal-700 font-semibold underline"
+                >
+                  Where Is Data? (Subject Map)
+                </button>
+              )}
+            </div>
+
+            {dsrFanoutLoading ? (
+              <div className="text-xs text-slate-500 py-4">Loading system fan-out actions...</div>
+            ) : dsrFanoutActions.length === 0 ? (
+              <div className="text-xs text-slate-500 py-4 bg-slate-50 rounded-lg border border-dashed border-slate-300 text-center">
+                No per-system fan-out actions attached to this DSR.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {dsrFanoutActions.map((act) => (
+                  <div
+                    key={act.id}
+                    data-testid={`dsr-system-action-${act.id}`}
+                    className="p-3 rounded-xl border border-slate-200 bg-white space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-slate-900">{act.systemName}</div>
+                        <div className="text-[11px] text-slate-500">
+                          Purposes: {(act.purposeCodes || []).join(', ') || 'All / Fallback'} · Assignee: {act.assignee || 'Unassigned'} · SLA Due: {new Date(act.slaDueAt).toLocaleString()}
+                        </div>
+                      </div>
+                      <StatusBadge
+                        label={act.status}
+                        variant={
+                          ['APPLIED', 'CLOSED', 'NOT_APPLICABLE'].includes(act.status)
+                            ? 'teal'
+                            : act.status === 'FAILED'
+                              ? 'rose'
+                              : 'amber'
+                        }
+                      />
+                    </div>
+                    {act.acknowledgementNote && (
+                      <div className="text-[11px] text-slate-700 bg-slate-50 p-2 rounded border border-slate-200">
+                        Note: {act.acknowledgementNote}
+                        {act.evidenceId ? ` (Evidence: ${act.evidenceId.slice(0, 8)}...)` : ''}
+                      </div>
+                    )}
+                    {canManage && !['APPLIED', 'CLOSED', 'NOT_APPLICABLE'].includes(act.status) && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          data-testid={`close-fanout-action-btn-${act.id}`}
+                          onClick={() => {
+                            setDsrActionAckTarget(act);
+                            setDsrActionAckStatus('APPLIED');
+                            setDsrActionAckNote('');
+                            setDsrActionEvidenceId('');
+                          }}
+                          className="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold"
+                        >
+                          Acknowledge &amp; Close
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {dsrActionAckTarget && (
+              <form
+                data-testid="dsr-action-ack-form"
+                onSubmit={handleCloseDsrSystemAction}
+                className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 space-y-2.5 text-xs"
+              >
+                <div className="font-bold text-teal-950">
+                  Close Action: {dsrActionAckTarget.systemName}
+                </div>
+                <select
+                  value={dsrActionAckStatus}
+                  onChange={(e) => setDsrActionAckStatus(e.target.value as any)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                >
+                  <option value="APPLIED">APPLIED</option>
+                  <option value="NOT_APPLICABLE">NOT_APPLICABLE</option>
+                  <option value="CLOSED">CLOSED</option>
+                </select>
+                <textarea
+                  required
+                  rows={2}
+                  data-testid="dsr-action-ack-note"
+                  placeholder="Acknowledgement note (required)..."
+                  value={dsrActionAckNote}
+                  onChange={(e) => setDsrActionAckNote(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Optional CLEAN Evidence UUID..."
+                  value={dsrActionEvidenceId}
+                  onChange={(e) => setDsrActionEvidenceId(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDsrActionAckTarget(null)}
+                    className="omni-btn-secondary text-xs px-2.5 py-1"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="dsr-action-ack-submit"
+                    className="omni-btn-primary text-xs px-3 py-1"
+                  >
+                    Confirm Action Closed
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
     </div>

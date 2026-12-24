@@ -10,6 +10,7 @@ export const SCHEDULER_LOCKS = {
   RISK_ESCALATION: BigInt('80102002'),
   WEEKLY_DIGEST: BigInt('80102003'),
   RETENTION_REVIEW_SWEEP: BigInt('80102004'),
+  DSR_ACTION_SLA_EVALUATION: BigInt('80103006'),
 };
 
 export interface SchedulerLockResult<T> {

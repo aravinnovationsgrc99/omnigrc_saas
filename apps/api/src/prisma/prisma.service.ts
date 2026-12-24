@@ -106,6 +106,11 @@ export const DIRECT_TENANT_MODELS = [
   'RetentionSchedule',
   'RetentionReview',
   'PurposeReuseRequest',
+
+  // CMP Phase I Breach Impact Assessment
+  'IncidentBreachAssessment',
+  'BreachNotificationChecklistItem',
+  'BreachDecisionLog',
 ];
 
 export const CHILD_TENANT_MODELS: Record<string, string> = {

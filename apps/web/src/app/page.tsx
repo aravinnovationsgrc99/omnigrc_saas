@@ -297,6 +297,7 @@ export default function MainPage() {
                     initialAssetId={viewParams?.initialAssetId || viewParams?.assetId}
                     initialFilter={viewParams?.initialFilter || viewParams?.filter}
                     initialPurposeCode={viewParams?.initialPurposeCode || viewParams?.purposeCode}
+                    initialSubjectRef={viewParams?.subjectRef}
                     onNavigateToView={(v, params) => navigateToView(v, params)}
                   />
                 )}

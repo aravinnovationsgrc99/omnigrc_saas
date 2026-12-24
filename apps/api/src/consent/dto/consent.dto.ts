@@ -617,6 +617,13 @@ export class CreateDsrRequestDto {
   @IsOptional()
   @IsString()
   assignee?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  slaHours?: number;
 }
 
 export class UpdateDsrRequestDto {
@@ -787,6 +794,33 @@ export class ManualDeliveryActionDto {
   @IsOptional()
   @IsDateString()
   appliedAt?: string;
+}
+
+export enum DsrSystemActionStatusDto {
+  PENDING = 'PENDING',
+  IN_PROGRESS = 'IN_PROGRESS',
+  APPLIED = 'APPLIED',
+  NOT_APPLICABLE = 'NOT_APPLICABLE',
+  CLOSED = 'CLOSED',
+  FAILED = 'FAILED',
+}
+
+export class UpdateDsrSystemActionDto {
+  @IsOptional()
+  @IsEnum(DsrSystemActionStatusDto)
+  status?: DsrSystemActionStatusDto;
+
+  @IsOptional()
+  @IsString()
+  assignee?: string;
+
+  @IsOptional()
+  @IsString()
+  acknowledgementNote?: string;
+
+  @IsOptional()
+  @IsString()
+  evidenceId?: string;
 }
 
 export class CreateConsentExportDto {

@@ -39,6 +39,14 @@ Note: Administrative consent event recording uses `POST /consent/events` with a 
 | `source` | No | `MANUAL`, `IMPORT`, `TOOL` |
 | `description` | No | Element schema description (no personal data) |
 
+## Phase I — DSR Fan-Out, Where Is Data?, Breach Impact, DPIA Pack & SDF Checklist
+
+- **I1 DSR Fan-Out (`ACCESS`, `CORRECTION`, `ERASURE`, `WITHDRAWAL`)**: creating a DSR creates one `ConsentDsrSystemAction` per holding system asset matching the subject's purposes in Data Inventory (or all tenant assets if unknown). SLA reuses the manual-action SLA (default `24h`, creating a `ComplianceTask` at `1×` and an open `Risk` at `2×` via `POST /consent/dsr/evaluate-sla` or the 5-minute scheduler). Moving a DSR to `RESPONDED` is blocked until every system action is closed (`PATCH /consent/dsr/:id/actions/:actionId` with `acknowledgementNote` and optional CLEAN evidence). Timestamped timelines export via `GET /consent/dsr/:id/timeline?format=csv|pdf`.
+- **I2 Where Is The Data?**: `GET /data-inventory/subjects/:subjectRef/data-map` returns granted/withdrawn purposes, inventory-indicated holding systems and processors, and retention review dates (explicitly flagged `inventoryBased: true`, `automatedScan: false`).
+- **I3 Privacy Breach Impact Assessment**: on privacy-breach incidents (`GET/POST /incidents/:id/breach-assessment`), import affected `externalRef` CSV (`POST /incidents/:id/breach-assessment/import-subjects`, zero PII), compute matched/minor/cross-border/purpose/consent/sensitivity counts and documented operational severity score, manage Board intimation (without delay), Board detailed report (`72h` configurable), and Data Principal notice checklist items backed by Compliance Tasks (`PATCH /incidents/:id/breach-assessment/checklist/:itemId`), log counsel decisions via the Approval Engine (`POST /incidents/:id/breach-assessment/decisions` + `/decide`), and export PDF/CSV (`GET /incidents/:id/breach-assessment/report?format=pdf|csv`). Counsel decides legal thresholds; the tool records triage facts only.
+- **I4 DPIA Input Pack**: `GET /data-inventory/dpia-pack?purposeCode=...&assetId=...&format=json|csv|pdf` exports structural elements, purposes, retention schedules, processor vendors, cross-border flags, linked risks/controls, and consent counts without legal conclusions.
+- **I5 SDF Checklist**: `GET /data-inventory/sdf-checklist` aggregates DPO appointment, DPIA completion, and periodic independent audit completion from existing Controls, Compliance Tasks, and Audit Assessments.
+
 ## Versioning Policy
 
 - All public endpoints use the `/v1/consent/*` URI prefix.

@@ -434,8 +434,37 @@ model ConsentDsrRequest {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
+  systemActions    ConsentDsrSystemAction[]
+
   @@index([organizationId, status, dueAt])
   @@map("consent_dsr_requests")
+}
+
+model ConsentDsrSystemAction {
+  id                  String    @id @default(uuid())
+  organizationId      String
+  dsrId               String
+  assetId             String?
+  systemName          String
+  purposeCodes        String[]  @default([])
+  assignee            String?
+  slaHours            Int       @default(24)
+  slaDueAt            DateTime
+  slaTaskId           String?
+  slaRiskId           String?
+  status              String    @default("PENDING")
+  acknowledgementNote String?
+  evidenceId          String?
+  acknowledgedById    String?
+  acknowledgedAt      DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  dsr ConsentDsrRequest @relation(fields: [dsrId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, dsrId])
+  @@index([organizationId, status, slaDueAt])
+  @@map("consent_dsr_system_actions")
 }
 
 model ConsentOrgSettings {

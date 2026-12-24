@@ -283,4 +283,41 @@ export class DataGovernanceController {
   applyTemplatePack(@CurrentUser() user: any, @Param('packCode') packCode: string) {
     return this.dataGovernanceService.applyTemplatePack(toAuthCtx(user), packCode);
   }
+
+  // I2: Where Is The Data (per-subject inventory map)
+  @Get('subjects/:subjectRef/data-map')
+  getSubjectDataMap(@CurrentUser() user: any, @Param('subjectRef') subjectRef: string) {
+    return this.dataGovernanceService.getSubjectDataMap(user.organizationId, subjectRef);
+  }
+
+  // I4: DPIA Input Pack
+  @Get('dpia-pack')
+  async exportDpiaInputPack(
+    @CurrentUser() user: any,
+    @Query('purposeCode') purposeCode: string | undefined,
+    @Query('assetId') assetId: string | undefined,
+    @Query('format') format: string = 'json',
+    @Res() res: Response,
+  ) {
+    const fmt =
+      format === 'pdf' ? 'pdf' : format === 'csv' ? 'csv' : 'json';
+    const result = await this.dataGovernanceService.generateDpiaInputPack(toAuthCtx(user), {
+      purposeCode,
+      assetId,
+      format: fmt,
+    });
+    if (fmt === 'json') {
+      res.json(result.pack);
+      return;
+    }
+    res.setHeader('Content-Type', result.contentType!);
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.send(result.data);
+  }
+
+  // I5: SDF Readiness Checklist
+  @Get('sdf-checklist')
+  getSdfChecklist(@CurrentUser() user: any) {
+    return this.dataGovernanceService.getSdfChecklist(user.organizationId);
+  }
 }

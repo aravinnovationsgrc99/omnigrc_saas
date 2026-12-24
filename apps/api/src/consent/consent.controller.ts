@@ -40,6 +40,7 @@ import {
   UpdateConsentIntegrationDto,
   CreateDsrRequestDto,
   UpdateDsrRequestDto,
+  UpdateDsrSystemActionDto,
   UpdateConsentOrgSettingsDto,
   ReportViolationIncidentDto,
   ImportCsvDto,
@@ -865,6 +866,66 @@ export class ConsentController {
       id,
       body?.format === 'CSV' ? 'CSV' : 'JSON',
     );
+  }
+
+  @Get('dsr/:id/actions')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listDsrActions(
+    @CurrentUser('organizationId') organizationId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.listDsrActions(organizationId, id);
+  }
+
+  @Patch('dsr/:id/actions/:actionId')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async updateDsrAction(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Param('actionId') actionId: string,
+    @Body() dto: UpdateDsrSystemActionDto,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.updateDsrAction(organizationId, actorId, id, actionId, dto);
+  }
+
+  @Post('dsr/evaluate-sla')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async evaluateDsrActionSla(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.evaluateDsrActionSlaBreaches(organizationId);
+  }
+
+  @Get('dsr/:id/timeline')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async exportDsrTimeline(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Query('format') format: string = 'pdf',
+    @Res() res: Response,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    const fmt = String(format).toLowerCase() === 'csv' ? 'csv' : 'pdf';
+    const result = await this.governanceService.exportDsrTimeline(
+      organizationId,
+      actorId,
+      id,
+      fmt,
+    );
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.send(result.data);
   }
 
   @Get('settings')

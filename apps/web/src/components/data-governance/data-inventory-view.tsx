@@ -33,6 +33,7 @@ interface DataInventoryViewProps {
   initialAssetId?: string;
   initialFilter?: string;
   initialPurposeCode?: string;
+  initialSubjectRef?: string;
   onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
@@ -70,13 +71,14 @@ export function DataInventoryView({
   initialAssetId,
   initialFilter,
   initialPurposeCode,
+  initialSubjectRef,
 }: DataInventoryViewProps) {
   const { user } = useAuth();
   const { addToast } = useToast();
   const isReadOnly = user?.role === Role.EXTERNAL_AUDITOR;
 
-  const [tab, setTab] = useState<'elements' | 'schedules' | 'reviews' | 'reuse'>(
-    (['elements', 'schedules', 'reviews', 'reuse'].includes(initialTab || '')
+  const [tab, setTab] = useState<'elements' | 'schedules' | 'reviews' | 'reuse' | 'subject-map' | 'dpia' | 'sdf'>(
+    (['elements', 'schedules', 'reviews', 'reuse', 'subject-map', 'dpia', 'sdf'].includes(initialTab || '')
       ? initialTab
       : 'elements') as any,
   );
@@ -140,8 +142,16 @@ export function DataInventoryView({
   const [reviewFile, setReviewFile] = useState<File | null>(null);
   const [reviewNotes, setReviewNotes] = useState('');
 
+  // Phase I: I2 Subject Data Map, I4 DPIA Pack, I5 SDF Checklist state
+  const [subjectMapRef, setSubjectMapRef] = useState(initialSubjectRef || '');
+  const [subjectMapResult, setSubjectMapResult] = useState<any | null>(null);
+  const [dpiaPurposeCode, setDpiaPurposeCode] = useState('');
+  const [dpiaAssetId, setDpiaAssetId] = useState('');
+  const [dpiaPack, setDpiaPack] = useState<any | null>(null);
+  const [sdfChecklist, setSdfChecklist] = useState<any | null>(null);
+
   useEffect(() => {
-    if (initialTab && ['elements', 'schedules', 'reviews', 'reuse'].includes(initialTab)) {
+    if (initialTab && ['elements', 'schedules', 'reviews', 'reuse', 'subject-map', 'dpia', 'sdf'].includes(initialTab)) {
       setTab(initialTab as any);
     }
     if (initialCategory !== undefined) setFilterCategory(initialCategory || '');
@@ -149,7 +159,10 @@ export function DataInventoryView({
     if (initialAssetId !== undefined) setFilterAssetId(initialAssetId || '');
     if (initialFilter !== undefined) setFilterGap(initialFilter || '');
     if (initialPurposeCode !== undefined) setFilterPurposeCode(initialPurposeCode || '');
-  }, [initialTab, initialCategory, initialSensitivity, initialAssetId, initialFilter, initialPurposeCode]);
+    if (initialSubjectRef !== undefined && initialSubjectRef) {
+      setSubjectMapRef(initialSubjectRef);
+    }
+  }, [initialTab, initialCategory, initialSensitivity, initialAssetId, initialFilter, initialPurposeCode, initialSubjectRef]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -200,6 +213,53 @@ export function DataInventoryView({
   useEffect(() => {
     loadAll();
   }, [loadAll, tab]);
+
+  const loadSubjectDataMap = useCallback(async (refToLoad: string) => {
+    const clean = refToLoad.trim();
+    if (!clean) return;
+    try {
+      const res = await apiRequest(`/data-inventory/subjects/${encodeURIComponent(clean)}/data-map`);
+      setSubjectMapResult(res);
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to load subject data map', 'error');
+    }
+  }, [addToast]);
+
+  useEffect(() => {
+    if (tab === 'subject-map' && subjectMapRef.trim()) {
+      loadSubjectDataMap(subjectMapRef);
+    } else if (tab === 'sdf') {
+      apiRequest('/data-inventory/sdf-checklist').then(setSdfChecklist).catch(() => {});
+    }
+  }, [tab, subjectMapRef, loadSubjectDataMap]);
+
+  async function handlePreviewDpiaPack() {
+    const qs = new URLSearchParams({ format: 'json' });
+    if (dpiaPurposeCode) qs.set('purposeCode', dpiaPurposeCode);
+    if (dpiaAssetId) qs.set('assetId', dpiaAssetId);
+    const res = await apiRequest(`/data-inventory/dpia-pack?${qs.toString()}`);
+    setDpiaPack(res);
+  }
+
+  async function handleDownloadDpiaPack(format: 'csv' | 'pdf') {
+    const qs = new URLSearchParams({ format });
+    if (dpiaPurposeCode) qs.set('purposeCode', dpiaPurposeCode);
+    if (dpiaAssetId) qs.set('assetId', dpiaAssetId);
+    const { accessToken } = getStoredTokens();
+    const res = await fetch(`${getApiBaseUrl()}/data-inventory/dpia-pack?${qs.toString()}`, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dpia-input-pack.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   async function openElementDrawer(elementId: string) {
     try {
@@ -572,6 +632,9 @@ export function DataInventoryView({
           { key: 'schedules', label: `Retention Schedules (${schedules.length})` },
           { key: 'reviews', label: `Retention Reviews (${reviews.filter((r) => r.status !== 'COMPLETED').length} open)` },
           { key: 'reuse', label: `Purpose Reuse Requests (${reuseRequests.filter((r) => r.outcome === 'PENDING').length} pending)` },
+          { key: 'subject-map', label: 'Where Is Data? (Subject Map)' },
+          { key: 'dpia', label: 'DPIA Input Pack' },
+          { key: 'sdf', label: 'SDF Checklist' },
         ].map((t) => (
           <button
             key={t.key}
@@ -1049,6 +1112,189 @@ export function DataInventoryView({
               )}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* I2: WHERE IS DATA? PER-SUBJECT INVENTORY MAP */}
+      {tab === 'subject-map' && (
+        <div data-testid="subject-data-map-panel" className="space-y-4 text-xs">
+          <div className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-950 font-medium">
+            <strong>Inventory-based (not scanned):</strong> Systems, processors, and retention review dates shown below are inferred from the Data Inventory and Consent ledger, not scanned from live datastores.
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              loadSubjectDataMap(subjectMapRef);
+            }}
+            className="flex items-center gap-2 bg-white p-3.5 rounded-xl border border-slate-200"
+          >
+            <input
+              type="text"
+              data-testid="subject-map-ref-input"
+              placeholder="Enter subject externalRef (e.g. PAT-1001)..."
+              value={subjectMapRef}
+              onChange={(e) => setSubjectMapRef(e.target.value)}
+              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
+            />
+            <button
+              type="submit"
+              data-testid="subject-map-lookup-btn"
+              className="px-3.5 py-1.5 rounded-lg bg-teal-600 text-white font-semibold text-xs"
+            >
+              Inspect Data Map
+            </button>
+          </form>
+
+          {subjectMapResult && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3 bg-white rounded-xl border border-slate-200">
+                  <div className="font-bold text-slate-800 mb-1.5">Purposes (Consent States)</div>
+                  {(subjectMapResult.purposes || []).length === 0 ? (
+                    <div className="text-slate-500">No consent purpose records found for this reference.</div>
+                  ) : (
+                    <div className="space-y-1">
+                      {subjectMapResult.purposes.map((p: any) => (
+                        <div key={p.purposeCode} className="flex justify-between">
+                          <span className="font-mono">{p.purposeCode}</span>
+                          <span className="font-semibold">{p.consentStatus}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="p-3 bg-white rounded-xl border border-slate-200">
+                  <div className="font-bold text-slate-800 mb-1.5">Systems (Inventory-Indicated)</div>
+                  {(subjectMapResult.systems || []).length === 0 ? (
+                    <div className="text-slate-500">No systems mapped.</div>
+                  ) : (
+                    <ul className="space-y-1">
+                      {subjectMapResult.systems.map((s: any) => (
+                        <li key={s.assetId}>{s.assetName} ({s.elementsCount} elements)</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="p-3 bg-white rounded-xl border border-slate-200">
+                  <div className="font-bold text-slate-800 mb-1.5">Processors (Inventory-Indicated)</div>
+                  {(subjectMapResult.processors || []).length === 0 ? (
+                    <div className="text-slate-500">No external processors linked.</div>
+                  ) : (
+                    <ul className="space-y-1">
+                      {subjectMapResult.processors.map((v: any) => (
+                        <li key={v.id}>{v.name}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+                      <th className="py-2 px-3">Element</th>
+                      <th className="py-2 px-3">System</th>
+                      <th className="py-2 px-3">Purposes</th>
+                      <th className="py-2 px-3">Retention &amp; Next Review</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(subjectMapResult.elements || []).map((el: any) => (
+                      <tr key={el.id}>
+                        <td className="py-2 px-3 font-semibold">{el.name}</td>
+                        <td className="py-2 px-3">{el.asset?.name || 'Unlinked'}</td>
+                        <td className="py-2 px-3 font-mono">{(el.purposeCodes || []).join(', ')}</td>
+                        <td className="py-2 px-3">
+                          {el.retentionSchedule?.name || 'None'} · {el.nextReviewAt ? new Date(el.nextReviewAt).toLocaleDateString() : 'TBD'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* I4: DPIA INPUT PACK */}
+      {tab === 'dpia' && (
+        <div data-testid="dpia-pack-panel" className="space-y-4 text-xs bg-white p-4 rounded-xl border border-slate-200">
+          <div className="font-bold text-slate-900 text-sm">DPIA Input Pack Export (Structural Facts — No Legal Conclusions)</div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <select
+              value={dpiaPurposeCode}
+              onChange={(e) => setDpiaPurposeCode(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+            >
+              <option value="">All Purposes</option>
+              {(options?.consentPurposes || []).map((p: any) => (
+                <option key={p.code} value={p.code}>{p.code}</option>
+              ))}
+            </select>
+            <select
+              value={dpiaAssetId}
+              onChange={(e) => setDpiaAssetId(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+            >
+              <option value="">All Systems</option>
+              {(options?.assets || []).map((a: any) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handlePreviewDpiaPack}
+              className="px-3 py-1.5 rounded-lg bg-teal-600 text-white font-semibold"
+            >
+              Preview DPIA Input Pack
+            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleDownloadDpiaPack('pdf')}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 font-semibold"
+              >
+                PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownloadDpiaPack('csv')}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 font-semibold"
+              >
+                CSV
+              </button>
+            </div>
+          </div>
+          {dpiaPack && (
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+              <div className="font-semibold text-slate-800">{dpiaPack.notice}</div>
+              <div>Elements: {dpiaPack.elements?.length || 0} · Processors: {dpiaPack.processors?.length || 0} · Linked Risks: {dpiaPack.linkedRisks?.length || 0} · Linked Controls: {dpiaPack.linkedControls?.length || 0}</div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* I5: SDF CHECKLIST */}
+      {tab === 'sdf' && (
+        <div data-testid="sdf-checklist-panel" className="space-y-3 text-xs">
+          {sdfChecklist?.disclaimer && (
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-700">
+              {sdfChecklist.disclaimer}
+            </div>
+          )}
+          {(sdfChecklist?.items || []).map((item: any) => (
+            <div key={item.key} className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+              <div>
+                <div className="font-bold text-slate-900 text-sm">{item.title}</div>
+                <div className="text-slate-500 mt-0.5">{item.summary}</div>
+              </div>
+              <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${item.status === 'EVIDENCED' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : item.status === 'IN_PROGRESS' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+                {item.status}
+              </span>
+            </div>
+          ))}
         </div>
       )}
 
