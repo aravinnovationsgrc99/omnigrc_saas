@@ -60,7 +60,7 @@
         "properties": {
           "cursor": { "type": "integer", "example": 42 },
           "eventId": { "type": "string" },
-          "eventType": { "type": "string", "enum": ["consent.granted", "consent.withdrawn", "consent.expired", "notice.updated"] },
+          "eventType": { "type": "string", "enum": ["consent.granted", "consent.withdrawn", "consent.expired", "notice.updated", "access.granted", "access.revoked", "access.expired", "retention.action_required"] },
           "tenant": { "type": "string" },
           "subjectRef": { "type": "string", "nullable": true },
           "purposeCode": { "type": "string", "nullable": true },
@@ -412,6 +412,82 @@
           "401": { "description": "Invalid or revoked token" },
           "429": { "description": "Rate limit exceeded (Retry-After header set)" },
           "503": { "description": "Licence expired past grace period" }
+        }
+      }
+    },
+    "/v1/data/elements/batch": {
+      "post": {
+        "summary": "Batch upsert discovered data elements (max 500, dry-run supported, scope data:write)",
+        "operationId": "batchUpsertDataElements",
+        "security": [{ "SecretApiKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["elements"],
+                "properties": {
+                  "dryRun": { "type": "boolean" },
+                  "elements": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "object",
+                      "required": ["externalId", "name"],
+                      "properties": {
+                        "externalId": { "type": "string" },
+                        "name": { "type": "string" },
+                        "category": { "type": "string", "enum": ["IDENTITY", "CONTACT", "HEALTH", "FINANCIAL", "BIOMETRIC", "CHILDREN", "OTHER"] },
+                        "sensitivity": { "type": "string", "enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] },
+                        "systemRef": { "type": "string" },
+                        "purposeCodes": { "type": "array", "items": { "type": "string" } },
+                        "crossBorder": { "type": "boolean" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Batch upsert summary" },
+          "400": { "description": "Validation or personal-data rejection" },
+          "403": { "description": "Missing data:write scope or publishable key used" }
+        }
+      }
+    },
+    "/v1/data/findings": {
+      "post": {
+        "summary": "Ingest a data discovery finding (no personal data, scope data:write, idempotent)",
+        "operationId": "ingestDataDiscoveryFinding",
+        "security": [{ "SecretApiKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["type", "detail"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["STALE_DATA", "DUPLICATE_COPY", "CLASSIFICATION_SUGGESTION", "UNLABELLED_REPOSITORY"] },
+                  "systemRef": { "type": "string" },
+                  "elementRef": { "type": "string" },
+                  "detail": { "type": "string" },
+                  "suggestedCategory": { "type": "string" },
+                  "suggestedSensitivity": { "type": "string" },
+                  "evidenceHash": { "type": "string" },
+                  "idempotencyKey": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Finding stored or deduplicated" },
+          "400": { "description": "Validation or personal-data rejection" },
+          "403": { "description": "Missing data:write scope or publishable key used" }
         }
       }
     }

@@ -12,6 +12,8 @@ import { DataGovernanceService } from './data-governance.service';
 import { DataGovernanceController } from './data-governance.controller';
 import { BreachImpactService } from './breach-impact.service';
 import { BreachImpactController } from './breach-impact.controller';
+import { DataDiscoveryService } from './data-discovery.service';
+import { DataDiscoveryController, DataDiscoveryV1Controller } from './data-discovery.controller';
 
 @Module({
   imports: [
@@ -25,8 +27,13 @@ import { BreachImpactController } from './breach-impact.controller';
     ComplianceTasksModule,
     ConsentModule,
   ],
-  controllers: [DataGovernanceController, BreachImpactController],
-  providers: [DataGovernanceService, BreachImpactService],
-  exports: [DataGovernanceService, BreachImpactService],
+  controllers: [
+    DataGovernanceController,
+    BreachImpactController,
+    DataDiscoveryController,
+    DataDiscoveryV1Controller,
+  ],
+  providers: [DataGovernanceService, BreachImpactService, DataDiscoveryService],
+  exports: [DataGovernanceService, BreachImpactService, DataDiscoveryService],
 })
 export class DataGovernanceModule {}

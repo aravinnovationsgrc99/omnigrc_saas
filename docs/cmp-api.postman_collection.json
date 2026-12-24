@@ -158,6 +158,36 @@
           "raw": "{\n  \"token\": \"{{subjectToken}}\",\n  \"type\": \"GRIEVANCE\",\n  \"details\": \"Please review my preferences\"\n}"
         }
       }
+    },
+    {
+      "name": "Discovery Batch Upsert Elements (SECRET data:write)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-API-Key", "value": "{{secretKey}}" }
+        ],
+        "url": "{{baseUrl}}/v1/data/elements/batch",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dryRun\": true,\n  \"elements\": [\n    {\n      \"externalId\": \"crm.customer.segment\",\n      \"name\": \"Customer Segment Code\",\n      \"category\": \"OTHER\",\n      \"sensitivity\": \"INTERNAL\",\n      \"systemRef\": \"CRM\",\n      \"purposeCodes\": [\"MARKETING\"]\n    }\n  ]\n}"
+        }
+      }
+    },
+    {
+      "name": "Discovery Ingest Finding (SECRET data:write)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-API-Key", "value": "{{secretKey}}" }
+        ],
+        "url": "{{baseUrl}}/v1/data/findings",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"type\": \"STALE_DATA\",\n  \"systemRef\": \"CRM\",\n  \"elementRef\": \"crm.customer.segment\",\n  \"detail\": \"Snapshot table inactive for 420 days\",\n  \"evidenceHash\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n}"
+        }
+      }
     }
   ]
 }

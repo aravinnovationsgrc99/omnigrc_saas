@@ -81,4 +81,66 @@ Note: Administrative consent event recording uses `POST /consent/events` with a 
 
 ## Contract Test
 
-Every path in `docs/cmp-openapi.json` is exercised against the live NestJS API in `apps/api/test/consent-phase-e.e2e-spec.ts`.
+Every path in `docs/cmp-openapi.json` is exercised against the live NestJS API in `apps/api/test/consent-phase-e.e2e-spec.ts` (and `/v1/data/*` in `apps/api/test/phase-j.e2e-spec.ts`).
+
+## Phase J: Inbound Discovery & Access Governance
+
+> **Scope note:** OMNiGRC records, approves, and tracks access, retention, and data-hygiene actions. It **does not** provision accounts or delete/move client data.
+
+### Inbound Discovery Endpoints (`SECRET` key + scope `data:write`)
+
+- `POST /v1/data/elements/batch` — upsert up to `500` elements by `externalId` (`dryRun` supported; no personal data).
+- `POST /v1/data/findings` — ingest `STALE_DATA`, `DUPLICATE_COPY`, `CLASSIFICATION_SUGGESTION`, or `UNLABELLED_REPOSITORY` findings (idempotent, PII-guarded; suggestions always enter a human review queue).
+
+#### Node.js Snippet
+
+```js
+await fetch(`${BASE_URL}/v1/data/findings`, {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-API-Key': process.env.OMNIGRC_DATA_WRITE_KEY,
+  },
+  body: JSON.stringify({
+    type: 'STALE_DATA',
+    systemRef: 'Warehouse-Prod',
+    elementRef: 'dw.patient_archive_2021',
+    detail: 'No read activity in 410 days',
+    evidenceHash: 'sha256:...',
+  }),
+});
+```
+
+#### Python Snippet
+
+```python
+import os, requests
+
+requests.post(
+    f"{os.environ['BASE_URL']}/v1/data/elements/batch",
+    headers={"X-API-Key": os.environ["OMNIGRC_DATA_WRITE_KEY"]},
+    json={
+        "dryRun": False,
+        "elements": [
+            {
+                "externalId": "dw.patient_archive_2021",
+                "name": "Patient Archive Metadata",
+                "category": "HEALTH",
+                "sensitivity": "RESTRICTED",
+                "systemRef": "Warehouse-Prod",
+            }
+        ],
+    },
+    timeout=15,
+).raise_for_status()
+```
+
+### Outbound Signed Events (Reusing Consent Webhook & Manual Engine)
+
+In addition to `consent.*` and `notice.updated`, integrations may subscribe to:
+- `access.granted`
+- `access.revoked`
+- `access.expired`
+- `retention.action_required`
+
+All outbound events reuse `ConsentOutboxEvent`, `ConsentDelivery`, `ConsentAcknowledgement`, HMAC signatures (`X-Consent-Signature`), SSRF checks, exponential retries, and `MANUAL` assignment SLAs (`1x` task, `2x` risk).

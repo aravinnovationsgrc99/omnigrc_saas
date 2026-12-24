@@ -50,6 +50,7 @@ import { RegulatoryIntelligenceModule } from './regulatory-intelligence/regulato
 import { DirectoryIntegrationModule } from './directory/directory-integration.module';
 import { ConsentModule } from './consent/consent.module';
 import { DataGovernanceModule } from './data-governance/data-governance.module';
+import { AccessGovernanceModule } from './access-governance/access-governance.module';
 
 @Module({
   imports: [
@@ -103,6 +104,7 @@ import { DataGovernanceModule } from './data-governance/data-governance.module';
     DirectoryIntegrationModule,
     ConsentModule,
     DataGovernanceModule,
+    AccessGovernanceModule,
   ],
   providers: [
     {

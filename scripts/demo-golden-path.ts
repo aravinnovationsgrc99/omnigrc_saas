@@ -214,8 +214,11 @@ async function main() {
     return `Blocks PDF analyzed in ${pdfAnalyzeMs}ms (20 controls detected, not persisted)`;
   });
 
-  // 6. Approve MB-04 (Personal Data Breach Response) via UI
+  // 6. Approve MB-04 (Personal Data Breach Response) via UI (AI-dependent mapping suggestion)
   await runStep('06. Approve MB-04 (UI)', '06-approve-mb04.png', async () => {
+    if (process.env.AI_ENABLED === 'false') {
+      return 'SKIPPED: AI_ENABLED=false — set AI_ENABLED=true to run AI mapping suggestion approval step';
+    }
     const searchInput = page.locator('input[placeholder*="Search controls" i], input[placeholder*="Search" i]').first();
     await searchInput.fill('Personal Data Breach Response');
     await page.waitForTimeout(600);
@@ -235,8 +238,11 @@ async function main() {
       : 'MB-04 Personal Data Breach Response approved via UI';
   });
 
-  // 7. Override MB-19 (Employee Personal Data Processing) to Sec. 7 via UI
+  // 7. Override MB-19 (Employee Personal Data Processing) to Sec. 7 via UI (AI-dependent mapping suggestion)
   await runStep('07. Override MB-19 to Sec. 7 (UI)', '07-override-mb19.png', async () => {
+    if (process.env.AI_ENABLED === 'false') {
+      return 'SKIPPED: AI_ENABLED=false — set AI_ENABLED=true to run AI mapping override step';
+    }
     const searchInput = page.locator('input[placeholder*="Search controls" i], input[placeholder*="Search" i]').first();
     await searchInput.fill('Employee Personal Data Processing');
     await page.waitForTimeout(600);
@@ -282,8 +288,11 @@ async function main() {
     return 'Incident drawer & cross-links rendered';
   });
 
-  // 11. Policy AI Draft via UI Modal (works with AI_ENABLED=true or AI_ENABLED=false)
+  // 11. Policy AI Draft via UI Modal
   await runStep('11. Policies AI Draft (UI)', '11-policies-ai-draft.png', async () => {
+    if (process.env.AI_ENABLED === 'false') {
+      return 'SKIPPED: AI_ENABLED=false — set AI_ENABLED=true to run Policy AI Draft step';
+    }
     await navTo(page, 'Policy Mgmt');
     await page.waitForSelector('text=Enterprise Data Protection Policy');
     await page.click('[data-testid="policy-draft-ai-btn"]');
@@ -340,6 +349,9 @@ async function main() {
 
   // 13. Regulatory Intelligence 3-Step Path + RAAI Impact Analysis
   await runStep('13. Regulatory 3-Step & RAAI Impact (UI)', '13-regulatory-raai.png', async () => {
+    if (process.env.AI_ENABLED === 'false') {
+      return 'SKIPPED: AI_ENABLED=false — set AI_ENABLED=true to run RAAI AI Impact step';
+    }
     await navTo(page, 'Regulatory Intelligence');
     await page.waitForSelector('button:has-text("1. Sources")');
     await page.click('button:has-text("2. Updates & Obligations")');

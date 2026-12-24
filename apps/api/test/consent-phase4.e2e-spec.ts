@@ -648,7 +648,8 @@ describe('Consent Management Phase 4+5: Integration, Minors, DSR, Packs, Standal
       })
       .expect(201);
 
-    expect(dsrRes.body.status).toBe('RECEIVED');
+    // J0.1: No matching inventory systems -> enters NEEDS_SYSTEM_SELECTION instead of auto fanning out to every asset
+    expect(dsrRes.body.status).toBe('NEEDS_SYSTEM_SELECTION');
     expect(dsrRes.body.complianceTaskId).toBeTruthy();
 
     // Closing without note rejected (400)

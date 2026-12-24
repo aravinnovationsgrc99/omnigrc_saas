@@ -111,6 +111,16 @@ export const DIRECT_TENANT_MODELS = [
   'IncidentBreachAssessment',
   'BreachNotificationChecklistItem',
   'BreachDecisionLog',
+
+  // CMP Phase J System Register, Discovery Findings & Access Governance
+  'RegisteredSystem',
+  'DataDiscoveryFinding',
+  'AccessResource',
+  'AccessRequest',
+  'AccessGrant',
+  'AccessCertificationCampaign',
+  'AccessCertificationItem',
+  'AccessLeaver',
 ];
 
 export const CHILD_TENANT_MODELS: Record<string, string> = {

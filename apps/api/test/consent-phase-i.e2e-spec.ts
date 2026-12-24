@@ -482,7 +482,7 @@ describe('CMP Phase I — DSR Fan-Out, Subject Data Map, Breach Impact, DPIA Pac
     expect(createRes.body.systemActions[0].slaHours).toBe(12);
     dsrActionIds = createRes.body.systemActions.map((a: any) => a.id);
 
-    // Unknown subject -> fans out to ALL systems in Data Inventory (Care EHR + Billing DB)
+    // J0.1: Unknown subject -> does NOT fan out to every asset; enters NEEDS_SYSTEM_SELECTION with 0 actions
     const unknownDsr = await request(app.getHttpServer())
       .post('/consent/dsr')
       .set('Authorization', `Bearer ${analystAToken}`)
@@ -491,7 +491,8 @@ describe('CMP Phase I — DSR Fan-Out, Subject Data Map, Breach Impact, DPIA Pac
         subjectRef: `UNKNOWN-SUBJ-${ts}`,
       })
       .expect(201);
-    expect(unknownDsr.body.systemActions.length).toBe(2);
+    expect(unknownDsr.body.status).toBe('NEEDS_SYSTEM_SELECTION');
+    expect(unknownDsr.body.systemActions.length).toBe(0);
 
     // Moving ACCESS DSR to RESPONDED while action is PENDING must fail (400)
     await request(app.getHttpServer())

@@ -104,6 +104,7 @@ enum DsrType {
 enum DsrStatus {
   OPEN
   RECEIVED
+  NEEDS_SYSTEM_SELECTION
   VERIFYING
   IN_PROGRESS
   RESPONDED
@@ -429,6 +430,7 @@ model ConsentDsrRequest {
   verifiedAt         DateTime?
   linkedEventIds     String[]  @default([])
   responseExportId   String?
+  warningNote        String?
   closedAt           DateTime?
   createdById      String?
   createdAt        DateTime  @default(now())
@@ -445,6 +447,7 @@ model ConsentDsrSystemAction {
   organizationId      String
   dsrId               String
   assetId             String?
+  systemRef           String?
   systemName          String
   purposeCodes        String[]  @default([])
   assignee            String?
@@ -539,4 +542,18 @@ model ConsentCheckpoint {
   @@unique([organizationId, checkpointDate])
   @@index([organizationId, checkpointedAt])
   @@map("consent_checkpoints")
+}
+
+model DsrPurposeSystemPreference {
+  id             String   @id @default(uuid())
+  organizationId String
+  purposeCode    String
+  systemRefs     String[] @default([])
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, purposeCode])
+  @@index([organizationId])
+  @@map("dsr_purpose_system_preferences")
 }

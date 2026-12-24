@@ -29,6 +29,7 @@ export const CONSENT_TENANT_MODELS = [
   'ConsentExport',
   'ConsentPurposeDeviation',
   'ConsentCheckpoint',
+  'DsrPurposeSystemPreference',
 ];
 
 const CONSENT_DELEGATE_NAMES = new Set(

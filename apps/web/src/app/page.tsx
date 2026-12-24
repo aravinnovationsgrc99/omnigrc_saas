@@ -31,6 +31,7 @@ import { ApprovalCenterView } from '@/components/approval/approval-center-view';
 import { RegulatoryIntelligenceView } from '@/components/regulatory-intelligence/regulatory-intelligence-view';
 import { ConsentView } from '@/components/consent/consent-view';
 import { DataInventoryView } from '@/components/data-governance/data-inventory-view';
+import { AccessGovernanceView } from '@/components/access-governance/access-governance-view';
 
 import { ComingSoon } from '@/components/dashboard/coming-soon';
 import { OnboardingWizard } from '@/components/onboarding/onboarding-wizard';
@@ -136,7 +137,9 @@ export default function MainPage() {
 
   useEffect(() => {
     const isConsentStandalone =
-      (hasCapability('CONSENT_MANAGEMENT') || hasCapability('DATA_GOVERNANCE')) &&
+      (hasCapability('CONSENT_MANAGEMENT') ||
+        hasCapability('DATA_GOVERNANCE') ||
+        hasCapability('ACCESS_GOVERNANCE')) &&
       !hasCapability('FRAMEWORK_LIBRARY') &&
       !hasCapability('GRC_CORE_CONTROLS');
     if (organization && organization.onboardingCompleted === false && !isConsentStandalone) {
@@ -301,6 +304,7 @@ export default function MainPage() {
                     onNavigateToView={(v, params) => navigateToView(v, params)}
                   />
                 )}
+                {view === 'access-governance' && <AccessGovernanceView />}
                 {view === 'board' && (
                   <ComplianceBoardView
                     initialFilter={viewParams?.initialFilter || viewParams?.filter}

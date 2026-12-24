@@ -1199,18 +1199,27 @@ export class ConsentGovernanceService {
     });
   }
 
+  private getDsrFanOutCap(): number {
+    const raw = Number.parseInt(String(process.env.DSR_FANOUT_MAX_ACTIONS || '50'), 10);
+    return Number.isFinite(raw) && raw > 0 ? raw : 50;
+  }
+
   private async resolveFanOutSystemsForDsr(
     organizationId: string,
     subjectRef: string,
     defaultAssignee: string,
-  ): Promise<
-    Array<{
+  ): Promise<{
+    targets: Array<{
       assetId: string | null;
+      systemRef: string | null;
       systemName: string;
       purposeCodes: string[];
       assignee: string;
-    }>
-  > {
+    }>;
+    purposeCodes: string[];
+    needsSystemSelection: boolean;
+    warningNote: string | null;
+  }> {
     // 1. Discover subject's purpose codes from Consent state (if known)
     const subject = await this.consentPrisma.subject.findFirst({
       where: { organizationId, externalRef: subjectRef },
@@ -1228,21 +1237,23 @@ export class ConsentGovernanceService {
       subjectPurposeCodes = Array.from(new Set(subjectPurposeCodes));
     }
 
-    // 2. Match systems from Data Inventory (DataElement -> Asset)
-    return TenantContext.run({ organizationId }, async () => {
+    // 2. Match systems from Data Inventory (DataElement -> Asset OR RegisteredSystem)
+    const cap = this.getDsrFanOutCap();
+    const inventoryTargets = await TenantContext.run({ organizationId }, async () => {
       const elements = await this.mainPrisma.dataElement.findMany({
-        where: { organizationId, deletedAt: null, assetId: { not: null } },
+        where: {
+          organizationId,
+          deletedAt: null,
+          OR: [{ assetId: { not: null } }, { registeredSystemId: { not: null } }],
+        },
         include: {
           asset: { select: { id: true, name: true, owner: true } },
+          registeredSystem: { select: { id: true, name: true, owner: true } },
           owner: { select: { id: true, name: true, email: true } },
         },
       });
 
-      const byAsset = new Map<
-        string,
-        { assetId: string; systemName: string; purposeCodes: Set<string>; assignee: string }
-      >();
-
+      // Strictly match elements linked to the subject's purposes; NEVER fall back to all elements/assets
       const matchedElements =
         subjectPurposeCodes.length > 0
           ? elements.filter((el) =>
@@ -1250,45 +1261,170 @@ export class ConsentGovernanceService {
             )
           : [];
 
-      const sourceElements = matchedElements.length > 0 ? matchedElements : elements;
-
-      for (const el of sourceElements) {
-        if (!el.asset) continue;
-        const entry = byAsset.get(el.asset.id) || {
-          assetId: el.asset.id,
-          systemName: el.asset.name,
-          purposeCodes: new Set<string>(),
-          assignee: el.owner?.name || el.owner?.email || el.asset.owner || defaultAssignee,
-        };
-        for (const pc of el.purposeCodes || []) {
-          if (subjectPurposeCodes.length === 0 || subjectPurposeCodes.includes(pc)) {
-            entry.purposeCodes.add(pc);
-          }
+      const bySystemKey = new Map<
+        string,
+        {
+          assetId: string | null;
+          systemRef: string | null;
+          systemName: string;
+          purposeCodes: Set<string>;
+          assignee: string;
         }
-        byAsset.set(el.asset.id, entry);
+      >();
+
+      for (const el of matchedElements) {
+        if (el.asset) {
+          const key = `asset:${el.asset.id}`;
+          const entry = bySystemKey.get(key) || {
+            assetId: el.asset.id,
+            systemRef: null,
+            systemName: el.asset.name,
+            purposeCodes: new Set<string>(),
+            assignee: el.owner?.name || el.owner?.email || el.asset.owner || defaultAssignee,
+          };
+          for (const pc of el.purposeCodes || []) {
+            if (subjectPurposeCodes.includes(pc)) entry.purposeCodes.add(pc);
+          }
+          bySystemKey.set(key, entry);
+        } else if (el.registeredSystem) {
+          const key = `reg:${el.registeredSystem.id}`;
+          const entry = bySystemKey.get(key) || {
+            assetId: null,
+            systemRef: el.registeredSystem.id,
+            systemName: el.registeredSystem.name,
+            purposeCodes: new Set<string>(),
+            assignee:
+              el.owner?.name ||
+              el.owner?.email ||
+              el.registeredSystem.owner ||
+              defaultAssignee,
+          };
+          for (const pc of el.purposeCodes || []) {
+            if (subjectPurposeCodes.includes(pc)) entry.purposeCodes.add(pc);
+          }
+          bySystemKey.set(key, entry);
+        }
       }
 
-      if (byAsset.size > 0) {
-        return Array.from(byAsset.values()).map((x) => ({
-          assetId: x.assetId,
-          systemName: x.systemName,
-          purposeCodes: Array.from(x.purposeCodes),
-          assignee: x.assignee,
-        }));
-      }
-
-      // Fallback when Data Inventory has no asset-linked elements yet
-      const assets = await this.mainPrisma.asset.findMany({
-        where: { organizationId, deletedAt: null },
-        select: { id: true, name: true, owner: true },
-        take: 50,
-      });
-      return assets.map((a) => ({
-        assetId: a.id,
-        systemName: a.name,
-        purposeCodes: subjectPurposeCodes,
-        assignee: a.owner || defaultAssignee,
+      return Array.from(bySystemKey.values()).map((x) => ({
+        assetId: x.assetId,
+        systemRef: x.systemRef,
+        systemName: x.systemName,
+        purposeCodes: Array.from(x.purposeCodes),
+        assignee: x.assignee,
       }));
+    });
+
+    if (inventoryTargets.length > 0) {
+      const truncated = inventoryTargets.length > cap;
+      return {
+        targets: truncated ? inventoryTargets.slice(0, cap) : inventoryTargets,
+        purposeCodes: subjectPurposeCodes,
+        needsSystemSelection: false,
+        warningNote: truncated
+          ? `Fan-out capped at ${cap} actions (matched ${inventoryTargets.length} systems). Review remaining systems manually.`
+          : null,
+      };
+    }
+
+    // 3. Check remembered privacy-officer choices per purpose
+    if (subjectPurposeCodes.length > 0) {
+      const prefs = await this.consentPrisma.dsrPurposeSystemPreference.findMany({
+        where: {
+          organizationId,
+          purposeCode: { in: subjectPurposeCodes },
+        },
+      });
+      const rememberedIds = Array.from(new Set(prefs.flatMap((p) => p.systemRefs || [])));
+      if (rememberedIds.length > 0) {
+        const resolvedPrefs = await this.resolveSystemsByIds(
+          organizationId,
+          rememberedIds,
+          subjectPurposeCodes,
+          defaultAssignee,
+        );
+        if (resolvedPrefs.length > 0) {
+          const truncated = resolvedPrefs.length > cap;
+          return {
+            targets: truncated ? resolvedPrefs.slice(0, cap) : resolvedPrefs,
+            purposeCodes: subjectPurposeCodes,
+            needsSystemSelection: false,
+            warningNote: truncated
+              ? `Fan-out capped at ${cap} actions (remembered ${resolvedPrefs.length} systems).`
+              : null,
+          };
+        }
+      }
+    }
+
+    // 4. J0.1: Do NOT fan out to every asset; pause in NEEDS_SYSTEM_SELECTION
+    return {
+      targets: [],
+      purposeCodes: subjectPurposeCodes,
+      needsSystemSelection: true,
+      warningNote:
+        'No inventory systems matched the subject purposes. Privacy officer must select target systems.',
+    };
+  }
+
+  private async resolveSystemsByIds(
+    organizationId: string,
+    rawIds: string[],
+    purposeCodes: string[],
+    defaultAssignee: string,
+  ): Promise<
+    Array<{
+      assetId: string | null;
+      systemRef: string | null;
+      systemName: string;
+      purposeCodes: string[];
+      assignee: string;
+    }>
+  > {
+    const cleanIds = Array.from(new Set(rawIds.map((s) => s.trim()).filter(Boolean)));
+    if (cleanIds.length === 0) return [];
+    const bareAssetIds = cleanIds.map((id) => (id.startsWith('asset:') ? id.slice(6) : id));
+    const bareRegIds = cleanIds.map((id) => (id.startsWith('reg:') ? id.slice(4) : id));
+
+    return TenantContext.run({ organizationId }, async () => {
+      const [assets, regSystems] = await Promise.all([
+        this.mainPrisma.asset.findMany({
+          where: { organizationId, deletedAt: null, id: { in: bareAssetIds } },
+          select: { id: true, name: true, owner: true },
+        }),
+        this.mainPrisma.registeredSystem.findMany({
+          where: { organizationId, deletedAt: null, id: { in: bareRegIds } },
+          select: { id: true, name: true, owner: true },
+        }),
+      ]);
+
+      const out: Array<{
+        assetId: string | null;
+        systemRef: string | null;
+        systemName: string;
+        purposeCodes: string[];
+        assignee: string;
+      }> = [];
+
+      for (const a of assets) {
+        out.push({
+          assetId: a.id,
+          systemRef: null,
+          systemName: a.name,
+          purposeCodes,
+          assignee: a.owner || defaultAssignee,
+        });
+      }
+      for (const r of regSystems) {
+        out.push({
+          assetId: null,
+          systemRef: r.id,
+          systemName: r.name,
+          purposeCodes,
+          assignee: r.owner || defaultAssignee,
+        });
+      }
+      return out;
     });
   }
 
@@ -1339,23 +1475,35 @@ export class ConsentGovernanceService {
         }),
     );
 
+    const needsFanOut = ['ACCESS', 'CORRECTION', 'ERASURE', 'WITHDRAWAL'].includes(dto.type);
+    const fanOut = needsFanOut
+      ? await this.resolveFanOutSystemsForDsr(
+          organizationId,
+          resolvedRef,
+          dto.assignee?.trim() || authCtx.userId,
+        )
+      : { targets: [], purposeCodes: [], needsSystemSelection: false, warningNote: null };
+
+    const initialStatus = fanOut.needsSystemSelection ? 'NEEDS_SYSTEM_SELECTION' : 'RECEIVED';
+
     const created = await this.consentPrisma.consentDsrRequest.create({
       data: {
         organizationId,
         type: dto.type,
         subjectRef: resolvedRef,
-        status: 'RECEIVED',
+        status: initialStatus as any,
         details: dto.details?.trim() || null,
         dueAt,
         assignee: dto.assignee?.trim() || null,
         complianceTaskId: task.id,
+        warningNote: fanOut.warningNote,
         createdById: actorId,
       },
     });
 
-    // I1 DSR Fan-Out for ACCESS, CORRECTION, ERASURE, WITHDRAWAL
+    // I1/J0.1 DSR Fan-Out for ACCESS, CORRECTION, ERASURE, WITHDRAWAL
     let systemActions: any[] = [];
-    if (['ACCESS', 'CORRECTION', 'ERASURE', 'WITHDRAWAL'].includes(dto.type)) {
+    if (fanOut.targets.length > 0) {
       const manualIntegration = await this.consentPrisma.consentIntegration.findFirst({
         where: { organizationId, type: 'MANUAL', status: 'ACTIVE' },
         select: { slaHours: true },
@@ -1363,18 +1511,14 @@ export class ConsentGovernanceService {
       });
       const slaHours = dto.slaHours || manualIntegration?.slaHours || 24;
       const slaDueAt = new Date(Date.now() + slaHours * 3600_000);
-      const fanOutTargets = await this.resolveFanOutSystemsForDsr(
-        organizationId,
-        resolvedRef,
-        dto.assignee?.trim() || authCtx.userId,
-      );
 
-      for (const target of fanOutTargets) {
+      for (const target of fanOut.targets) {
         const act = await this.consentPrisma.consentDsrSystemAction.create({
           data: {
             organizationId,
             dsrId: created.id,
             assetId: target.assetId,
+            systemRef: target.systemRef,
             systemName: target.systemName,
             purposeCodes: target.purposeCodes,
             assignee: target.assignee,
@@ -1400,11 +1544,235 @@ export class ConsentGovernanceService {
           dueAt: created.dueAt.toISOString(),
           complianceTaskId: task.id,
           fanOutActionCount: systemActions.length,
+          needsSystemSelection: fanOut.needsSystemSelection,
+          warningNote: fanOut.warningNote,
         },
       }),
     );
 
-    return { ...created, systemActions };
+    return {
+      ...created,
+      systemActions,
+      needsSystemSelection: fanOut.needsSystemSelection,
+      warning: fanOut.warningNote,
+    };
+  }
+
+  async selectDsrSystems(
+    organizationId: string,
+    actorId: string,
+    dsrId: string,
+    dto: { systemIds: string[]; rememberForPurposes?: boolean; slaHours?: number },
+  ) {
+    const dsr = await this.consentPrisma.consentDsrRequest.findFirst({
+      where: { id: dsrId, organizationId },
+    });
+    if (!dsr) {
+      throw new NotFoundException(`DSR request "${dsrId}" not found.`);
+    }
+    if (!dto.systemIds || dto.systemIds.length === 0) {
+      throw new BadRequestException('Select at least one system.');
+    }
+
+    const subject = await this.consentPrisma.subject.findFirst({
+      where: { organizationId, externalRef: dsr.subjectRef },
+      select: { id: true },
+    });
+    let purposeCodes: string[] = [];
+    if (subject) {
+      const states = await this.consentPrisma.consentState.findMany({
+        where: { organizationId, subjectId: subject.id },
+        include: { purpose: { select: { code: true } } },
+      });
+      purposeCodes = Array.from(new Set(states.map((s) => s.purpose.code)));
+    }
+
+    const allResolved = await this.resolveSystemsByIds(
+      organizationId,
+      dto.systemIds,
+      purposeCodes,
+      dsr.assignee || actorId,
+    );
+    if (allResolved.length === 0) {
+      throw new BadRequestException('None of the selected systems exist in this organization.');
+    }
+
+    const cap = this.getDsrFanOutCap();
+    const truncated = allResolved.length > cap;
+    const targets = truncated ? allResolved.slice(0, cap) : allResolved;
+    const warningNote = truncated
+      ? `Fan-out capped at ${cap} actions (selected ${allResolved.length} systems).`
+      : null;
+
+    const manualIntegration = await this.consentPrisma.consentIntegration.findFirst({
+      where: { organizationId, type: 'MANUAL', status: 'ACTIVE' },
+      select: { slaHours: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const slaHours = dto.slaHours || manualIntegration?.slaHours || 24;
+    const slaDueAt = new Date(Date.now() + slaHours * 3600_000);
+
+    const existingActions = await this.consentPrisma.consentDsrSystemAction.findMany({
+      where: { organizationId, dsrId },
+      select: { assetId: true, systemRef: true },
+    });
+    const existingKeys = new Set(
+      existingActions.map((a) => (a.assetId ? `asset:${a.assetId}` : `reg:${a.systemRef}`)),
+    );
+
+    const createdActions: any[] = [];
+    for (const target of targets) {
+      const key = target.assetId ? `asset:${target.assetId}` : `reg:${target.systemRef}`;
+      if (existingKeys.has(key)) continue;
+      const act = await this.consentPrisma.consentDsrSystemAction.create({
+        data: {
+          organizationId,
+          dsrId,
+          assetId: target.assetId,
+          systemRef: target.systemRef,
+          systemName: target.systemName,
+          purposeCodes: target.purposeCodes,
+          assignee: target.assignee,
+          slaHours,
+          slaDueAt,
+          status: 'PENDING',
+        },
+      });
+      createdActions.push(act);
+    }
+
+    if (dto.rememberForPurposes !== false && purposeCodes.length > 0) {
+      const savedRefs = targets.map((t) =>
+        t.assetId ? `asset:${t.assetId}` : `reg:${t.systemRef}`,
+      );
+      for (const pc of purposeCodes) {
+        await this.consentPrisma.dsrPurposeSystemPreference.upsert({
+          where: { organizationId_purposeCode: { organizationId, purposeCode: pc } },
+          update: { systemRefs: savedRefs, updatedById: actorId },
+          create: {
+            organizationId,
+            purposeCode: pc,
+            systemRefs: savedRefs,
+            updatedById: actorId,
+          },
+        });
+      }
+    }
+
+    const updatedDsr = await this.consentPrisma.consentDsrRequest.update({
+      where: { id: dsrId },
+      data: {
+        status: 'IN_PROGRESS',
+        warningNote,
+      },
+    });
+
+    await this.runWithOrgContext(organizationId, actorId, () =>
+      this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'CONSENT_DSR_SYSTEMS_SELECTED',
+        entityType: 'CONSENT_DSR',
+        entityId: dsrId,
+        metadata: {
+          createdActionsCount: createdActions.length,
+          rememberedPurposes: dto.rememberForPurposes !== false ? purposeCodes : [],
+          warningNote,
+        },
+      }),
+    );
+
+    return {
+      dsr: updatedDsr,
+      createdActions,
+      warning: warningNote,
+    };
+  }
+
+  async listAvailableSystems(organizationId: string) {
+    return TenantContext.run({ organizationId }, async () => {
+      const [assets, registeredSystems] = await Promise.all([
+        this.mainPrisma.asset.findMany({
+          where: { organizationId, deletedAt: null },
+          select: { id: true, name: true, owner: true, type: true },
+          orderBy: { name: 'asc' },
+        }),
+        this.mainPrisma.registeredSystem.findMany({
+          where: { organizationId, deletedAt: null },
+          select: { id: true, name: true, owner: true, type: true, environment: true },
+          orderBy: { name: 'asc' },
+        }),
+      ]);
+      return [
+        ...registeredSystems.map((r) => ({
+          id: `reg:${r.id}`,
+          rawId: r.id,
+          source: 'REGISTERED_SYSTEM' as const,
+          name: r.name,
+          owner: r.owner,
+          type: r.type,
+          environment: r.environment,
+        })),
+        ...assets.map((a) => ({
+          id: `asset:${a.id}`,
+          rawId: a.id,
+          source: 'ASSET' as const,
+          name: a.name,
+          owner: a.owner,
+          type: a.type,
+          environment: 'PRODUCTION',
+        })),
+      ];
+    });
+  }
+
+  async createRegisteredSystem(
+    organizationId: string,
+    actorId: string,
+    dto: { name: string; owner?: string; type?: string; environment?: string },
+  ) {
+    return TenantContext.run({ organizationId }, async () => {
+      const created = await this.mainPrisma.registeredSystem.create({
+        data: {
+          organizationId,
+          name: dto.name.trim(),
+          owner: dto.owner?.trim() || null,
+          type: dto.type?.trim().toUpperCase() || 'APPLICATION',
+          environment: dto.environment?.trim().toUpperCase() || 'PRODUCTION',
+        },
+      });
+      await this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'REGISTERED_SYSTEM_CREATED',
+        entityType: 'REGISTERED_SYSTEM',
+        entityId: created.id,
+        metadata: { name: created.name, type: created.type, environment: created.environment },
+      });
+      return created;
+    });
+  }
+
+  async deleteRegisteredSystem(organizationId: string, actorId: string, id: string) {
+    return TenantContext.run({ organizationId }, async () => {
+      const existing = await this.mainPrisma.registeredSystem.findFirst({
+        where: { id, organizationId, deletedAt: null },
+      });
+      if (!existing) throw new NotFoundException(`Registered system "${id}" not found.`);
+      await this.mainPrisma.registeredSystem.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
+      await this.auditLogsService.log({
+        organizationId,
+        actorId,
+        action: 'REGISTERED_SYSTEM_DELETED',
+        entityType: 'REGISTERED_SYSTEM',
+        entityId: id,
+        metadata: { name: existing.name },
+      });
+      return { deleted: true, id };
+    });
   }
 
   async updateDsrRequest(

@@ -41,7 +41,20 @@ export const CONSENT_EVENT_TYPES = [
   'consent.withdrawn',
   'consent.expired',
   'notice.updated',
+  'access.granted',
+  'access.revoked',
+  'access.expired',
+  'retention.action_required',
 ] as const;
+
+const MANUAL_ACTION_EVENTS = new Set([
+  'consent.withdrawn',
+  'consent.expired',
+  'access.granted',
+  'access.revoked',
+  'access.expired',
+  'retention.action_required',
+]);
 
 export function mapActionToEventType(action: string): string | null {
   switch (action) {
@@ -419,6 +432,101 @@ export class ConsentIntegrationsService implements OnModuleInit {
   // 2. OUTBOX EVENT CREATION & PROCESSOR TASKS
   // ==========================================
 
+  /**
+   * Generalised platform event publisher (reuses ConsentOutboxEvent, ConsentDelivery,
+   * HMAC signing, SSRF-safe delivery, retries, pull cursor, and MANUAL assignment SLA).
+   * Zero personal data allowed in metadata.
+   */
+  async enqueuePlatformEvent(params: {
+    organizationId: string;
+    eventType:
+      | 'access.granted'
+      | 'access.revoked'
+      | 'access.expired'
+      | 'retention.action_required';
+    entityRef: string;
+    resourceName?: string | null;
+    requiredAction?: string | null;
+    purposeCode?: string | null;
+    metadata?: Record<string, unknown>;
+    occurredAt?: Date;
+  }) {
+    const occurredAt = params.occurredAt || new Date();
+    const occurredIso = occurredAt.toISOString();
+
+    return this.consentPrisma.$transaction(async (tx: any) => {
+      const outboxEvent = await tx.consentOutboxEvent.create({
+        data: {
+          organizationId: params.organizationId,
+          eventType: params.eventType,
+          subjectRef: params.entityRef,
+          purposeCode: params.purposeCode || null,
+          action: params.requiredAction || params.eventType.toUpperCase(),
+          noticeVersion: 1,
+          occurredAt,
+          payload: {},
+        },
+      });
+
+      const payload = {
+        eventId: outboxEvent.id,
+        eventType: params.eventType,
+        tenant: params.organizationId,
+        entityRef: params.entityRef,
+        resourceName: params.resourceName || null,
+        requiredAction: params.requiredAction || null,
+        purposeCode: params.purposeCode || null,
+        metadata: params.metadata || {},
+        occurredAt: occurredIso,
+      };
+
+      const updatedEvent = await tx.consentOutboxEvent.update({
+        where: { id: outboxEvent.id },
+        data: { payload },
+      });
+
+      const integrations = await tx.consentIntegration.findMany({
+        where: { organizationId: params.organizationId, status: 'ACTIVE' },
+      });
+
+      let deliveriesCreated = 0;
+      for (const integration of integrations) {
+        const eventsList: string[] = integration.subscribedEvents || [];
+        if (eventsList.length > 0 && !eventsList.includes(params.eventType)) {
+          continue;
+        }
+        const isManual = integration.type === 'MANUAL';
+        const slaDueAt = new Date(
+          occurredAt.getTime() + (integration.slaHours || 24) * 3600_000,
+        );
+        await tx.consentDelivery.upsert({
+          where: {
+            integrationId_outboxEventId: {
+              integrationId: integration.id,
+              outboxEventId: outboxEvent.id,
+            },
+          },
+          update: {},
+          create: {
+            organizationId: params.organizationId,
+            integrationId: integration.id,
+            outboxEventId: outboxEvent.id,
+            eventType: params.eventType,
+            status: isManual ? 'PENDING_ACTION' : 'PENDING',
+            maxAttempts: isManual ? 1 : 5,
+            nextAttemptAt: occurredAt,
+            slaDueAt,
+            assignedToUserId: isManual ? integration.assigneeUserId || null : null,
+            assignedToRole: isManual ? integration.assigneeRole || null : null,
+          },
+        });
+        deliveriesCreated++;
+      }
+
+      return { event: updatedEvent, deliveriesCreated };
+    });
+  }
+
   async enqueueIntegrationEventsTx(
     tx: any,
     params: {
@@ -476,12 +584,8 @@ export class ConsentIntegrationsService implements OnModuleInit {
     });
 
     for (const integration of integrations) {
-      // MANUAL integrations only create action items for withdrawals and expiries
-      if (
-        integration.type === 'MANUAL' &&
-        params.eventType !== 'consent.withdrawn' &&
-        params.eventType !== 'consent.expired'
-      ) {
+      // MANUAL integrations create action items for withdrawals, expiries, access & retention events
+      if (integration.type === 'MANUAL' && !MANUAL_ACTION_EVENTS.has(params.eventType)) {
         continue;
       }
 
@@ -503,7 +607,11 @@ export class ConsentIntegrationsService implements OnModuleInit {
       }
 
       const slaDueAt =
-        params.eventType === 'consent.withdrawn'
+        params.eventType === 'consent.withdrawn' ||
+        params.eventType === 'access.granted' ||
+        params.eventType === 'access.revoked' ||
+        params.eventType === 'access.expired' ||
+        params.eventType === 'retention.action_required'
           ? new Date(params.occurredAt.getTime() + (integration.slaHours || 24) * 3600_000)
           : null;
 

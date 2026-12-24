@@ -77,11 +77,18 @@ export function DataInventoryView({
   const { addToast } = useToast();
   const isReadOnly = user?.role === Role.EXTERNAL_AUDITOR;
 
-  const [tab, setTab] = useState<'elements' | 'schedules' | 'reviews' | 'reuse' | 'subject-map' | 'dpia' | 'sdf'>(
-    (['elements', 'schedules', 'reviews', 'reuse', 'subject-map', 'dpia', 'sdf'].includes(initialTab || '')
+  const [tab, setTab] = useState<'elements' | 'schedules' | 'reviews' | 'reuse' | 'findings' | 'systems' | 'subject-map' | 'dpia' | 'sdf'>(
+    (['elements', 'schedules', 'reviews', 'reuse', 'findings', 'systems', 'subject-map', 'dpia', 'sdf'].includes(initialTab || '')
       ? initialTab
       : 'elements') as any,
   );
+  const [findings, setFindings] = useState<any[]>([]);
+  const [findingsSummary, setFindingsSummary] = useState<any>(null);
+  const [registeredSystems, setRegisteredSystems] = useState<any[]>([]);
+  const [newSysName, setNewSysName] = useState('');
+  const [newSysOwner, setNewSysOwner] = useState('');
+  const [newSysType, setNewSysType] = useState('APPLICATION');
+  const [newSysEnv, setNewSysEnv] = useState('PRODUCTION');
   const [loading, setLoading] = useState(true);
   const [options, setOptions] = useState<any>(null);
   const [elements, setElements] = useState<any[]>([]);
@@ -176,12 +183,14 @@ export function DataInventoryView({
       if (filterPurposeCode.trim()) qs.set('purposeCode', filterPurposeCode.trim());
       if (filterSource) qs.set('source', filterSource);
 
-      const [optsRes, elemRes, schedRes, revRes, reuseRes] = await Promise.all([
+      const [optsRes, elemRes, schedRes, revRes, reuseRes, findRes, sysRes] = await Promise.all([
         apiRequest('/data-inventory/options'),
         apiRequest(`/data-inventory/elements${qs.toString() ? `?${qs.toString()}` : ''}`),
         apiRequest('/data-inventory/retention-schedules'),
         apiRequest('/data-inventory/retention-reviews'),
         apiRequest('/data-inventory/reuse-requests'),
+        apiRequest('/data-inventory/findings').catch(() => ({ items: [], summary: null })),
+        apiRequest('/data-inventory/systems').catch(() => ({ registeredSystems: [] })),
       ]);
 
       setOptions(optsRes);
@@ -190,6 +199,9 @@ export function DataInventoryView({
       setSchedules(Array.isArray(schedRes) ? schedRes : []);
       setReviews(Array.isArray(revRes) ? revRes : []);
       setReuseRequests(Array.isArray(reuseRes) ? reuseRes : []);
+      setFindings(Array.isArray(findRes?.items) ? findRes.items : []);
+      setFindingsSummary(findRes?.summary || null);
+      setRegisteredSystems(Array.isArray(sysRes?.registeredSystems) ? sysRes.registeredSystems : []);
 
       if (selectedElement) {
         const refreshed = nextElements.find((e: any) => e.id === selectedElement.id);
@@ -632,6 +644,8 @@ export function DataInventoryView({
           { key: 'schedules', label: `Retention Schedules (${schedules.length})` },
           { key: 'reviews', label: `Retention Reviews (${reviews.filter((r) => r.status !== 'COMPLETED').length} open)` },
           { key: 'reuse', label: `Purpose Reuse Requests (${reuseRequests.filter((r) => r.outcome === 'PENDING').length} pending)` },
+          { key: 'findings', label: `Findings Queue (${findingsSummary?.pending ?? 0} pending)` },
+          { key: 'systems', label: `Systems (${registeredSystems.length})` },
           { key: 'subject-map', label: 'Where Is Data? (Subject Map)' },
           { key: 'dpia', label: 'DPIA Input Pack' },
           { key: 'sdf', label: 'SDF Checklist' },
@@ -1295,6 +1309,193 @@ export function DataInventoryView({
               </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* J1 & J2: FINDINGS REVIEW QUEUE */}
+      {tab === 'findings' && (
+        <div data-testid="findings-review-queue" className="space-y-4">
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700">
+            <strong>Human-in-the-loop hygiene:</strong> Classification suggestions never overwrite inventory records automatically. STALE_DATA creates ARCHIVE_REVIEW and DUPLICATE_COPY creates DEDUPE_REVIEW actions backed by the Approval Engine. OMNiGRC never deletes or moves data.
+          </div>
+          {findings.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-slate-300 rounded-xl bg-white">
+              No discovery findings ingested yet. Send metadata findings via <code className="font-mono">POST /v1/data/findings</code> with a <code className="font-mono">data:write</code> API key.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {findings.map((f) => (
+                <div key={f.id} data-testid={`finding-row-${f.id}`} className="p-4 rounded-xl border border-slate-200 bg-white text-xs space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-slate-900">{f.type}</span>
+                      {f.actionType !== 'NONE' && (
+                        <span className="ml-2 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[10px]">
+                          {f.actionType}
+                        </span>
+                      )}
+                      <span className="ml-2 px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
+                        {f.reviewStatus}
+                      </span>
+                      <div className="text-slate-600 mt-1">{f.detail}</div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        System: {f.systemRef || '-'} · Element: {f.elementRef || '-'} · Evidence: {f.evidenceHash || 'none'}
+                        {f.suggestedCategory ? ` · Suggested: ${f.suggestedCategory}/${f.suggestedSensitivity || '-'}` : ''}
+                      </div>
+                    </div>
+                    {!isReadOnly && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {f.reviewStatus === 'PENDING' && (
+                          <>
+                            <button
+                              type="button"
+                              data-testid={`finding-accept-${f.id}`}
+                              onClick={async () => {
+                                await apiRequest(`/data-inventory/findings/${f.id}/review`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ decision: 'ACCEPT', note: 'Accepted via review queue' }),
+                                });
+                                addToast('Finding accepted', 'success');
+                                loadAll();
+                              }}
+                              className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
+                            >
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const note = window.prompt('Rejection note:', 'Not applicable');
+                                if (note === null) return;
+                                await apiRequest(`/data-inventory/findings/${f.id}/review`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ decision: 'REJECT', note }),
+                                });
+                                addToast('Finding rejected', 'success');
+                                loadAll();
+                              }}
+                              className="px-2.5 py-1 rounded bg-slate-200 text-slate-800 font-semibold"
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                        {f.actionType !== 'NONE' && !f.approvalInstanceId && (
+                          <button
+                            type="button"
+                            data-testid={`finding-request-approval-${f.id}`}
+                            onClick={async () => {
+                              await apiRequest(`/data-inventory/findings/${f.id}/request-approval`, {
+                                method: 'POST',
+                                body: JSON.stringify({ note: f.detail }),
+                              });
+                              addToast(`${f.actionType} sent to Approval Engine`, 'success');
+                              loadAll();
+                            }}
+                            className="px-2.5 py-1 rounded bg-teal-600 text-white font-semibold"
+                          >
+                            Request Approval
+                          </button>
+                        )}
+                        {f.approvalStatus === 'PENDING' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await apiRequest(`/data-inventory/findings/${f.id}/decide-approval`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ action: 'APPROVE', comment: 'Approved hygiene review' }),
+                                });
+                                addToast('Finding action approved', 'success');
+                                loadAll();
+                              } catch (err: any) {
+                                addToast(err?.message || 'Approval failed', 'error');
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded bg-indigo-600 text-white font-semibold"
+                          >
+                            Approve Action
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* J0.4: MINIMAL SYSTEM REGISTER */}
+      {tab === 'systems' && (
+        <div data-testid="registered-systems-panel" className="space-y-4">
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700">
+            Lightweight system register for standalone <strong>DATA_GOVERNANCE</strong> / <strong>CONSENT_MANAGEMENT</strong> tenants without <strong>GRC_CORE_ASSETS</strong>. Used by Data Inventory and DSR fan-out.
+          </div>
+          {!isReadOnly && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  await apiRequest('/data-inventory/systems', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      name: newSysName.trim(),
+                      owner: newSysOwner.trim() || undefined,
+                      type: newSysType,
+                      environment: newSysEnv,
+                    }),
+                  });
+                  setNewSysName('');
+                  setNewSysOwner('');
+                  addToast('System registered', 'success');
+                  loadAll();
+                } catch (err: any) {
+                  addToast(err?.message || 'Failed to register system', 'error');
+                }
+              }}
+              className="p-4 rounded-xl border border-slate-200 bg-white grid grid-cols-1 md:grid-cols-5 gap-2 text-xs"
+            >
+              <input
+                type="text"
+                required
+                placeholder="System name"
+                value={newSysName}
+                onChange={(e) => setNewSysName(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+              />
+              <input
+                type="text"
+                placeholder="Owner"
+                value={newSysOwner}
+                onChange={(e) => setNewSysOwner(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+              />
+              <select value={newSysType} onChange={(e) => setNewSysType(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white">
+                <option value="APPLICATION">APPLICATION</option>
+                <option value="DATABASE">DATABASE</option>
+                <option value="STORAGE">STORAGE</option>
+                <option value="SAAS">SAAS</option>
+              </select>
+              <select value={newSysEnv} onChange={(e) => setNewSysEnv(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white">
+                <option value="PRODUCTION">PRODUCTION</option>
+                <option value="STAGING">STAGING</option>
+                <option value="DEVELOPMENT">DEVELOPMENT</option>
+              </select>
+              <button type="submit" className="px-3 py-1.5 rounded-lg bg-teal-600 text-white font-semibold">
+                Register System
+              </button>
+            </form>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {registeredSystems.map((s) => (
+              <div key={s.id} className="p-3.5 rounded-xl border border-slate-200 bg-white text-xs">
+                <div className="font-bold text-slate-900">{s.name}</div>
+                <div className="text-slate-500">{s.type} · {s.environment} · Owner: {s.owner || 'Unassigned'}</div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

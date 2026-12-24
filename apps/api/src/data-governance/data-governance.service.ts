@@ -18,6 +18,7 @@ import {
   SCHEDULER_LOCKS,
 } from '../notifications/cron/scheduler-lock.service';
 import { ConsentPrismaService } from '../consent/consent-prisma.service';
+import { ConsentIntegrationsService } from '../consent/consent-integrations.service';
 import { detectExternalRefPii } from '../consent/consent-crypto.util';
 import { buildSimplePdf } from '../consent/consent-pdf.util';
 import { TenantContext } from '../tenant/tenant.context';
@@ -176,6 +177,7 @@ export class DataGovernanceService {
     private readonly evidenceService: EvidenceService,
     @Optional() private readonly schedulerLock?: SchedulerLockService,
     @Optional() private readonly consentPrisma?: ConsentPrismaService,
+    @Optional() private readonly consentIntegrationsService?: ConsentIntegrationsService,
   ) {}
 
   private detectMetadataPii(fields: Record<string, string | null | undefined>): string[] {
@@ -328,10 +330,15 @@ export class DataGovernanceService {
   }
 
   async getOptions(organizationId: string) {
-    const [assets, vendors, users, schedules, consentLicensed] = await Promise.all([
+    const [assets, registeredSystems, vendors, users, schedules, consentLicensed] = await Promise.all([
       this.prisma.asset.findMany({
         where: { organizationId, deletedAt: null },
         select: { id: true, name: true, type: true, criticality: true, environment: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.registeredSystem.findMany({
+        where: { organizationId, deletedAt: null },
+        select: { id: true, name: true, owner: true, type: true, environment: true },
         orderBy: { name: 'asc' },
       }),
       this.prisma.vendor.findMany({
@@ -370,6 +377,7 @@ export class DataGovernanceService {
 
     return {
       assets,
+      registeredSystems,
       vendors,
       users,
       schedules,
@@ -1608,7 +1616,7 @@ export class DataGovernanceService {
             });
             tasksCreated++;
 
-            await this.prisma.retentionReview.create({
+            const createdReview = await this.prisma.retentionReview.create({
               data: {
                 organizationId: orgId,
                 elementId: el.id,
@@ -1620,6 +1628,26 @@ export class DataGovernanceService {
               },
             });
             reviewsCreated++;
+
+            if (this.consentIntegrationsService) {
+              await this.consentIntegrationsService
+                .enqueuePlatformEvent({
+                  organizationId: orgId,
+                  eventType: 'retention.action_required',
+                  entityRef: el.externalId || el.id,
+                  resourceName: el.name,
+                  requiredAction: schedule.action,
+                  metadata: {
+                    reviewId: createdReview.id,
+                    elementId: el.id,
+                    scheduleId: schedule.id,
+                    cycleKey,
+                    complianceTaskId: task.id,
+                    dueAt: dueAt.toISOString(),
+                  },
+                })
+                .catch(() => {});
+            }
 
             await this.auditLogsService.log({
               organizationId: orgId,
@@ -2215,6 +2243,15 @@ export class DataGovernanceService {
       .sort((a, b) => b.riskScore - a.riskScore || b.sensitiveElementsCount - a.sensitiveElementsCount)
       .slice(0, 8);
 
+    const allFindings = await this.prisma.dataDiscoveryFinding.findMany({
+      where: { organizationId },
+      select: { type: true, reviewStatus: true, actionType: true },
+    });
+    const findingsByType: Record<string, number> = {};
+    for (const f of allFindings) {
+      findingsByType[f.type] = (findingsByType[f.type] || 0) + 1;
+    }
+
     return {
       totalElements: elements.length,
       byCategory,
@@ -2231,6 +2268,13 @@ export class DataGovernanceService {
       consentCoverageGaps,
       deviationsCount: consentCtx.deviations.length,
       highRiskRepositories,
+      discoveryFindings: {
+        total: allFindings.length,
+        pending: allFindings.filter((f) => f.reviewStatus === 'PENDING').length,
+        archiveReviews: allFindings.filter((f) => f.actionType === 'ARCHIVE_REVIEW').length,
+        dedupeReviews: allFindings.filter((f) => f.actionType === 'DEDUPE_REVIEW').length,
+        countsByType: findingsByType,
+      },
     };
   }
 

@@ -327,6 +327,7 @@ async function main() {
     'REGULATORY_INTELLIGENCE',
     'CONSENT_MANAGEMENT',
     'DATA_GOVERNANCE',
+    'ACCESS_GOVERNANCE',
   ];
   const demoLicenseArtifact = generateDevSignedLicenseArtifact({
     licenseId: 'demo-license-meridian-bank-001',

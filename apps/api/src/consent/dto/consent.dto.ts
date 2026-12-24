@@ -586,12 +586,47 @@ export enum DsrTypeDto {
 export enum DsrStatusDto {
   OPEN = 'OPEN',
   RECEIVED = 'RECEIVED',
+  NEEDS_SYSTEM_SELECTION = 'NEEDS_SYSTEM_SELECTION',
   VERIFYING = 'VERIFYING',
   IN_PROGRESS = 'IN_PROGRESS',
   RESPONDED = 'RESPONDED',
   COMPLETED = 'COMPLETED',
   REJECTED = 'REJECTED',
   CLOSED = 'CLOSED',
+}
+
+export class SelectDsrSystemsDto {
+  @IsArray()
+  @IsString({ each: true })
+  systemIds: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  rememberForPurposes?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  @Type(() => Number)
+  slaHours?: number;
+}
+
+export class CreateRegisteredSystemDto {
+  @IsString()
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  owner?: string;
+
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  @IsOptional()
+  @IsString()
+  environment?: string;
 }
 
 export class CreateDsrRequestDto {

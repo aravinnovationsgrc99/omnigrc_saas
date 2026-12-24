@@ -26,6 +26,7 @@ export const KNOWN_CAPABILITY_CODES = new Set([
   'REGULATORY_INTELLIGENCE',
   'CONSENT_MANAGEMENT',
   'DATA_GOVERNANCE',
+  'ACCESS_GOVERNANCE',
 ]);
 
 export interface EffectiveServiceStateResult {
@@ -151,7 +152,7 @@ export class EffectiveServiceStateResolver {
             const enabledServices = entitlements.filter(
               (e: any) => typeof e?.code === 'string' && e.code.startsWith('service:') && e.enabled !== false,
             );
-            const standalonePrivacyCaps = new Set(['service:CONSENT_MANAGEMENT', 'service:DATA_GOVERNANCE']);
+            const standalonePrivacyCaps = new Set(['service:CONSENT_MANAGEMENT', 'service:DATA_GOVERNANCE', 'service:ACCESS_GOVERNANCE']);
             const isConsentOnlyV2 =
               isV2 &&
               enabledServices.length > 0 &&

@@ -274,6 +274,14 @@ model Organization {
   breachAssessments                           IncidentBreachAssessment[]
   breachChecklistItems                        BreachNotificationChecklistItem[]
   breachDecisionLogs                          BreachDecisionLog[]
+  registeredSystems                           RegisteredSystem[]
+  dataDiscoveryFindings                       DataDiscoveryFinding[]
+  accessResources                             AccessResource[]
+  accessRequests                              AccessRequest[]
+  accessGrants                                AccessGrant[]
+  accessCertificationCampaigns                AccessCertificationCampaign[]
+  accessCertificationItems                    AccessCertificationItem[]
+  accessLeavers                               AccessLeaver[]
 
   @@index([parentOrganizationId])
   @@map("organizations")
@@ -3346,6 +3354,8 @@ model DataElement {
   category               DataElementCategory @default(OTHER)
   sensitivity            DataSensitivity     @default(INTERNAL)
   assetId                String?
+  registeredSystemId     String?
+  externalId             String?
   ownerUserId            String?
   purposeCodes           String[]            @default([])
   legalBasisNote         String?
@@ -3363,13 +3373,16 @@ model DataElement {
 
   organization      Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   asset             Asset?                @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  registeredSystem  RegisteredSystem?     @relation(fields: [registeredSystemId], references: [id], onDelete: SetNull)
   owner             User?                 @relation("DataElementOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
   retentionSchedule RetentionSchedule?    @relation(fields: [retentionScheduleId], references: [id], onDelete: SetNull)
   retentionReviews  RetentionReview[]
   reuseRequests     PurposeReuseRequest[]
 
+  @@unique([organizationId, externalId])
   @@index([organizationId])
   @@index([assetId])
+  @@index([registeredSystemId])
   @@index([ownerUserId])
   @@index([retentionScheduleId])
   @@index([category])
@@ -3519,5 +3532,274 @@ model BreachDecisionLog {
   @@index([organizationId])
   @@index([assessmentId])
   @@map("breach_decision_logs")
+}
+
+// ==========================================
+// CMP Phase J: Minimal System Register, Discovery Findings & Access Governance
+// ==========================================
+
+enum DataFindingType {
+  STALE_DATA
+  DUPLICATE_COPY
+  CLASSIFICATION_SUGGESTION
+  UNLABELLED_REPOSITORY
+}
+
+enum DataFindingReviewStatus {
+  PENDING
+  ACCEPTED
+  EDITED
+  REJECTED
+}
+
+enum DataFindingActionType {
+  NONE
+  ARCHIVE_REVIEW
+  DEDUPE_REVIEW
+}
+
+enum AccessResourceType {
+  APP
+  DATA
+  GROUP
+}
+
+enum AccessRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum AccessGrantStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum AccessCampaignCadence {
+  MONTHLY
+  QUARTERLY
+  ANNUAL
+}
+
+enum AccessCampaignStatus {
+  OPEN
+  CLOSED
+}
+
+enum AccessCertificationDecision {
+  PENDING
+  CERTIFY
+  REVOKE
+}
+
+model RegisteredSystem {
+  id             String    @id @default(uuid())
+  organizationId String
+  name           String
+  owner          String?
+  type           String    @default("APPLICATION")
+  environment    String    @default("PRODUCTION")
+  assetId        String?
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  dataElements    DataElement[]
+  accessResources AccessResource[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@index([deletedAt])
+  @@map("registered_systems")
+}
+
+model DataDiscoveryFinding {
+  id                  String                  @id @default(uuid())
+  organizationId      String
+  type                DataFindingType
+  systemRef           String?
+  elementRef          String?
+  elementId           String?
+  detail              String
+  suggestedCategory   String?
+  suggestedSensitivity String?
+  evidenceHash        String?
+  idempotencyKey      String?
+  sourceKeyId         String?
+  sourceSystemName    String?
+  reviewStatus        DataFindingReviewStatus @default(PENDING)
+  actionType          DataFindingActionType   @default(NONE)
+  reviewNote          String?
+  reviewerUserId      String?
+  reviewedAt          DateTime?
+  approvalInstanceId  String?
+  approvalStatus      String?
+  complianceTaskId    String?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, reviewStatus])
+  @@index([organizationId, type])
+  @@index([organizationId, createdAt])
+  @@map("data_discovery_findings")
+}
+
+model AccessResource {
+  id                 String             @id @default(uuid())
+  organizationId     String
+  name               String
+  type               AccessResourceType @default(APP)
+  description        String?
+  ownerUserId        String
+  assetId            String?
+  registeredSystemId String?
+  elementId          String?
+  sensitivity        DataSensitivity    @default(INTERNAL)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  deletedAt          DateTime?
+
+  organization     Organization                  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  registeredSystem RegisteredSystem?             @relation(fields: [registeredSystemId], references: [id], onDelete: SetNull)
+  requests         AccessRequest[]
+  grants           AccessGrant[]
+  campaigns        AccessCertificationCampaign[]
+
+  @@index([organizationId])
+  @@index([ownerUserId])
+  @@index([deletedAt])
+  @@map("access_resources")
+}
+
+model AccessRequest {
+  id                 String              @id @default(uuid())
+  organizationId     String
+  resourceId         String
+  requesterUserId    String
+  justification      String
+  isPermanent        Boolean             @default(false)
+  startsAt           DateTime?
+  endsAt             DateTime?
+  status             AccessRequestStatus @default(PENDING)
+  approvalInstanceId String?
+  approverUserId     String?
+  adminOverride      Boolean             @default(false)
+  decisionNote       String?
+  decidedAt          DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  resource     AccessResource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  grant        AccessGrant?
+
+  @@index([organizationId, status])
+  @@index([organizationId, requesterUserId])
+  @@index([resourceId])
+  @@map("access_requests")
+}
+
+model AccessGrant {
+  id                String            @id @default(uuid())
+  organizationId    String
+  resourceId        String
+  requestId         String?           @unique
+  userId            String
+  status            AccessGrantStatus @default(ACTIVE)
+  grantedAt         DateTime          @default(now())
+  startsAt          DateTime?
+  expiresAt         DateTime?
+  reminderSentAt    DateTime?
+  expiredEmittedAt  DateTime?
+  revokedAt         DateTime?
+  revokedById       String?
+  revokeReason      String?
+  leaverFlaggedAt   DateTime?
+  leaverId          String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  organization       Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  resource           AccessResource            @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  request            AccessRequest?            @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  certificationItems AccessCertificationItem[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, userId])
+  @@index([organizationId, expiresAt])
+  @@map("access_grants")
+}
+
+model AccessCertificationCampaign {
+  id             String                @id @default(uuid())
+  organizationId String
+  name           String
+  cadence        AccessCampaignCadence @default(QUARTERLY)
+  resourceId     String?
+  ownerUserId    String?
+  dueAt          DateTime
+  status         AccessCampaignStatus  @default(OPEN)
+  createdById    String?
+  closedAt       DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  resource     AccessResource?           @relation(fields: [resourceId], references: [id], onDelete: SetNull)
+  items        AccessCertificationItem[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, dueAt])
+  @@map("access_certification_campaigns")
+}
+
+model AccessCertificationItem {
+  id             String                      @id @default(uuid())
+  organizationId String
+  campaignId     String
+  grantId        String
+  ownerUserId    String
+  decision       AccessCertificationDecision @default(PENDING)
+  note           String?
+  decidedById    String?
+  decidedAt      DateTime?
+  slaDueAt       DateTime
+  slaTaskId      String?
+  slaRiskId      String?
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  organization Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign     AccessCertificationCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  grant        AccessGrant                 @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, grantId])
+  @@index([organizationId, ownerUserId, decision])
+  @@index([organizationId, slaDueAt])
+  @@map("access_certification_items")
+}
+
+model AccessLeaver {
+  id               String   @id @default(uuid())
+  organizationId   String
+  userId           String?
+  emailHash        String?
+  leaveDate        DateTime
+  flaggedGrantIds  String[] @default([])
+  createdTaskIds   String[] @default([])
+  importedById     String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, leaveDate])
+  @@map("access_leavers")
 }
 

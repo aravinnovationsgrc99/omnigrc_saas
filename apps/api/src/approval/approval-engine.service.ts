@@ -661,6 +661,50 @@ export class ApprovalEngineService {
               },
             });
           }
+        } else if (resourceType === 'DATA_FINDING_ACTION') {
+          const finding = await this.prisma.dataDiscoveryFinding.findFirst({
+            where: { id: resourceId, organizationId },
+          });
+          if (finding) {
+            await this.prisma.dataDiscoveryFinding.update({
+              where: { id: finding.id },
+              data: {
+                approvalStatus:
+                  action === DecisionAction.APPROVE
+                    ? 'APPROVED'
+                    : action === DecisionAction.REJECT
+                      ? 'REJECTED'
+                      : 'PENDING',
+                reviewerUserId: actorId || finding.reviewerUserId,
+                reviewedAt: new Date(),
+              },
+            });
+          }
+        } else if (resourceType === 'ACCESS_REQUEST') {
+          const accessReq = await this.prisma.accessRequest.findFirst({
+            where: { id: resourceId, organizationId },
+          });
+          if (accessReq && accessReq.status === 'PENDING') {
+            if (action === DecisionAction.APPROVE) {
+              await this.prisma.accessRequest.update({
+                where: { id: accessReq.id },
+                data: {
+                  status: 'APPROVED',
+                  approverUserId: actorId || null,
+                  decidedAt: new Date(),
+                },
+              });
+            } else if (action === DecisionAction.REJECT) {
+              await this.prisma.accessRequest.update({
+                where: { id: accessReq.id },
+                data: {
+                  status: 'REJECTED',
+                  approverUserId: actorId || null,
+                  decidedAt: new Date(),
+                },
+              });
+            }
+          }
         }
       } catch {
         // Non-fatal callback execution
@@ -706,6 +750,12 @@ export class ApprovalEngineService {
         break;
       case 'BREACH_DECISION':
         exists = !!(await this.prisma.breachDecisionLog.findFirst({ where: { id: resourceId, organizationId } }));
+        break;
+      case 'DATA_FINDING_ACTION':
+        exists = !!(await this.prisma.dataDiscoveryFinding.findFirst({ where: { id: resourceId, organizationId } }));
+        break;
+      case 'ACCESS_REQUEST':
+        exists = !!(await this.prisma.accessRequest.findFirst({ where: { id: resourceId, organizationId } }));
         break;
       default:
         exists = true;

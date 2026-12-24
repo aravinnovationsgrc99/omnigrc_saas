@@ -237,6 +237,9 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [dsrFanoutLoading, setDsrFanoutLoading] = useState(false);
   const [dsrActionAckTarget, setDsrActionAckTarget] = useState<any | null>(null);
   const [dsrActionAckNote, setDsrActionAckNote] = useState('');
+  const [dsrAvailableSystems, setDsrAvailableSystems] = useState<any[]>([]);
+  const [dsrSelectedSystemIds, setDsrSelectedSystemIds] = useState<string[]>([]);
+  const [dsrRememberChoice, setDsrRememberChoice] = useState(true);
   const [dsrActionAckStatus, setDsrActionAckStatus] = useState<'APPLIED' | 'NOT_APPLICABLE' | 'CLOSED'>('APPLIED');
   const [dsrActionEvidenceId, setDsrActionEvidenceId] = useState('');
 
@@ -727,9 +730,15 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const openDsrFanoutDrawer = async (dsr: any) => {
     setDsrFanoutTarget(dsr);
     setDsrFanoutLoading(true);
+    setDsrSelectedSystemIds([]);
     try {
-      const res = await apiRequest<{ dsr: any; actions: any[] }>(`/consent/dsr/${dsr.id}/actions`);
+      const [res, sysList] = await Promise.all([
+        apiRequest<{ dsr: any; actions: any[] }>(`/consent/dsr/${dsr.id}/actions`),
+        apiRequest<any[]>('/consent/systems').catch(() => []),
+      ]);
+      if (res.dsr) setDsrFanoutTarget(res.dsr);
       setDsrFanoutActions(res.actions || []);
+      setDsrAvailableSystems(Array.isArray(sysList) ? sysList : []);
     } catch (err: any) {
       showToast(err?.message || 'Failed to load DSR fan-out actions.', 'error');
       setDsrFanoutActions(dsr.systemActions || []);
@@ -3528,6 +3537,81 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                 </button>
               )}
             </div>
+
+            {dsrFanoutTarget.warningNote && (
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                {dsrFanoutTarget.warningNote}
+              </div>
+            )}
+
+            {(dsrFanoutTarget.status === 'NEEDS_SYSTEM_SELECTION' || dsrFanoutActions.length === 0) && (
+              <div
+                data-testid="dsr-system-selection-panel"
+                className="p-3 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2 text-xs"
+              >
+                <div className="font-bold text-amber-950">
+                  Select Target Systems ({dsrFanoutTarget.status})
+                </div>
+                <p className="text-[11px] text-amber-900">
+                  No inventory systems matched this subject&apos;s purposes automatically. Pick one or more systems to create fan-out actions.
+                </p>
+                {dsrAvailableSystems.length === 0 ? (
+                  <div className="text-[11px] text-amber-800">No assets or registered systems available yet. Register one under Data Inventory → Systems.</div>
+                ) : (
+                  <div className="space-y-1 max-h-40 overflow-y-auto bg-white p-2 rounded border border-amber-200">
+                    {dsrAvailableSystems.map((sys) => (
+                      <label key={sys.id} className="flex items-center gap-2 text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={dsrSelectedSystemIds.includes(sys.id)}
+                          onChange={(e) =>
+                            setDsrSelectedSystemIds((prev) =>
+                              e.target.checked ? [...prev, sys.id] : prev.filter((x) => x !== sys.id),
+                            )
+                          }
+                        />
+                        <span>{sys.name}</span>
+                        <span className="text-slate-400">({sys.source})</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={dsrRememberChoice}
+                      onChange={(e) => setDsrRememberChoice(e.target.checked)}
+                    />
+                    Remember choice for these purposes
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="dsr-confirm-systems-btn"
+                    disabled={dsrSelectedSystemIds.length === 0}
+                    onClick={async () => {
+                      try {
+                        await apiRequest(`/consent/dsr/${dsrFanoutTarget.id}/select-systems`, {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            systemIds: dsrSelectedSystemIds,
+                            rememberForPurposes: dsrRememberChoice,
+                          }),
+                        });
+                        showToast('Target systems selected and fan-out actions created.', 'success');
+                        await openDsrFanoutDrawer(dsrFanoutTarget);
+                        await loadAll(subjectSearch, deliveryFilter);
+                      } catch (err: any) {
+                        showToast(err?.message || 'Failed to assign systems.', 'error');
+                      }
+                    }}
+                    className="omni-btn-primary text-xs px-3 py-1 disabled:opacity-50"
+                  >
+                    Create Fan-Out Actions
+                  </button>
+                </div>
+              </div>
+            )}
 
             {dsrFanoutLoading ? (
               <div className="text-xs text-slate-500 py-4">Loading system fan-out actions...</div>

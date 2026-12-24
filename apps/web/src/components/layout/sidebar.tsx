@@ -7,7 +7,7 @@ import {
   LayoutDashboard, ShieldAlert, Boxes, GitMerge, KanbanSquare,
   Settings, Globe2, FileText, Lock, FileCheck, Building2, Bug, ClipboardList, FileSpreadsheet,
   CheckSquare, FileArchive, ShieldCheck, Library, Layers, Sparkles, Building, CheckCircle2,
-  X, Scale, ChevronLeft, ChevronRight, UserCheck, Database, type LucideIcon
+  X, Scale, ChevronLeft, ChevronRight, UserCheck, Database, KeyRound, type LucideIcon
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -66,6 +66,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { key: 'evidence', label: 'Evidence Vault', icon: FileArchive, capabilityCode: 'EVIDENCE_VAULT', enabled: true },
       { key: 'consent', label: 'Consent', icon: UserCheck, capabilityCode: 'CONSENT_MANAGEMENT', hideUnlessLicensed: true, enabled: true },
       { key: 'data-inventory', label: 'Data Inventory', icon: Database, capabilityCode: 'DATA_GOVERNANCE', hideUnlessLicensed: true, enabled: true },
+      { key: 'access-governance', label: 'Access', icon: KeyRound, capabilityCode: 'ACCESS_GOVERNANCE', hideUnlessLicensed: true, enabled: true },
       { key: 'board', label: 'Compliance Board', icon: KanbanSquare, capabilityCode: 'GRC_CORE_TASKS', enabled: true },
     ],
   },

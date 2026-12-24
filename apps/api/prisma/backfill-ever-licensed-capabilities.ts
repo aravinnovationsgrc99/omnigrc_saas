@@ -24,6 +24,7 @@ const KNOWN_CAPABILITY_CODES = new Set([
   'REGULATORY_INTELLIGENCE',
   'CONSENT_MANAGEMENT',
   'DATA_GOVERNANCE',
+  'ACCESS_GOVERNANCE',
 ]);
 
 const LEGACY_1_0_GRANDFATHERED = [
@@ -62,7 +63,7 @@ function extractFromSignedArtifact(artifact: any): string[] {
         caps.add(code);
       }
     }
-  } else if (caps.size > 0 && !Array.from(caps).every((c) => c === 'CONSENT_MANAGEMENT' || c === 'DATA_GOVERNANCE')) {
+  } else if (caps.size > 0 && !Array.from(caps).every((c) => c === 'CONSENT_MANAGEMENT' || c === 'DATA_GOVERNANCE' || c === 'ACCESS_GOVERNANCE')) {
     const explicitAssets = entitlements.find((e) => e?.code === 'service:GRC_CORE_ASSETS');
     if (!explicitAssets || explicitAssets.enabled !== false) {
       caps.add('GRC_CORE_ASSETS');

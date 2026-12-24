@@ -217,7 +217,7 @@ describe('CMP Phase E (E1 OpenAPI, E2 Node/Python SDK, E3 Branding/XSS/Languages
   it('verifies E1 OpenAPI contract test against every documented /v1/consent/* endpoint', async () => {
     const specPath = path.join(repoRoot, 'docs', 'cmp-openapi.json');
     const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
-    const documentedPaths = Object.keys(spec.paths);
+    const documentedPaths = Object.keys(spec.paths).filter((p) => p.startsWith('/v1/consent/'));
     const exercised = new Set<string>();
 
     // Create a PULL integration so ack has a delivery/event target

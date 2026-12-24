@@ -895,6 +895,55 @@ export class ConsentController {
     return this.governanceService.updateDsrAction(organizationId, actorId, id, actionId, dto);
   }
 
+  @Post('dsr/:id/select-systems')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async selectDsrSystems(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+    @Body() dto: any,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.selectDsrSystems(organizationId, actorId, id, dto);
+  }
+
+  @Get('systems')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listAvailableSystems(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.listAvailableSystems(organizationId);
+  }
+
+  @Post('systems')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async createRegisteredSystem(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Body() dto: { name: string; owner?: string; type?: string; environment?: string },
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.createRegisteredSystem(organizationId, actorId, dto);
+  }
+
+  @Delete('systems/:id')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async deleteRegisteredSystem(
+    @CurrentUser('organizationId') organizationId: string,
+    @CurrentUser('userId') actorId: string,
+    @Param('id') id: string,
+  ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.governanceService.deleteRegisteredSystem(organizationId, actorId, id);
+  }
+
   @Post('dsr/evaluate-sla')
   @Roles(Role.ADMIN, Role.ANALYST, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
   async evaluateDsrActionSla(@CurrentUser('organizationId') organizationId: string) {

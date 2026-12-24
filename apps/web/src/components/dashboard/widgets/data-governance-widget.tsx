@@ -35,6 +35,13 @@ interface DataGovernanceDashboardPayload {
     totalElementsCount: number;
     riskScore: number;
   }>;
+  discoveryFindings?: {
+    total: number;
+    pending: number;
+    archiveReviews: number;
+    dedupeReviews: number;
+    countsByType: Record<string, number>;
+  };
 }
 
 interface DataGovernanceWidgetProps {
@@ -173,6 +180,21 @@ export function DataGovernanceWidget({ onNavigateToView }: DataGovernanceWidgetP
               <div className="text-lg font-bold text-slate-900 mt-0.5">{data.openRetentionReviewsCount}</div>
               <div className="text-[10px] text-rose-600">Overdue: {data.overdueRetentionReviewsCount}</div>
             </button>
+
+            {data.discoveryFindings && (
+              <button
+                type="button"
+                data-testid="data-gov-findings-tile"
+                onClick={() => onNavigateToView?.('data-inventory', { initialTab: 'findings' })}
+                className="text-left p-3 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 transition"
+              >
+                <div className="text-[11px] text-teal-800 font-medium">Discovery Findings</div>
+                <div className="text-lg font-bold text-teal-900 mt-0.5">{data.discoveryFindings.pending}</div>
+                <div className="text-[10px] text-teal-700">
+                  Archive: {data.discoveryFindings.archiveReviews} · Dedupe: {data.discoveryFindings.dedupeReviews}
+                </div>
+              </button>
+            )}
 
             <button
               type="button"

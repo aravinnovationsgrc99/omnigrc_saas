@@ -27,6 +27,10 @@ export const RequireConsentKeyType = (type: 'PUBLISHABLE' | 'SECRET' | 'ANY') =>
 export const CONSENT_KEY_BYPASS_METADATA = 'consent_bypass_api_key';
 export const BypassConsentApiKey = () => SetMetadata(CONSENT_KEY_BYPASS_METADATA, true);
 
+export const CONSENT_KEY_SCOPE_METADATA = 'consent_required_key_scope';
+export const RequireConsentKeyScope = (scope: string) =>
+  SetMetadata(CONSENT_KEY_SCOPE_METADATA, scope);
+
 // Sliding 60s window counters per API key ID
 const keyRateBuckets = new Map<string, number[]>();
 // Sliding window counters for public subjectToken endpoints (per-IP and per-token hash)
@@ -170,6 +174,19 @@ export class ConsentApiKeyGuard implements CanActivate {
 
     if (requiredType === 'SECRET' && resolvedKey.type !== 'SECRET') {
       throw new ForbiddenException('Publishable key cannot access server-only consent endpoints.');
+    }
+
+    // 2b. Enforce required API key scope when declared (case-insensitive, supports '*' wildcard)
+    const requiredScope = this.reflector.getAllAndOverride<string>(CONSENT_KEY_SCOPE_METADATA, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (requiredScope) {
+      const normalizedReq = requiredScope.trim().toUpperCase();
+      const keyScopes = (resolvedKey.scopes || []).map((s: string) => s.trim().toUpperCase());
+      if (!keyScopes.includes('*') && !keyScopes.includes(normalizedReq)) {
+        throw new ForbiddenException(`API key missing required scope "${requiredScope}".`);
+      }
     }
 
     // 3. Enforce per-key CORS Origin allow-list for PUBLISHABLE keys (and attach CORS headers)
