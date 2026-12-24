@@ -22,7 +22,8 @@ import {
 } from './consent-integrations.service';
 import { TenantContext } from '../tenant/tenant.context';
 import { ApprovalEngineService } from '../approval/approval-engine.service';
-import { DecisionAction, Role } from '@omnigrc/shared';
+import { ComplianceTasksService } from '../compliance-tasks/compliance-tasks.service';
+import { DecisionAction, ObligationCadence, Role, TaskStatus } from '@omnigrc/shared';
 import {
   computeConsentEventHash,
   detectExternalRefPii,
@@ -81,6 +82,7 @@ export class ConsentService implements OnModuleInit {
     @Optional() private readonly integrationsService?: ConsentIntegrationsService,
     @Optional() private readonly schedulerLock?: SchedulerLockService,
     @Optional() private readonly approvalEngine?: ApprovalEngineService,
+    @Optional() private readonly complianceTasksService?: ComplianceTasksService,
   ) {}
 
   onModuleInit() {
@@ -96,6 +98,7 @@ export class ConsentService implements OnModuleInit {
       action?: string;
       purposeCode?: string;
       purposeName?: string;
+      requiredAction?: string | null;
       processorVendorIds?: string[];
       subjectExternalRef?: string;
     }>,
@@ -116,6 +119,7 @@ export class ConsentService implements OnModuleInit {
             consentEventId: item.eventId,
             purposeCode: item.purposeCode,
             purposeName: item.purposeName || item.purposeCode,
+            requiredAction: item.requiredAction || 'STOP_PROCESSING',
             processorVendorIds: item.processorVendorIds,
             subjectRef: item.subjectExternalRef,
           });
@@ -173,6 +177,8 @@ export class ConsentService implements OnModuleInit {
           consentValidityDays:
             dto.consentValidityDays === undefined ? null : dto.consentValidityDays,
           required: dto.required ?? false,
+          withdrawalAction: (dto.withdrawalAction as any) || 'STOP_PROCESSING',
+          exceptionNote: dto.exceptionNote?.trim() || null,
           processorVendorIds: dto.processorVendorIds || [],
           status: dto.status || 'ACTIVE',
         },
@@ -188,6 +194,7 @@ export class ConsentService implements OnModuleInit {
           legalBasis: p.legalBasis,
           retentionDays: p.retentionDays,
           required: p.required,
+          withdrawalAction: p.withdrawalAction,
           version: p.version,
           status: p.status,
         },
@@ -225,6 +232,12 @@ export class ConsentService implements OnModuleInit {
             ? { consentValidityDays: dto.consentValidityDays }
             : {}),
           ...(dto.required !== undefined ? { required: dto.required } : {}),
+          ...(dto.withdrawalAction !== undefined
+            ? { withdrawalAction: dto.withdrawalAction as any }
+            : {}),
+          ...(dto.exceptionNote !== undefined
+            ? { exceptionNote: dto.exceptionNote ? dto.exceptionNote.trim() : null }
+            : {}),
           ...(dto.processorVendorIds !== undefined
             ? { processorVendorIds: dto.processorVendorIds }
             : {}),
@@ -376,14 +389,24 @@ export class ConsentService implements OnModuleInit {
     let affectedReconsentCount = 0;
 
     const created = await this.consentPrisma.$transaction(async (tx: any) => {
+      const normalizedLang = (dto.language || 'en').trim().toLowerCase();
+      let nextVersion = dto.version;
+      if (!nextVersion) {
+        const latestNotice = await tx.notice.findFirst({
+          where: { organizationId, language: normalizedLang },
+          orderBy: { version: 'desc' },
+          select: { version: true },
+        });
+        nextVersion = latestNotice ? latestNotice.version + 1 : 1;
+      }
       const n = await tx.notice.create({
         data: {
           organizationId,
           title: dto.title?.trim() || null,
           purposeIds: dto.purposeIds || [],
-          language: (dto.language || 'en').trim().toLowerCase(),
+          language: normalizedLang,
           text: dto.text,
-          version: dto.version ?? 1,
+          version: nextVersion,
           status,
           materialChange,
           reconsentGraceDays,
@@ -979,6 +1002,10 @@ export class ConsentService implements OnModuleInit {
 
       // 10. Enqueue minimal-payload integration event & deliveries from outbox transaction
       const integrationEventType = mapActionToEventType(event.action);
+      const requiredAction =
+        event.action === 'WITHDRAW' || event.action === 'EXPIRE'
+          ? (purpose as any).withdrawalAction || 'STOP_PROCESSING'
+          : null;
       if (integrationEventType && this.integrationsService) {
         await this.integrationsService.enqueueIntegrationEventsTx(tx, {
           organizationId,
@@ -989,6 +1016,7 @@ export class ConsentService implements OnModuleInit {
           subjectSeq: seq,
           purposeCode: purpose.code,
           action: event.action,
+          requiredAction,
           noticeVersion,
           occurredAt,
         });
@@ -1000,6 +1028,7 @@ export class ConsentService implements OnModuleInit {
         state,
         purposeCode: purpose.code,
         purposeName: purpose.name,
+        requiredAction,
         processorVendorIds: purpose.processorVendorIds || [],
         subjectExternalRef: subject.externalRef,
         ...(piiWarnings.length > 0 ? { piiWarnings } : {}),
@@ -1034,6 +1063,7 @@ export class ConsentService implements OnModuleInit {
           action: result.event?.action,
           purposeCode: result.purposeCode,
           purposeName: result.purposeName,
+          requiredAction: result.requiredAction,
           processorVendorIds: result.processorVendorIds,
           subjectExternalRef: result.subjectExternalRef,
         },
@@ -1207,7 +1237,19 @@ export class ConsentService implements OnModuleInit {
           return orgs.map((o) => o.id);
         });
 
-    const checkpoints: Array<{ organizationId: string; eventCount: number; headHash: string }> = [];
+    const checkpoints: Array<{
+      organizationId: string;
+      checkpointDate: string;
+      eventCount: number;
+      headHash: string;
+      auditLogCount: number;
+      auditLogDigest: string;
+    }> = [];
+
+    const now = new Date();
+    const checkpointDate = now.toISOString().slice(0, 10);
+    const dayStart = new Date(`${checkpointDate}T00:00:00.000Z`);
+    const dayEnd = new Date(`${checkpointDate}T23:59:59.999Z`);
 
     for (const orgId of orgIds) {
       const events = await TenantContext.run({ organizationId: orgId }, async () => {
@@ -1218,7 +1260,19 @@ export class ConsentService implements OnModuleInit {
         });
       });
 
-      if (!targetOrganizationId && events.length === 0) {
+      const auditEntries = await TenantContext.run({ organizationId: orgId }, async () => {
+        return await this.mainPrisma.auditLogEntry.findMany({
+          where: {
+            organizationId: orgId,
+            createdAt: { gte: dayStart, lte: dayEnd },
+            NOT: { action: 'CONSENT_CHAIN_CHECKPOINT', entityType: 'CONSENT_LEDGER' },
+          },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: { id: true, createdAt: true },
+        });
+      });
+
+      if (!targetOrganizationId && events.length === 0 && auditEntries.length === 0) {
         continue;
       }
 
@@ -1236,7 +1290,46 @@ export class ConsentService implements OnModuleInit {
         .update(canonicalHeads || 'EMPTY', 'utf8')
         .digest('hex');
 
+      const canonicalAuditDigestInput = auditEntries
+        .map((e) => `${e.id}:${e.createdAt.toISOString()}`)
+        .join('\n');
+      const auditLogDigest = crypto
+        .createHash('sha256')
+        .update(canonicalAuditDigestInput, 'utf8')
+        .digest('hex');
+
       await TenantContext.run({ organizationId: orgId }, async () => {
+        await this.consentPrisma.consentCheckpoint.upsert({
+          where: {
+            organizationId_checkpointDate: {
+              organizationId: orgId,
+              checkpointDate,
+            },
+          },
+          update: {
+            eventCount: events.length,
+            subjectCount: Object.keys(subjectHeads).length,
+            headHash,
+            auditLogCount: auditEntries.length,
+            auditLogDigest,
+            auditLogFrom: dayStart,
+            auditLogTo: dayEnd,
+            checkpointedAt: now,
+          },
+          create: {
+            organizationId: orgId,
+            checkpointDate,
+            eventCount: events.length,
+            subjectCount: Object.keys(subjectHeads).length,
+            headHash,
+            auditLogCount: auditEntries.length,
+            auditLogDigest,
+            auditLogFrom: dayStart,
+            auditLogTo: dayEnd,
+            checkpointedAt: now,
+          },
+        });
+
         await this.auditLogsService.log({
           organizationId: orgId,
           actorId: 'SYSTEM_CHECKPOINT',
@@ -1244,16 +1337,26 @@ export class ConsentService implements OnModuleInit {
           entityType: 'CONSENT_LEDGER',
           entityId: orgId,
           metadata: {
+            checkpointDate,
             eventCount: events.length,
             subjectCount: Object.keys(subjectHeads).length,
             headHash,
             subjectHeads,
-            checkpointedAt: new Date().toISOString(),
+            auditLogCount: auditEntries.length,
+            auditLogDigest,
+            checkpointedAt: now.toISOString(),
           },
         });
       });
 
-      checkpoints.push({ organizationId: orgId, eventCount: events.length, headHash });
+      checkpoints.push({
+        organizationId: orgId,
+        checkpointDate,
+        eventCount: events.length,
+        headHash,
+        auditLogCount: auditEntries.length,
+        auditLogDigest,
+      });
     }
 
     return checkpoints;
@@ -1427,6 +1530,8 @@ export class ConsentService implements OnModuleInit {
         type: true,
         prefix: true,
         allowedOrigins: true,
+        registeredPurposes: true,
+        scopes: true,
         rateLimitPerMin: true,
         status: true,
         lastUsedAt: true,
@@ -1439,6 +1544,12 @@ export class ConsentService implements OnModuleInit {
   async createApiKey(organizationId: string, actorId: string, dto: CreateConsentApiKeyDto) {
     const pair = generateApiKeyPair(dto.type);
     const allowedOrigins = (dto.allowedOrigins || []).map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+    const registeredPurposes = Array.from(
+      new Set((dto.registeredPurposes || []).map((p) => p.trim().toUpperCase()).filter(Boolean)),
+    );
+    const scopes = Array.from(
+      new Set((dto.scopes || []).map((s) => s.trim().toUpperCase()).filter(Boolean)),
+    );
     const rateLimitPerMin = dto.rateLimitPerMin ?? (dto.type === 'PUBLISHABLE' ? 120 : 600);
 
     const apiKey = await this.consentPrisma.$transaction(async (tx: any) => {
@@ -1450,6 +1561,8 @@ export class ConsentService implements OnModuleInit {
           prefix: pair.prefix,
           keyHash: pair.keyHash,
           allowedOrigins,
+          registeredPurposes,
+          scopes,
           rateLimitPerMin,
           status: 'ACTIVE',
           createdById: actorId,
@@ -1460,6 +1573,8 @@ export class ConsentService implements OnModuleInit {
           type: true,
           prefix: true,
           allowedOrigins: true,
+          registeredPurposes: true,
+          scopes: true,
           rateLimitPerMin: true,
           status: true,
           createdAt: true,
@@ -1475,6 +1590,8 @@ export class ConsentService implements OnModuleInit {
           type: created.type,
           prefix: created.prefix,
           allowedOriginsCount: allowedOrigins.length,
+          registeredPurposesCount: registeredPurposes.length,
+          scopes,
           rateLimitPerMin,
         },
       });
@@ -1507,6 +1624,8 @@ export class ConsentService implements OnModuleInit {
           prefix: pair.prefix,
           keyHash: pair.keyHash,
           allowedOrigins: existing.allowedOrigins,
+          registeredPurposes: existing.registeredPurposes || [],
+          scopes: existing.scopes || [],
           rateLimitPerMin: existing.rateLimitPerMin,
           status: 'ACTIVE',
           createdById: actorId,
@@ -1517,6 +1636,8 @@ export class ConsentService implements OnModuleInit {
           type: true,
           prefix: true,
           allowedOrigins: true,
+          registeredPurposes: true,
+          scopes: true,
           rateLimitPerMin: true,
           status: true,
           createdAt: true,
@@ -1785,7 +1906,151 @@ export class ConsentService implements OnModuleInit {
     return { expiredCount, skippedCount };
   }
 
-  async checkConsent(organizationId: string, dto: CheckConsentDto) {
+  async listPurposeDeviations(organizationId: string) {
+    return this.consentPrisma.consentPurposeDeviation.findMany({
+      where: { organizationId },
+      orderBy: [{ lastSeenAt: 'desc' }],
+      take: 200,
+      select: {
+        id: true,
+        systemName: true,
+        purposeCode: true,
+        reason: true,
+        count: true,
+        firstSeenAt: true,
+        lastSeenAt: true,
+      },
+    });
+  }
+
+  private async recordPurposeDeviation(
+    organizationId: string,
+    params: {
+      apiKeyId?: string;
+      systemName: string;
+      purposeCode: string;
+      reason: 'UNREGISTERED_FOR_SYSTEM' | 'UNKNOWN_PURPOSE';
+    },
+  ) {
+    const now = new Date();
+    const dayKey = now.toISOString().slice(0, 10);
+    const systemName = (params.systemName || 'UNKNOWN_SYSTEM').trim().slice(0, 120);
+    const purposeCode = (params.purposeCode || 'UNKNOWN').trim().toUpperCase().slice(0, 64);
+
+    await TenantContext.run({ organizationId }, async () => {
+      await this.consentPrisma.consentPurposeDeviation.upsert({
+        where: {
+          organizationId_systemName_purposeCode: {
+            organizationId,
+            systemName,
+            purposeCode,
+          },
+        },
+        update: {
+          count: { increment: 1 },
+          lastSeenAt: now,
+          reason: params.reason,
+          ...(params.apiKeyId ? { apiKeyId: params.apiKeyId } : {}),
+        },
+        create: {
+          organizationId,
+          apiKeyId: params.apiKeyId || null,
+          systemName,
+          purposeCode,
+          reason: params.reason,
+          count: 1,
+          firstSeenAt: now,
+          lastSeenAt: now,
+        },
+      });
+    });
+
+    // Deduplicated compliance task per system + purpose + day (zero PII)
+    if (this.complianceTasksService) {
+      try {
+        await TenantContext.run({ organizationId }, async () => {
+          const admin =
+            (await this.mainPrisma.user.findFirst({
+              where: { organizationId, role: Role.ADMIN },
+              orderBy: { createdAt: 'asc' },
+              select: { id: true, name: true, email: true, role: true },
+            })) ||
+            (await this.mainPrisma.user.findFirst({
+              where: { organizationId },
+              orderBy: { createdAt: 'asc' },
+              select: { id: true, name: true, email: true, role: true },
+            }));
+          if (!admin) return;
+
+          const obligationRef = `consent-purpose-deviation:${dayKey}:${systemName}:${purposeCode}`;
+          await TenantContext.run({ organizationId, userId: admin.id }, async () => {
+            const existing = await this.mainPrisma.complianceTask.findFirst({
+              where: { organizationId, obligationReference: obligationRef, deletedAt: null },
+              select: { id: true },
+            });
+            if (existing) return;
+
+            const task = await this.complianceTasksService!.create(
+              {
+                userId: admin.id,
+                organizationId,
+                role: (admin.role as Role) || Role.ADMIN,
+              },
+              {
+                title: `Purpose deviation: "${systemName}" used "${purposeCode}"`,
+                description: `Source system "${systemName}" invoked the Consent API with purposeCode "${purposeCode}" (${params.reason}) on ${dayKey}. Review registered purposes for this API key.`,
+                owner: admin.name || admin.email,
+                dueDate: new Date(now.getTime() + 86_400_000).toISOString(),
+                status: TaskStatus.NOT_STARTED,
+                cadence: ObligationCadence.ONE_OFF,
+                category: 'CONSENT_PURPOSE_DEVIATION',
+                obligationReference: obligationRef,
+              },
+            );
+
+            await this.auditLogsService.log({
+              organizationId,
+              actorId: admin.id,
+              action: 'CONSENT_PURPOSE_DEVIATION_DETECTED',
+              entityType: 'ComplianceTask',
+              entityId: task.id,
+              metadata: {
+                systemName,
+                purposeCode,
+                reason: params.reason,
+                dayKey,
+              },
+            });
+          });
+        });
+      } catch (err: any) {
+        this.logger.warn(`Purpose deviation task warning: ${err?.message}`);
+      }
+    }
+  }
+
+  private detectDeviationReason(
+    purpose: any,
+    code: string,
+    keyContext?: { registeredPurposes?: string[] },
+  ): 'UNKNOWN_PURPOSE' | 'UNREGISTERED_FOR_SYSTEM' | null {
+    if (!purpose) {
+      return 'UNKNOWN_PURPOSE';
+    }
+    const registered = (keyContext?.registeredPurposes || [])
+      .map((p) => p.trim().toUpperCase())
+      .filter(Boolean);
+    if (registered.length > 0 && !registered.includes('*') && !registered.includes(code)) {
+      return 'UNREGISTERED_FOR_SYSTEM';
+    }
+    return null;
+  }
+
+  async checkConsent(
+    organizationId: string,
+    dto: CheckConsentDto,
+    keyContext?: { id?: string; name?: string; registeredPurposes?: string[] },
+  ) {
     if (dto.checks && Array.isArray(dto.checks)) {
       if (dto.checks.length > 100) {
         throw new BadRequestException('Bulk check supports at most 100 items per request.');
@@ -1844,6 +2109,19 @@ export class ConsentService implements OnModuleInit {
         states.map((st) => [`${st.subjectId}::${st.purposeId}`, st]),
       );
 
+      for (const code of codes) {
+        const purpose = purposeByCode.get(code);
+        const devReason = this.detectDeviationReason(purpose, code, keyContext);
+        if (devReason && keyContext) {
+          await this.recordPurposeDeviation(organizationId, {
+            apiKeyId: keyContext.id,
+            systemName: keyContext.name || 'UNKNOWN_SYSTEM',
+            purposeCode: code,
+            reason: devReason,
+          });
+        }
+      }
+
       const results = dto.checks.map((item) => {
         const ref = item.subjectRef.trim();
         const code = item.purposeCode.trim().toUpperCase();
@@ -1875,6 +2153,16 @@ export class ConsentService implements OnModuleInit {
         select: { id: true, isMinor: true, guardianSubjectId: true },
       }),
     ]);
+
+    const devReason = this.detectDeviationReason(purpose, code, keyContext);
+    if (devReason && keyContext) {
+      await this.recordPurposeDeviation(organizationId, {
+        apiKeyId: keyContext.id,
+        systemName: keyContext.name || 'UNKNOWN_SYSTEM',
+        purposeCode: code,
+        reason: devReason,
+      });
+    }
 
     const state =
       purpose && subject
@@ -1941,7 +2229,12 @@ export class ConsentService implements OnModuleInit {
     }
   }
 
-  async captureConsent(organizationId: string, actorId: string, dto: CaptureConsentDto) {
+  async captureConsent(
+    organizationId: string,
+    actorId: string,
+    dto: CaptureConsentDto,
+    keyContext?: { id?: string; name?: string; registeredPurposes?: string[] },
+  ) {
     const payload = verifySubjectToken(dto.subjectToken, organizationId);
     if (dto.subjectRef && dto.subjectRef.trim() !== payload.subjectRef) {
       throw new ForbiddenException('Subject token does not match requested subjectRef.');
@@ -1949,6 +2242,25 @@ export class ConsentService implements OnModuleInit {
     await this.assertSubjectTokenNotRevoked(organizationId, payload);
     if (!dto.purposes || dto.purposes.length === 0) {
       throw new BadRequestException('At least one purpose action is required.');
+    }
+
+    const requestedCodes = dto.purposes.map((p) => p.code.trim().toUpperCase());
+    const purposes = await this.consentPrisma.purpose.findMany({
+      where: { organizationId, code: { in: requestedCodes }, status: 'ACTIVE' },
+    });
+    const purposeByCode = new Map(purposes.map((p) => [p.code, p]));
+
+    for (const code of requestedCodes) {
+      const purpose = purposeByCode.get(code);
+      const devReason = this.detectDeviationReason(purpose, code, keyContext);
+      if (devReason && keyContext) {
+        await this.recordPurposeDeviation(organizationId, {
+          apiKeyId: keyContext.id,
+          systemName: keyContext.name || 'UNKNOWN_SYSTEM',
+          purposeCode: code,
+          reason: devReason,
+        });
+      }
     }
 
     const notice = await this.consentPrisma.notice.findFirst({
@@ -1963,12 +2275,6 @@ export class ConsentService implements OnModuleInit {
         `No ACTIVE consent notice found for version ${dto.noticeVersion}.`,
       );
     }
-
-    const requestedCodes = dto.purposes.map((p) => p.code.trim().toUpperCase());
-    const purposes = await this.consentPrisma.purpose.findMany({
-      where: { organizationId, code: { in: requestedCodes }, status: 'ACTIVE' },
-    });
-    const purposeByCode = new Map(purposes.map((p) => [p.code, p]));
 
     for (const code of requestedCodes) {
       const purpose = purposeByCode.get(code);

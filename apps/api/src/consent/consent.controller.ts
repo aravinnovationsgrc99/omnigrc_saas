@@ -593,6 +593,15 @@ export class ConsentController {
     return this.consentService.revokeApiKey(organizationId, actorId, id);
   }
 
+  @Get('deviations')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.EXTERNAL_AUDITOR, Role.MSSP_ADMIN, Role.MSSP_ANALYST)
+  async listPurposeDeviations(@CurrentUser('organizationId') organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required.');
+    }
+    return this.consentService.listPurposeDeviations(organizationId);
+  }
+
   // ==========================================
   // 5. INTEGRATION REGISTRY & DELIVERIES (PHASE 3)
   // ==========================================

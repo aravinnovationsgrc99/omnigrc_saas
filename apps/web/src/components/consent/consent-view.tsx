@@ -52,6 +52,8 @@ interface ConsentViewProps {
   onNavigateToView?: (view: string, params?: Record<string, any>) => void;
 }
 
+type WithdrawalActionType = 'STOP_PROCESSING' | 'ANONYMISE' | 'DELETE' | 'QUARANTINE' | 'ARCHIVE';
+
 interface PurposeItem {
   id: string;
   code: string;
@@ -62,6 +64,8 @@ interface PurposeItem {
   retentionDays: number;
   consentValidityDays?: number | null;
   required: boolean;
+  withdrawalAction?: WithdrawalActionType;
+  exceptionNote?: string | null;
   processorVendorIds: string[];
   version: number;
   status: 'DRAFT' | 'ACTIVE' | 'RETIRED';
@@ -180,6 +184,19 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [pRetention, setPRetention] = useState(365);
   const [pValidity, setPValidity] = useState<string>('');
   const [pRequired, setPRequired] = useState(false);
+  const [pWithdrawalAction, setPWithdrawalAction] = useState<WithdrawalActionType>('STOP_PROCESSING');
+  const [pExceptionNote, setPExceptionNote] = useState('');
+  const [deviations, setDeviations] = useState<
+    Array<{
+      id: string;
+      systemName: string;
+      purposeCode: string;
+      reason: string;
+      count: number;
+      firstSeenAt: string;
+      lastSeenAt: string;
+    }>
+  >([]);
 
   const [noticeModalOpen, setNoticeModalOpen] = useState(false);
   const [editingNotice, setEditingNotice] = useState<NoticeItem | null>(null);
@@ -229,6 +246,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [retentionDays, setRetentionDays] = useState<number>(1095);
   const [dsrDueDays, setDsrDueDays] = useState<number>(30);
   const [dsrDueByType, setDsrDueByType] = useState<Record<string, number>>({});
+  const [dsrResponseTemplates, setDsrResponseTemplates] = useState<Record<string, string>>({});
   const [noticeApprovalRequired, setNoticeApprovalRequired] = useState<boolean>(false);
   const [noticeApprovalEnvForced, setNoticeApprovalEnvForced] = useState<boolean>(false);
   const [defaultLinkTtlDays, setDefaultLinkTtlDays] = useState<number>(30);
@@ -252,6 +270,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
       type: 'PUBLISHABLE' | 'SECRET';
       prefix: string;
       allowedOrigins: string[];
+      registeredPurposes?: string[];
+      scopes?: string[];
       rateLimitPerMin: number;
       status: 'ACTIVE' | 'REVOKED';
       lastUsedAt?: string | null;
@@ -264,6 +284,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
   const [kName, setKName] = useState('');
   const [kType, setKType] = useState<'PUBLISHABLE' | 'SECRET'>('PUBLISHABLE');
   const [kOrigins, setKOrigins] = useState('http://localhost:4100, http://127.0.0.1:4100');
+  const [kRegisteredPurposes, setKRegisteredPurposes] = useState('');
+  const [kScopes, setKScopes] = useState('');
   const [kRateLimit, setKRateLimit] = useState(120);
   const [revealedPlaintextKey, setRevealedPlaintextKey] = useState<string | null>(null);
 
@@ -314,7 +336,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         ? `?search=${encodeURIComponent(searchQuery.trim())}`
         : '';
       const fParam = delivFilter && delivFilter !== 'all' ? `?filter=${encodeURIComponent(delivFilter)}` : '';
-      const [pList, nList, sList, kList, oStat, intList, delRes, dsrRows, packRows, settingsRes, licRes, assigneeRows] = await Promise.all([
+      const [pList, nList, sList, kList, oStat, intList, delRes, dsrRows, packRows, settingsRes, licRes, assigneeRows, deviationRows] = await Promise.all([
         apiRequest<PurposeItem[]>('/consent/purposes'),
         apiRequest<NoticeItem[]>('/consent/notices'),
         apiRequest<SubjectSummary[]>(`/consent/subjects${qs}`),
@@ -327,11 +349,13 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         apiRequest<any>('/consent/settings').catch(() => null),
         apiRequest<any>('/consent/license-status').catch(() => null),
         apiRequest<any[]>('/consent/assignees').catch(() => []),
+        apiRequest<any[]>('/consent/deviations').catch(() => []),
       ]);
       if (licRes && licRes.state) {
         setConsentLicenseState(licRes);
       }
       setAssignees(Array.isArray(assigneeRows) ? assigneeRows : []);
+      setDeviations(Array.isArray(deviationRows) ? deviationRows : []);
       setPurposes(Array.isArray(pList) ? pList : []);
       setNotices(Array.isArray(nList) ? nList : []);
       setSubjects(Array.isArray(sList) ? sList : []);
@@ -348,6 +372,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         setRetentionDays(settingsRes.postErasureRetentionDays ?? 1095);
         setDsrDueDays(settingsRes.dsrDefaultDueDays ?? 30);
         setDsrDueByType(settingsRes.dsrDueDaysByType || {});
+        setDsrResponseTemplates(settingsRes.dsrResponseTemplates || {});
         setNoticeApprovalRequired(Boolean(settingsRes.noticeApprovalRequired));
         setNoticeApprovalEnvForced(Boolean(settingsRes.noticeApprovalEnvForced));
         setDefaultLinkTtlDays(settingsRes.defaultLinkTtlDays ?? 30);
@@ -465,6 +490,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             retentionDays: Number(pRetention),
             consentValidityDays: pValidity.trim() ? Number(pValidity) : null,
             required: pRequired,
+            withdrawalAction: pWithdrawalAction,
+            exceptionNote: pExceptionNote.trim() || null,
           }),
         });
         showToast('Purpose updated.', 'success');
@@ -480,6 +507,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             retentionDays: Number(pRetention),
             consentValidityDays: pValidity.trim() ? Number(pValidity) : null,
             required: pRequired,
+            withdrawalAction: pWithdrawalAction,
+            exceptionNote: pExceptionNote.trim() || undefined,
           }),
         });
         showToast('Purpose created.', 'success');
@@ -710,6 +739,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         body: JSON.stringify({
           dsrDefaultDueDays: Number(dsrDueDays),
           dsrDueDaysByType: dsrDueByType,
+          dsrResponseTemplates,
           postErasureRetentionDays: Number(retentionDays),
           noticeApprovalRequired,
           defaultLinkTtlDays: Number(defaultLinkTtlDays),
@@ -765,12 +795,22 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
+      const registeredPurposes = kRegisteredPurposes
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const scopes = kScopes
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
       const res = await apiRequest<{ apiKey: any; plaintextKey: string }>('/consent/api-keys', {
         method: 'POST',
         body: JSON.stringify({
           name: kName,
           type: kType,
           allowedOrigins: kType === 'PUBLISHABLE' ? allowedOrigins : [],
+          registeredPurposes,
+          scopes,
           rateLimitPerMin: Number(kRateLimit) || 120,
         }),
       });
@@ -989,6 +1029,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     setPRetention(365);
     setPValidity('');
     setPRequired(false);
+    setPWithdrawalAction('STOP_PROCESSING');
+    setPExceptionNote('');
     setPurposeModalOpen(true);
   };
 
@@ -1002,6 +1044,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
     setPRetention(p.retentionDays);
     setPValidity(p.consentValidityDays != null ? String(p.consentValidityDays) : '');
     setPRequired(p.required);
+    setPWithdrawalAction(p.withdrawalAction || 'STOP_PROCESSING');
+    setPExceptionNote(p.exceptionNote || '');
     setPurposeModalOpen(true);
   };
 
@@ -1206,75 +1250,138 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
 
       {/* TAB 1: PURPOSES */}
       {!loading && !error && tab === 'purposes' && (
-        purposes.length === 0 ? (
-          <EmptyState
-            icon={ShieldCheck}
-            title="No consent purposes configured"
-            description="Next step: define at least one data-processing purpose (for example, Billing or Marketing) before publishing notices or collecting consent."
-            actionLabel={canManage ? 'Create First Purpose' : undefined}
-            onAction={canManage ? openCreatePurpose : undefined}
-          />
-        ) : (
-          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                  <th className="py-3 px-4">Code &amp; Name</th>
-                  <th className="py-3 px-4">Legal Basis</th>
-                  <th className="py-3 px-4">Categories</th>
-                  <th className="py-3 px-4">Retention</th>
-                  <th className="py-3 px-4">Status</th>
-                  {canManage && <th className="py-3 px-4 text-right">Actions</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {purposes.map((p) => {
-                  return (
-                    <tr key={p.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4">
-                        <div className="font-mono text-[11px] font-bold text-teal-800">{p.code} · v{p.version}</div>
-                        <div className="font-semibold text-slate-900 mt-0.5">{p.name}</div>
-                        {p.description && <div className="text-[11px] text-slate-500 mt-0.5">{p.description}</div>}
-                      </td>
-                      <td className="py-3 px-4 text-slate-700">
-                        {p.legalBasis} {p.required ? <span className="ml-1 text-[10px] font-semibold text-amber-700">(Required)</span> : null}
-                      </td>
-                      <td className="py-3 px-4 text-slate-600">{(p.dataCategories || []).join(', ') || '—'}</td>
-                      <td className="py-3 px-4 text-slate-700">{p.retentionDays} days</td>
-                      <td className="py-3 px-4"><StatusBadge label={p.status} variant={statusVariant(p.status)} /></td>
-                      {canManage && (
-                        <td className="py-3 px-4 text-right space-x-2">
-                          {p.status === 'DRAFT' && (
-                            <button
-                              type="button"
-                              className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline"
-                              onClick={async () => {
-                                await apiRequest(`/consent/purposes/${p.id}`, {
-                                  method: 'PATCH',
-                                  body: JSON.stringify({ status: 'ACTIVE' }),
-                                });
-                                showToast(`Purpose ${p.code} activated.`, 'success');
-                                await loadAll(subjectSearch);
-                              }}
-                            >
-                              Activate
-                            </button>
+        <div className="space-y-4">
+          {purposes.length === 0 ? (
+            <EmptyState
+              icon={ShieldCheck}
+              title="No consent purposes configured"
+              description="Next step: define at least one data-processing purpose (for example, Billing or Marketing) before publishing notices or collecting consent."
+              actionLabel={canManage ? 'Create First Purpose' : undefined}
+              onAction={canManage ? openCreatePurpose : undefined}
+            />
+          ) : (
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Code &amp; Name</th>
+                    <th className="py-3 px-4">Legal Basis</th>
+                    <th className="py-3 px-4">Withdrawal Action</th>
+                    <th className="py-3 px-4">Retention</th>
+                    <th className="py-3 px-4">Status</th>
+                    {canManage && <th className="py-3 px-4 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {purposes.map((p) => {
+                    return (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4">
+                          <div className="font-mono text-[11px] font-bold text-teal-800">{p.code} · v{p.version}</div>
+                          <div className="font-semibold text-slate-900 mt-0.5">{p.name}</div>
+                          {p.description && <div className="text-[11px] text-slate-500 mt-0.5">{p.description}</div>}
+                          {(p.dataCategories || []).length > 0 && (
+                            <div className="text-[10px] text-slate-500 mt-0.5">Categories: {(p.dataCategories || []).join(', ')}</div>
                           )}
-                          <button className="text-slate-600 hover:text-teal-700" title="Edit purpose" onClick={() => openEditPurpose(p)}>
-                            <Edit3 size={14} />
-                          </button>
-                          <button className="text-slate-500 hover:text-red-600" title="Delete or retire purpose" onClick={() => handleDeletePurpose(p)}>
-                            <Trash2 size={14} />
-                          </button>
                         </td>
-                      )}
+                        <td className="py-3 px-4 text-slate-700">
+                          {p.legalBasis} {p.required ? <span className="ml-1 text-[10px] font-semibold text-amber-700">(Required)</span> : null}
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusBadge
+                            label={p.withdrawalAction || 'STOP_PROCESSING'}
+                            variant={p.withdrawalAction && p.withdrawalAction !== 'STOP_PROCESSING' ? 'amber' : 'slate'}
+                          />
+                          {p.exceptionNote && (
+                            <div className="text-[11px] text-slate-600 mt-1 max-w-xs">{p.exceptionNote}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-slate-700">{p.retentionDays} days</td>
+                        <td className="py-3 px-4"><StatusBadge label={p.status} variant={statusVariant(p.status)} /></td>
+                        {canManage && (
+                          <td className="py-3 px-4 text-right space-x-2">
+                            {p.status === 'DRAFT' && (
+                              <button
+                                type="button"
+                                className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline"
+                                onClick={async () => {
+                                  await apiRequest(`/consent/purposes/${p.id}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ status: 'ACTIVE' }),
+                                  });
+                                  showToast(`Purpose ${p.code} activated.`, 'success');
+                                  await loadAll(subjectSearch);
+                                }}
+                              >
+                                Activate
+                              </button>
+                            )}
+                            <button className="text-slate-600 hover:text-teal-700" title="Edit purpose" onClick={() => openEditPurpose(p)}>
+                              <Edit3 size={14} />
+                            </button>
+                            <button className="text-slate-500 hover:text-red-600" title="Delete or retire purpose" onClick={() => handleDeletePurpose(p)}>
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Purpose Deviation Alerts (no personal data) */}
+          <div
+            data-testid="purpose-deviations-panel"
+            className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs"
+          >
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <ShieldAlert size={15} className="text-amber-700" />
+                  Purpose Deviation Alerts ({deviations.length})
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Records when an API key (source system) calls check/capture with an unknown or unregistered purposeCode. Contains zero personal data.
+                </p>
+              </div>
+            </div>
+            {deviations.length === 0 ? (
+              <div className="p-4 text-xs text-slate-500">
+                No purpose deviations recorded.
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th className="py-2.5 px-4">System (Key Label)</th>
+                    <th className="py-2.5 px-4">Purpose Code</th>
+                    <th className="py-2.5 px-4">Reason</th>
+                    <th className="py-2.5 px-4">Count</th>
+                    <th className="py-2.5 px-4">First Seen</th>
+                    <th className="py-2.5 px-4">Last Seen</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {deviations.map((dev) => (
+                    <tr key={dev.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-4 font-semibold text-slate-900">{dev.systemName}</td>
+                      <td className="py-2.5 px-4 font-mono text-rose-800 font-bold">{dev.purposeCode}</td>
+                      <td className="py-2.5 px-4">
+                        <StatusBadge label={dev.reason} variant="amber" />
+                      </td>
+                      <td className="py-2.5 px-4 font-mono font-bold">{dev.count}</td>
+                      <td className="py-2.5 px-4 text-slate-600">{new Date(dev.firstSeenAt).toLocaleString()}</td>
+                      <td className="py-2.5 px-4 text-slate-600">{new Date(dev.lastSeenAt).toLocaleString()}</td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
-        )
+        </div>
       )}
 
       {/* TAB 2: NOTICES */}
@@ -1760,7 +1867,14 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                         <td className="py-3 px-4 font-medium text-slate-800">{d.integration?.name}</td>
                         <td className="py-3 px-4">
                           <div className="font-mono text-slate-800">{d.outboxEvent?.subjectRef || 'NOTICE'}</div>
-                          <div className="text-[11px] text-slate-500">{d.outboxEvent?.purposeCode || '-'}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {d.outboxEvent?.purposeCode || '-'}
+                            {d.outboxEvent?.payload?.requiredAction && (
+                              <span className="ml-1.5 font-mono text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                {d.outboxEvent.payload.requiredAction}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-4">
                           <StatusBadge
@@ -2156,6 +2270,41 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                   </div>
                 ))}
               </div>
+              <div className="space-y-2 pt-2 border-t border-slate-100" data-testid="dsr-response-templates-editor">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800">
+                    DSR Response Templates (Optional — Org-Authored, No Legal Wording Shipped)
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Configure organization-approved closing response templates per DSR type. Left blank by default until authored by your team.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {['ACCESS', 'CORRECTION', 'ERASURE', 'WITHDRAWAL', 'GRIEVANCE', 'NOMINATION'].map((t) => (
+                    <div key={t}>
+                      <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                        {t} Response Template
+                      </label>
+                      <textarea
+                        rows={2}
+                        disabled={!isAdmin}
+                        data-testid={`dsr-response-template-${t}`}
+                        placeholder={`Optional org-authored response template for ${t} (none shipped)...`}
+                        value={dsrResponseTemplates[t] ?? ''}
+                        onChange={(e) =>
+                          setDsrResponseTemplates((prev) => {
+                            const next = { ...prev };
+                            if (e.target.value === '') delete next[t];
+                            else next[t] = e.target.value;
+                            return next;
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2237,6 +2386,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                     {isAdmin && (
                       <input
                         type="file"
+                        data-testid="consent-logo-upload-input"
                         accept="image/png,image/jpeg,image/webp"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
@@ -2321,6 +2471,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                     setKName('');
                     setKType('PUBLISHABLE');
                     setKOrigins('http://localhost:4100, http://127.0.0.1:4100');
+                    setKRegisteredPurposes('');
+                    setKScopes('');
                     setKRateLimit(120);
                     setKeyModalOpen(true);
                   }}
@@ -2343,7 +2495,8 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                     <th className="py-3 px-4">Name &amp; Prefix</th>
                     <th className="py-3 px-4">Type</th>
-                    <th className="py-3 px-4">Allowed Origins</th>
+                    <th className="py-3 px-4">Allowed Origins / Scopes</th>
+                    <th className="py-3 px-4">Registered Purposes</th>
                     <th className="py-3 px-4">Rate Limit</th>
                     <th className="py-3 px-4">Status</th>
                     {isAdmin && <th className="py-3 px-4 text-right">Actions</th>}
@@ -2357,7 +2510,15 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                         <div className="font-mono text-[11px] text-slate-500">{k.prefix}...</div>
                       </td>
                       <td className="py-3 px-4 font-mono">{k.type}</td>
-                      <td className="py-3 px-4 text-slate-600">{(k.allowedOrigins || []).join(', ') || '—'}</td>
+                      <td className="py-3 px-4 text-slate-600">
+                        <div>{(k.allowedOrigins || []).join(', ') || '—'}</div>
+                        {(k.scopes || []).length > 0 && (
+                          <div className="text-[10px] font-mono text-teal-800">Scopes: {(k.scopes || []).join(', ')}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
+                        {(k.registeredPurposes || []).length > 0 ? (k.registeredPurposes || []).join(', ') : 'All active'}
+                      </td>
                       <td className="py-3 px-4">{k.rateLimitPerMin}/min</td>
                       <td className="py-3 px-4">
                         <StatusBadge label={k.status} variant={k.status === 'ACTIVE' ? 'teal' : 'rose'} />
@@ -2546,6 +2707,16 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                 <input value={kOrigins} onChange={(e) => setKOrigins(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
               </div>
             )}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Registered Purpose Codes (comma-separated, blank = all active)</label>
+              <input value={kRegisteredPurposes} onChange={(e) => setKRegisteredPurposes(e.target.value)} placeholder="CARE_COMMUNICATIONS, BILLING_PAYMENTS" className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg" />
+            </div>
+            {kType === 'SECRET' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Optional Key Scopes (comma-separated, e.g. ADMIN for /audit-log/stream)</label>
+                <input value={kScopes} onChange={(e) => setKScopes(e.target.value)} placeholder="ADMIN" className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg" />
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="omni-btn-secondary text-xs px-3 py-2" onClick={() => setKeyModalOpen(false)}>Cancel</button>
               <button type="submit" className="omni-btn-primary text-xs px-4 py-2">Generate Key</button>
@@ -2593,6 +2764,31 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Data Categories (comma-separated)</label>
               <input value={pCategories} onChange={(e) => setPCategories(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div className="grid grid-cols-1 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Withdrawal Enforcement Action</label>
+                <select
+                  value={pWithdrawalAction}
+                  onChange={(e) => setPWithdrawalAction(e.target.value as WithdrawalActionType)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="STOP_PROCESSING">STOP_PROCESSING (Default)</option>
+                  <option value="ANONYMISE">ANONYMISE</option>
+                  <option value="DELETE">DELETE</option>
+                  <option value="QUARANTINE">QUARANTINE</option>
+                  <option value="ARCHIVE">ARCHIVE</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Exception / Retention Note (optional)</label>
+                <input
+                  value={pExceptionNote}
+                  onChange={(e) => setPExceptionNote(e.target.value)}
+                  placeholder="e.g. Statutory tax archive exception"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
             </div>
             <label className="flex items-center gap-2 text-xs text-slate-700">
               <input type="checkbox" checked={pRequired} onChange={(e) => setPRequired(e.target.checked)} />
@@ -3065,6 +3261,10 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
             <p className="text-xs text-slate-600">
               {manualActionTarget.integration?.name} · <span className="font-mono">{manualActionTarget.eventType}</span> for{' '}
               <span className="font-mono font-semibold">{manualActionTarget.outboxEvent?.subjectRef || manualActionTarget.subjectId}</span>
+              {' · '}Required action:{' '}
+              <span className="font-mono font-bold text-amber-800">
+                {manualActionTarget.outboxEvent?.payload?.requiredAction || 'STOP_PROCESSING'}
+              </span>
             </p>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -3138,9 +3338,21 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Resolution Note {['CLOSED', 'COMPLETED', 'REJECTED'].includes(dsrCloseStatus) ? '(Required to close)' : ''}
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Resolution Note {['CLOSED', 'COMPLETED', 'REJECTED'].includes(dsrCloseStatus) ? '(Required to close)' : ''}
+                </label>
+                {dsrResponseTemplates[dsrCloseTarget.type] && (
+                  <button
+                    type="button"
+                    data-testid="dsr-insert-template-btn"
+                    className="text-[11px] font-semibold text-teal-700 hover:underline"
+                    onClick={() => setDsrCloseNote(dsrResponseTemplates[dsrCloseTarget.type])}
+                  >
+                    Insert Org Template
+                  </button>
+                )}
+              </div>
               <textarea
                 required={['CLOSED', 'COMPLETED', 'REJECTED'].includes(dsrCloseStatus)}
                 rows={3}

@@ -1,5 +1,26 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { TenantContext } from '../tenant/tenant.context';
+import { deriveTenantHmacKey } from '../consent/consent-crypto.util';
+
+function stableJson(value: any): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return '[' + value.map((v) => stableJson(v)).join(',') + ']';
+  }
+  const keys = Object.keys(value).sort();
+  return (
+    '{' +
+    keys
+      .filter((k) => value[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${stableJson(value[k])}`)
+      .join(',') +
+    '}'
+  );
+}
 
 /**
  * CONVENTION & COMPLIANCE MANDATE (AI API Flow doc Section 5 / SOW Audit Trail):
@@ -123,6 +144,85 @@ export class AuditLogsService {
       page,
       limit,
       totalPages,
+    };
+  }
+
+  async streamForOrg(
+    organizationId: string,
+    since?: string,
+    limit = 500,
+  ): Promise<{ lines: string[]; nextCursor: string; count: number }> {
+    const safeLimit = Math.min(1000, Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 500));
+    const where: any = { organizationId };
+
+    if (since && since.trim()) {
+      const raw = since.trim();
+      let decoded: { t?: string; id?: string } | null = null;
+      try {
+        const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+        if (parsed && typeof parsed === 'object' && parsed.t && parsed.id) {
+          decoded = parsed;
+        }
+      } catch {
+        decoded = null;
+      }
+
+      if (decoded?.t && decoded?.id) {
+        const cursorDate = new Date(decoded.t);
+        if (Number.isNaN(cursorDate.getTime())) {
+          throw new BadRequestException('Invalid since cursor.');
+        }
+        where.OR = [
+          { createdAt: { gt: cursorDate } },
+          { createdAt: cursorDate, id: { gt: decoded.id } },
+        ];
+      } else {
+        const isoDate = new Date(raw);
+        if (Number.isNaN(isoDate.getTime())) {
+          throw new BadRequestException('Invalid since cursor or ISO timestamp.');
+        }
+        where.createdAt = { gt: isoDate };
+      }
+    }
+
+    const entries = await TenantContext.run({ organizationId }, () =>
+      this.prisma.auditLogEntry.findMany({
+        where,
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: safeLimit,
+      }),
+    );
+
+    const signingKey = deriveTenantHmacKey(organizationId);
+    let lastCursor = since?.trim() || '';
+    const lines = entries.map((e) => {
+      const cursor = Buffer.from(
+        JSON.stringify({ t: e.createdAt.toISOString(), id: e.id }),
+        'utf8',
+      ).toString('base64url');
+      lastCursor = cursor;
+      const payload = {
+        cursor,
+        id: e.id,
+        organizationId: e.organizationId,
+        actorId: e.actorId,
+        action: e.action,
+        entityType: e.entityType,
+        entityId: e.entityId,
+        metadata: (e.metadata as Record<string, any>) || {},
+        createdAt: e.createdAt.toISOString(),
+      };
+      const hmac = crypto
+        .createHmac('sha256', signingKey)
+        .update(stableJson(payload), 'utf8')
+        .digest('hex');
+      return JSON.stringify({ ...payload, hmac });
+    });
+
+    return {
+      lines,
+      nextCursor: lastCursor,
+      count: lines.length,
     };
   }
 }

@@ -401,6 +401,7 @@ async function main() {
   let cmpPubKey = '';
   let cmpWebhookSecret = '';
   let cmpIntegrationId = '';
+  let goldenPatSubjectRef = '';
   let hospitalProc: ChildProcess | null = null;
   let portalProc: ChildProcess | null = null;
   const PORTAL_PORT = 4190;
@@ -492,7 +493,8 @@ async function main() {
       await page.waitForTimeout(1000);
       const portalPage = await context.newPage();
       await portalPage.goto(`http://127.0.0.1:${PORTAL_PORT}/`, { waitUntil: 'networkidle' });
-      await portalPage.fill('#subjectRef', `GOLDEN-PAT-${Date.now()}`);
+      goldenPatSubjectRef = `GOLDEN-PAT-${Date.now()}`;
+      await portalPage.fill('#subjectRef', goldenPatSubjectRef);
       await portalPage.click('#initBtn');
       await portalPage.waitForSelector('button:has-text("Accept All")', { timeout: 10000 });
       await portalPage.click('button:has-text("Accept All")');
@@ -690,6 +692,142 @@ async function main() {
         { timeout: 10000 },
       );
       return `Generated audited Do-Not-Process CSV export (rows ${beforeRows} -> ${beforeRows + 1})`;
+    });
+
+    // 24. CMP Notice Approval via UI buttons (Request Approval -> Approve -> Publish)
+    const materialNoticeTitle = `Golden Material Notice ${Date.now()}`;
+    await runStep('24. CMP Notice Approval via UI Buttons (Request -> Approve -> Publish)', '24-cmp-notice-approval.png', async () => {
+      await navTo(page, 'Consent');
+      await page.click('[data-testid="consent-tab-settings"]');
+      const approvalCheckbox = page.locator('label:has-text("Require Approval Center review") input[type="checkbox"]');
+      if (!(await approvalCheckbox.isChecked())) {
+        await approvalCheckbox.check();
+      }
+      await page.click('button:has-text("Save Consent Settings")');
+      await page.waitForSelector('text=Consent settings', { timeout: 10000 }).catch(() => {});
+
+      await page.click('[data-testid="consent-tab-notices"]');
+      await page.click('button:has-text("New Notice")');
+      const nModal = page.locator('form:has-text("New Consent Notice")');
+      await nModal.locator('input').first().fill(materialNoticeTitle);
+      await nModal.locator('textarea').fill('Updated material privacy notice requiring subject re-consent.');
+      await nModal.locator('label:has-text("Material change") input[type="checkbox"]').check();
+      await nModal.locator('button:has-text("Save")').click();
+      await page.waitForSelector(`tr:has-text("${materialNoticeTitle}")`, { timeout: 10000 });
+
+      // Second user (Kavita Deshmukh, ANALYST) requests approval via UI button
+      const reqCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const reqPage = await reqCtx.newPage();
+      reqPage.setDefaultTimeout(20000);
+      try {
+        await reqPage.goto(WEB_URL, { waitUntil: 'networkidle' });
+        await reqPage.fill('input[type="email"]', 'privacy@meridian.com');
+        await reqPage.fill('input[type="password"]', DEMO_PASSWORD);
+        await reqPage.click('button[type="submit"]');
+        await reqPage.waitForSelector('button.omni-navitem:has-text("Consent")', { timeout: 15000 });
+        await navTo(reqPage, 'Consent');
+        await reqPage.click('[data-testid="consent-tab-notices"]');
+        const reqRow = reqPage.locator(`tr:has-text("${materialNoticeTitle}")`).first();
+        await reqRow.locator('button:has-text("Request Approval")').click();
+        await reqRow.locator('text=PENDING').waitFor({ timeout: 10000 });
+      } finally {
+        await reqCtx.close();
+      }
+
+      // Priya Nair (ADMIN) reloads Notices, clicks Approve, then clicks Publish
+      await page.reload({ waitUntil: 'networkidle' });
+      await navTo(page, 'Consent');
+      await page.click('[data-testid="consent-tab-notices"]');
+      const adminRow = page.locator(`tr:has-text("${materialNoticeTitle}")`).first();
+      await adminRow.locator('button:has-text("Approve")').waitFor({ timeout: 10000 });
+      await adminRow.locator('button:has-text("Approve")').click();
+      await adminRow.locator('text=APPROVED').waitFor({ timeout: 10000 });
+      await adminRow.locator('button:has-text("Publish")').click();
+      await adminRow.locator('text=ACTIVE').waitFor({ timeout: 10000 });
+      return `Notice "${materialNoticeTitle}" requested, approved, and published via UI buttons`;
+    });
+
+    // 25. CMP Re-Consent Banner on Hosted Preference Centre
+    await runStep('25. CMP Re-Consent Banner (Preference Centre UI)', '25-cmp-reconsent-banner.png', async () => {
+      const targetRef = goldenPatSubjectRef || 'DEMO-SUBJ-0001';
+      const tokRes = await fetch(`${API_URL}/v1/consent/subject-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': cmpSecretKey },
+        body: JSON.stringify({ subjectRef: targetRef, scope: 'PREFERENCES', ttlSeconds: 300 }),
+      });
+      if (!tokRes.ok) {
+        throw new Error(`subject-token failed: ${tokRes.status}`);
+      }
+      const tokJson: any = await tokRes.json();
+      const prefPage = await context.newPage();
+      try {
+        await prefPage.goto(`${WEB_URL}/consent/preferences?token=${encodeURIComponent(tokJson.token)}`, {
+          waitUntil: 'networkidle',
+        });
+        await prefPage.waitForSelector('[data-testid="reconsent-banner"]', { timeout: 15000 });
+        const bannerText = await prefPage.locator('[data-testid="reconsent-banner"]').innerText();
+        return `Re-consent banner rendered for ${targetRef}: "${bannerText.trim()}"`;
+      } finally {
+        await prefPage.close();
+      }
+    });
+
+    // 26. CMP DSR Nomination Close (UI)
+    await runStep('26. CMP DSR Nomination Close (UI)', '26-cmp-dsr-nomination.png', async () => {
+      await navTo(page, 'Consent');
+      await page.click('[data-testid="consent-tab-dsr"]');
+      await page.click('button:has-text("New DSR Request")');
+      const dsrModal = page.locator('form:has-text("New DSR Request")');
+      const nomSubj = `GOLDEN-NOM-${Date.now()}`;
+      await dsrModal.locator('select').selectOption('NOMINATION');
+      await dsrModal.locator('input').first().fill(nomSubj);
+      await dsrModal.locator('textarea').fill('Authorized nominee designation request.');
+      await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/consent/dsr') && r.request().method() === 'POST'),
+        dsrModal.locator('button:has-text("Create DSR")').click(),
+      ]);
+      const nomRow = page.locator(`tr:has-text("${nomSubj}")`).first();
+      await nomRow.waitFor({ timeout: 10000 });
+      await nomRow.locator('button:has-text("Update / Close")').click();
+      const closeModal = page.locator('form:has-text("Update DSR")');
+      await closeModal.locator('select').first().selectOption('CLOSED');
+      await closeModal.locator('textarea').fill('Nominee identity verified and nomination recorded.');
+      await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/consent/dsr/') && r.request().method() === 'PATCH'),
+        closeModal.locator('button:has-text("Save DSR Update")').click(),
+      ]);
+      await nomRow.locator('text=CLOSED').waitFor({ timeout: 10000 });
+      return `NOMINATION DSR for ${nomSubj} created and closed via UI`;
+    });
+
+    // 27. CMP Compliance PDF Report Download (UI)
+    await runStep('27. CMP Compliance PDF Report Download (UI)', '27-cmp-compliance-pdf.png', async () => {
+      await page.click('[data-testid="consent-tab-exports"]');
+      await page.waitForSelector('button:has-text("Generate PDF Report")', { timeout: 10000 });
+      const [repRes] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes('/consent/reports/compliance') && r.request().method() === 'POST'),
+        page.click('button:has-text("Generate PDF Report")'),
+      ]);
+      if (repRes.status() >= 400) {
+        throw new Error(`Compliance PDF report generation failed with ${repRes.status()}`);
+      }
+      const repJson: any = await repRes.json();
+      const pdfRow = page.locator(`tr:has-text("${repJson.filename}")`).first();
+      await pdfRow.waitFor({ timeout: 10000 });
+      const [dlEvent, dlRes] = await Promise.all([
+        page.waitForEvent('download'),
+        page.waitForResponse((r) => r.url().includes(`/consent/exports/${repJson.id}/download`)),
+        pdfRow.locator('button:has-text("Download")').click(),
+      ]);
+      if (dlRes.status() !== 200) {
+        throw new Error(`Compliance PDF download returned HTTP ${dlRes.status()}`);
+      }
+      const dlPath = await dlEvent.path();
+      const headBytes = dlPath ? fs.readFileSync(dlPath).subarray(0, 8).toString('latin1') : '';
+      if (!headBytes.includes('%PDF-1.4')) {
+        throw new Error(`Downloaded file is not a valid PDF-1.4 (got "${headBytes}")`);
+      }
+      return `Generated & downloaded ${repJson.filename} (sha256=${String(repJson.sha256).slice(0, 12)}, header=${headBytes.trim()})`;
     });
   } finally {
     const pProc = portalProc as ChildProcess | null;

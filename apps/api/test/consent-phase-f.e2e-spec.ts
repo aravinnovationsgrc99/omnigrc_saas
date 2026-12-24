@@ -4,7 +4,7 @@ import * as request from 'supertest';
 import * as crypto from 'crypto';
 import * as http from 'http';
 import * as fs from 'fs';
-import { execFileSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import * as path from 'path';
 import * as bcrypt from 'bcrypt';
 import { PrismaClient } from '@prisma/client';
@@ -403,8 +403,14 @@ describe('CMP Phase F (F1 Report PDF/CSV, F2 30d Trend, F3 Retention Purge, F5 P
     const scriptPath = path.resolve(__dirname, '../../../scripts/consent-backup-restore.sh');
     const scratchDb = `omnigrc_consent_restore_e2e_${ts}`;
     const dumpFile = `/tmp/consent-e2e-dump-${ts}.sql`;
+    const pgContainer =
+      process.env.CONSENT_POSTGRES_CONTAINER ||
+      execSync("docker ps --filter 'ancestor=postgres:16-alpine' --format '{{.Names}}' | head -n1", {
+        encoding: 'utf8',
+      }).trim() ||
+      'omnigrc-postgres';
     try {
-      const out = execFileSync(scriptPath, ['omnigrc-postgres', 'omnigrc', scratchDb], {
+      const out = execFileSync(scriptPath, [pgContainer, 'omnigrc', scratchDb], {
         env: { ...process.env, DUMP_FILE: dumpFile },
         encoding: 'utf8',
       });
@@ -468,7 +474,7 @@ describe('CMP Phase F (F1 Report PDF/CSV, F2 30d Trend, F3 Retention Purge, F5 P
       }
     } finally {
       try {
-        execFileSync('docker', ['exec', 'omnigrc-postgres', 'psql', '-U', 'postgres', '-d', 'postgres', '-c', `DROP DATABASE IF EXISTS "${scratchDb}";`]);
+        execFileSync('docker', ['exec', pgContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-c', `DROP DATABASE IF EXISTS "${scratchDb}";`]);
       } catch {}
       try {
         if (fs.existsSync(dumpFile)) fs.unlinkSync(dumpFile);

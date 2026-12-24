@@ -13,6 +13,11 @@ Postman collection (v2.1): [cmp-api.postman_collection.json](cmp-api.postman_col
 
 Note: Administrative consent event recording uses `POST /consent/events` with a user JWT Bearer token (not `/v1/consent/*`).
 
+## SIEM Audit Stream & Tamper-Evident Digests
+
+- `GET /audit-log/stream?since=<cursor>` streams HMAC-SHA256-signed NDJSON lines (`application/x-ndjson`, `X-Audit-Signature-Alg: hmac-sha256`, `X-Audit-Next-Cursor`) for SIEM pull using either a `SECRET` API key with `ADMIN` scope (`scopes: ["ADMIN"]`) or an `ADMIN` JWT.
+- Daily checkpoints write both the consent ledger chain-head hash and a tamper-evident daily digest (count + SHA-256 of ordered main audit log IDs and timestamps) to `consent_checkpoints`, surfaced in compliance audit reports.
+
 ## Versioning Policy
 
 - All public endpoints use the `/v1/consent/*` URI prefix.

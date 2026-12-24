@@ -26,6 +26,8 @@ export const CONSENT_TENANT_MODELS = [
   'ConsentDsrRequest',
   'ConsentOrgSettings',
   'ConsentExport',
+  'ConsentPurposeDeviation',
+  'ConsentCheckpoint',
 ];
 
 const CONSENT_DELEGATE_NAMES = new Set(
@@ -282,8 +284,11 @@ export class ConsentPrismaService
   async resolveActiveApiKeyByHash(keyHash: string): Promise<{
     id: string;
     organizationId: string;
+    name: string;
     type: 'PUBLISHABLE' | 'SECRET';
     allowedOrigins: string[];
+    registeredPurposes: string[];
+    scopes: string[];
     rateLimitPerMin: number;
     status: string;
   } | null> {
@@ -297,7 +302,20 @@ export class ConsentPrismaService
         status: string;
       }>
     >(`SELECT * FROM resolve_active_consent_api_key($1)`, keyHash);
-    return rows?.[0] || null;
+    const row = rows?.[0];
+    if (!row) return null;
+    const extra = await TenantContext.run({ organizationId: row.organizationId }, () =>
+      this.consentApiKey.findFirst({
+        where: { id: row.id },
+        select: { name: true, registeredPurposes: true, scopes: true },
+      }),
+    );
+    return {
+      ...row,
+      name: extra?.name || row.id,
+      registeredPurposes: extra?.registeredPurposes || [],
+      scopes: extra?.scopes || [],
+    };
   }
 
   async isOriginAllowlistedForPublishableKey(origin: string): Promise<boolean> {

@@ -3,7 +3,6 @@ version: '3.8'
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: omnigrc-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
@@ -11,6 +10,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-omnigrc}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
       interval: 5s
@@ -19,7 +20,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: omnigrc-redis
     restart: unless-stopped
     command: redis-server --appendonly yes --maxmemory-policy noeviction
     volumes:
@@ -35,7 +35,6 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     image: omnigrc-api:v1.0.0
-    container_name: omnigrc-migrate
     restart: "no"
     entrypoint:
       - /bin/sh
@@ -95,7 +94,6 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     image: omnigrc-api:v1.0.0
-    container_name: omnigrc-api
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-production}
@@ -151,7 +149,6 @@ services:
   clamav:
     image: clamav/clamav:latest
     platform: linux/amd64
-    container_name: omnigrc-clamav
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "clamdcheck.sh"]
@@ -204,7 +201,6 @@ services:
       args:
         DEMO_MODE: ${DEMO_MODE:-false}
     image: omnigrc-web:v1.0.0
-    container_name: omnigrc-web
     restart: unless-stopped
     environment:
       HOSTNAME: 0.0.0.0
@@ -261,7 +257,7 @@ services:
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
       ENABLE_MALWARE_SCANNER: "false"
     ports:
-      - "4000:4000"
+      - "${CONSENT_API_PORT:-4000}:4000"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -290,7 +286,7 @@ services:
       HOSTNAME: 0.0.0.0
       INTERNAL_API_URL: http://api-consent:4000
     ports:
-      - "3000:3000"
+      - "${CONSENT_WEB_PORT:-3000}:3000"
     depends_on:
       api-consent:
         condition: service_healthy
@@ -303,11 +299,10 @@ services:
   # Terminate TLS at AWS ALB in front of nginx, or uncomment 443 + ./certs mount below for local/VM TLS.
   nginx:
     image: nginx:alpine
-    container_name: omnigrc-nginx
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "${NGINX_HTTP_PORT:-80}:80"
+      - "${NGINX_HTTPS_PORT:-443}:443"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ${TLS_CERTS_DIR:-./certs}:/etc/nginx/certs:ro
@@ -320,8 +315,8 @@ services:
     profiles: ["consent-only"]
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "${CONSENT_NGINX_HTTP_PORT:-80}:80"
+      - "${CONSENT_NGINX_HTTPS_PORT:-443}:443"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ${TLS_CERTS_DIR:-./certs}:/etc/nginx/certs:ro

@@ -20,6 +20,14 @@ enum NoticeStatus {
   RETIRED
 }
 
+enum WithdrawalAction {
+  STOP_PROCESSING
+  ANONYMISE
+  DELETE
+  QUARANTINE
+  ARCHIVE
+}
+
 enum ConsentAction {
   GRANT
   DENY
@@ -114,8 +122,10 @@ model Purpose {
   dataCategories      String[]
   retentionDays       Int           @default(365)
   consentValidityDays Int?
-  required            Boolean       @default(false)
-  processorVendorIds String[]
+  required            Boolean          @default(false)
+  withdrawalAction    WithdrawalAction @default(STOP_PROCESSING)
+  exceptionNote       String?
+  processorVendorIds  String[]
   version            Int           @default(1)
   status             PurposeStatus @default(ACTIVE)
   createdAt          DateTime      @default(now())
@@ -268,8 +278,10 @@ model ConsentApiKey {
   type            ConsentApiKeyType
   prefix          String
   keyHash         String              @unique
-  allowedOrigins  String[]
-  rateLimitPerMin Int                 @default(120)
+  allowedOrigins     String[]
+  registeredPurposes String[]            @default([])
+  scopes             String[]            @default([])
+  rateLimitPerMin    Int                 @default(120)
   status          ConsentApiKeyStatus @default(ACTIVE)
   lastUsedAt      DateTime?
   revokedAt       DateTime?
@@ -461,4 +473,41 @@ model ConsentExport {
 
   @@index([organizationId, createdAt])
   @@map("consent_exports")
+}
+
+model ConsentPurposeDeviation {
+  id             String   @id @default(uuid())
+  organizationId String
+  apiKeyId       String?
+  systemName     String
+  purposeCode    String
+  reason         String
+  count          Int      @default(1)
+  firstSeenAt    DateTime @default(now())
+  lastSeenAt     DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, systemName, purposeCode])
+  @@index([organizationId, lastSeenAt])
+  @@map("consent_purpose_deviations")
+}
+
+model ConsentCheckpoint {
+  id             String    @id @default(uuid())
+  organizationId String
+  checkpointDate String
+  eventCount     Int       @default(0)
+  subjectCount   Int       @default(0)
+  headHash       String
+  auditLogCount  Int       @default(0)
+  auditLogDigest String
+  auditLogFrom   DateTime?
+  auditLogTo     DateTime?
+  checkpointedAt DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+
+  @@unique([organizationId, checkpointDate])
+  @@index([organizationId, checkpointedAt])
+  @@map("consent_checkpoints")
 }

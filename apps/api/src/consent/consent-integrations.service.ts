@@ -87,7 +87,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
   private async resolveOrgAdminAuthContext(
     organizationId: string,
   ): Promise<{ authCtx: ResourceAuthContext; ownerName: string } | null> {
-    return TenantContext.run({ isSystemContext: true }, async () => {
+    return TenantContext.run({ organizationId }, async () => {
       const admin =
         (await this.mainPrisma.user.findFirst({
           where: { organizationId, role: Role.ADMIN },
@@ -370,6 +370,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
       occurredAt: new Date().toISOString(),
       noticeVersion: 1,
       seq: 0,
+      requiredAction: 'STOP_PROCESSING',
       test: true,
     };
     const rawBody = JSON.stringify(payload);
@@ -429,6 +430,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
       subjectSeq?: number | null;
       purposeCode?: string | null;
       action?: string | null;
+      requiredAction?: string | null;
       noticeVersion: number;
       occurredAt: Date;
     },
@@ -458,6 +460,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
       subjectRef: params.subjectRef || null,
       purposeCode: params.purposeCode || null,
       action: params.action || null,
+      requiredAction: params.requiredAction || null,
       occurredAt: occurredIso,
       noticeVersion: params.noticeVersion,
       seq: params.subjectSeq ?? null,
@@ -541,7 +544,10 @@ export class ConsentIntegrationsService implements OnModuleInit {
     );
 
     for (const del of manualDeliveries) {
-      const msg = `Manual consent action required (${del.integration.name}): ${del.eventType} for subject ref "${del.outboxEvent.subjectRef || del.subjectId}" (${del.outboxEvent.purposeCode || 'CONSENT'}).`;
+      const reqAction =
+        (del.outboxEvent?.payload as Record<string, any> | null)?.requiredAction ||
+        'STOP_PROCESSING';
+      const msg = `Manual consent action required (${del.integration.name}): ${del.eventType} for subject ref "${del.outboxEvent.subjectRef || del.subjectId}" (${del.outboxEvent.purposeCode || 'CONSENT'}). Required action: ${reqAction}.`;
       const skipEmail = !del.integration.notifyEmail;
 
       if (del.assignedToUserId) {
@@ -557,7 +563,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
           }),
         );
       } else if (del.assignedToRole) {
-        const users = await TenantContext.run({ isSystemContext: true }, () =>
+        const users = await TenantContext.run({ organizationId }, () =>
           this.mainPrisma.user.findMany({
             where: { organizationId, role: del.assignedToRole as any },
             select: { id: true },
@@ -586,6 +592,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
       consentEventId: string;
       purposeCode: string;
       purposeName: string;
+      requiredAction?: string | null;
       processorVendorIds: string[];
       subjectRef: string;
     },
@@ -621,9 +628,10 @@ export class ConsentIntegrationsService implements OnModuleInit {
         if (existing) continue;
 
         const dueDate = new Date(Date.now() + 24 * 3600_000).toISOString();
+        const reqAction = params.requiredAction || 'STOP_PROCESSING';
         const task = await this.complianceTasksService.create(ctxInfo.authCtx, {
           title: `Notify processor "${vendor.name}" of consent withdrawal (${params.purposeCode})`,
-          description: `Data subject "${params.subjectRef}" withdrew consent for purpose "${params.purposeName}" (${params.purposeCode}). Verify processor erasure/stop-processing.`,
+          description: `Data subject "${params.subjectRef}" withdrew consent for purpose "${params.purposeName}" (${params.purposeCode}). Required action: ${reqAction}.`,
           owner: ctxInfo.ownerName,
           dueDate,
           status: TaskStatus.NOT_STARTED,
@@ -893,6 +901,7 @@ export class ConsentIntegrationsService implements OnModuleInit {
                 action: true,
                 noticeVersion: true,
                 occurredAt: true,
+                payload: true,
               },
             },
             _count: { select: { acknowledgements: true } },
@@ -1255,9 +1264,12 @@ export class ConsentIntegrationsService implements OnModuleInit {
 
           // 1x SLA Breach -> Compliance Board Task + metadata AuditLogEntry
           if (!del.slaTaskId) {
+            const reqAction =
+              (del.outboxEvent?.payload as Record<string, any> | null)?.requiredAction ||
+              'STOP_PROCESSING';
             const task = await this.complianceTasksService.create(ctxInfo.authCtx, {
               title: `Overdue consent withdrawal SLA: ${del.integration.name}`,
-              description: `Consent withdrawal event ${del.outboxEventId} (${del.outboxEvent.purposeCode || 'CONSENT'}) for subject reference "${del.outboxEvent.subjectRef || del.subjectId}" was not ACKNOWLEDGED within ${slaHours}h SLA.`,
+              description: `Consent withdrawal event ${del.outboxEventId} (${del.outboxEvent.purposeCode || 'CONSENT'}) for subject reference "${del.outboxEvent.subjectRef || del.subjectId}" was not ACKNOWLEDGED within ${slaHours}h SLA. Required action: ${reqAction}.`,
               owner: ctxInfo.ownerName,
               dueDate: new Date(now.getTime() + 86_400_000).toISOString(),
               status: TaskStatus.NOT_STARTED,

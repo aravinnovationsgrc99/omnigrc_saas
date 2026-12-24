@@ -20,9 +20,16 @@ const client = new ConsentClient({
 });
 const decision = await client.check('SUBJ-1001', 'MARKETING', { sensitive: true });
 
-// 3. Pull changes by cursor & acknowledge APPLIED
+// 3. Pull changes by cursor, execute requiredAction, & acknowledge APPLIED
 const page = await client.pullChanges({ since: 0, limit: 50 });
-if (page.changes.length > 0) {
-  await client.ack(page.changes[0].eventId, { status: 'APPLIED', reason: 'Updated CRM' });
+for (const ev of page.changes) {
+  if (ev.eventType === 'consent.withdrawn' || ev.eventType === 'consent.expired') {
+    // ev.requiredAction: STOP_PROCESSING | ANONYMISE | DELETE | QUARANTINE | ARCHIVE
+    await applyDownstreamAction(ev.subjectRef, ev.purposeCode, ev.requiredAction || 'STOP_PROCESSING');
+  }
+  await client.ack(ev.eventId, {
+    status: 'APPLIED',
+    reason: `Applied ${ev.requiredAction || 'STOP_PROCESSING'}`,
+  });
 }
 ```

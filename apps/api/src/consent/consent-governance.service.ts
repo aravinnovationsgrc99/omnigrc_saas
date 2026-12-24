@@ -232,7 +232,7 @@ export class ConsentGovernanceService {
     role?: Role,
   ): Promise<ResourceAuthContext> {
     if (actorId && actorId !== 'SUBJECT_PREFERENCE_CENTRE' && actorId !== 'PUBLISHABLE_API_KEY') {
-      const existing = await TenantContext.run({ isSystemContext: true }, () =>
+      const existing = await TenantContext.run({ organizationId }, () =>
         this.mainPrisma.user.findFirst({
           where: { id: actorId, organizationId },
           select: { id: true, role: true },
@@ -247,7 +247,7 @@ export class ConsentGovernanceService {
       }
     }
 
-    const admin = await TenantContext.run({ isSystemContext: true }, () =>
+    const admin = await TenantContext.run({ organizationId }, () =>
       this.mainPrisma.user.findFirst({
         where: { organizationId, role: Role.ADMIN },
         orderBy: { createdAt: 'asc' },
@@ -262,7 +262,7 @@ export class ConsentGovernanceService {
       };
     }
 
-    const anyUser = await TenantContext.run({ isSystemContext: true }, () =>
+    const anyUser = await TenantContext.run({ organizationId }, () =>
       this.mainPrisma.user.findFirst({
         where: { organizationId },
         orderBy: { createdAt: 'asc' },
@@ -312,6 +312,7 @@ export class ConsentGovernanceService {
       deliveries,
       events,
       openDsrCount,
+      deviations,
     ] = await Promise.all([
       this.consentPrisma.subject.count({
         where: { organizationId, erasedAt: null },
@@ -379,6 +380,10 @@ export class ConsentGovernanceService {
       }),
       this.consentPrisma.consentDsrRequest.count({
         where: { organizationId, status: { in: ['OPEN', 'RECEIVED', 'VERIFYING', 'IN_PROGRESS'] } },
+      }),
+      this.consentPrisma.consentPurposeDeviation.findMany({
+        where: { organizationId },
+        select: { count: true },
       }),
     ]);
 
@@ -543,6 +548,10 @@ export class ConsentGovernanceService {
       totalEvents: events.length,
       withdrawalsLast30Days,
       openDsrCount,
+      purposeDeviations: {
+        alertCount: deviations.length,
+        totalOccurrences: deviations.reduce((acc, d) => acc + (d.count || 0), 0),
+      },
       grantRatePerPurpose,
       trend30d,
       deliveries: {
@@ -880,13 +889,30 @@ export class ConsentGovernanceService {
         description: 'Tenant preference-centre and banner logo uploaded via Consent Settings.',
       }),
     );
+    if (
+      process.env.ENABLE_MALWARE_SCANNER === 'true' &&
+      evidence.scanStatus !== 'CLEAN'
+    ) {
+      throw new BadRequestException(
+        `Uploaded logo failed malware scan (scanStatus=${evidence.scanStatus}) and was quarantined.`,
+      );
+    }
     const dataUri = `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
-    return this.updateConsentSettings(organizationId, authCtx.userId, {
+    const updatedSettings = await this.updateConsentSettings(organizationId, authCtx.userId, {
       branding: {
         logoEvidenceId: evidence.id,
         logoDataUri: dataUri,
       },
     });
+    return {
+      ...updatedSettings,
+      logoEvidence: {
+        id: evidence.id,
+        status: evidence.status,
+        scanStatus: evidence.scanStatus,
+        checksum: evidence.checksum,
+      },
+    };
   }
 
   // ==========================================
@@ -908,7 +934,7 @@ export class ConsentGovernanceService {
       throw new BadRequestException('Invalid date range (from must be <= to).');
     }
 
-    const [metrics, purposes, notices, rangeEvents, rangeDeliveries, rangeDsrs, checkpoints] =
+    const [metrics, purposes, notices, rangeEvents, rangeDeliveries, rangeDsrs, checkpoints, consentCheckpoints] =
       await Promise.all([
         this.getConsentMetrics(organizationId),
         this.consentPrisma.purpose.findMany({
@@ -946,6 +972,11 @@ export class ConsentGovernanceService {
             select: { createdAt: true, metadata: true },
           }),
         ),
+        this.consentPrisma.consentCheckpoint.findMany({
+          where: { organizationId, checkpointedAt: { gte: fromDate, lte: toDate } },
+          orderBy: { checkpointedAt: 'desc' },
+          take: 31,
+        }),
       ]);
 
     const grants = rangeEvents.filter((e) => e.action === 'GRANT').length;
@@ -1010,11 +1041,16 @@ export class ConsentGovernanceService {
           (n) => `v${n.version} (${n.language}) | ${n.title || 'Untitled'} | status=${n.status} | material=${n.materialChange} | published=${n.publishedAt ? new Date(n.publishedAt).toISOString().slice(0, 10) : 'draft'}`,
         ),
         '',
-        `--- CHECKPOINTS (${checkpoints.length}) ---`,
-        ...checkpoints.map((cp) => {
-          const meta = (cp.metadata as Record<string, any>) || {};
-          return `${new Date(cp.createdAt).toISOString()} | head=${meta.checkpointDigest || meta.rootHash || 'recorded'}`;
-        }),
+        `--- CHECKPOINTS & DAILY AUDIT DIGEST (${Math.max(consentCheckpoints.length, checkpoints.length)}) ---`,
+        ...(consentCheckpoints.length > 0
+          ? consentCheckpoints.map(
+              (cp) =>
+                `${cp.checkpointDate} | ledgerHead=${cp.headHash} | auditLogCount=${cp.auditLogCount} | auditLogDigest=${cp.auditLogDigest}`,
+            )
+          : checkpoints.map((cp) => {
+              const meta = (cp.metadata as Record<string, any>) || {};
+              return `${new Date(cp.createdAt).toISOString()} | head=${meta.headHash || meta.checkpointDigest || 'recorded'} | auditLogCount=${meta.auditLogCount ?? 0} | auditLogDigest=${meta.auditLogDigest || 'n/a'}`;
+            })),
       ];
       const pdfBuf = buildSimplePdf('OMNiGRC Consent Compliance Audit Report', lines);
       sha256 = crypto.createHash('sha256').update(pdfBuf).digest('hex');
@@ -1041,9 +1077,14 @@ export class ConsentGovernanceService {
       for (const n of notices) {
         csvRows.push(`notice,${escapeCsvCell(`${n.language}:v${n.version}`)},${escapeCsvCell(n.status)},${escapeCsvCell(`${n.title || 'Untitled'} | material=${n.materialChange}`)}`);
       }
+      for (const cp of consentCheckpoints) {
+        csvRows.push(
+          `auditDigest,${escapeCsvCell(cp.checkpointDate)},${escapeCsvCell(cp.auditLogDigest)},${escapeCsvCell(`auditLogCount=${cp.auditLogCount};ledgerHead=${cp.headHash}`)}`,
+        );
+      }
       for (const cp of checkpoints) {
         const meta = (cp.metadata as Record<string, any>) || {};
-        csvRows.push(`checkpoint,${escapeCsvCell(new Date(cp.createdAt).toISOString())},${escapeCsvCell(meta.checkpointDigest || meta.rootHash || 'recorded')},`);
+        csvRows.push(`checkpoint,${escapeCsvCell(new Date(cp.createdAt).toISOString())},${escapeCsvCell(meta.headHash || meta.checkpointDigest || 'recorded')},${escapeCsvCell(`auditLogCount=${meta.auditLogCount ?? 0};auditLogDigest=${meta.auditLogDigest || ''}`)}`);
       }
       contentText = csvRows.join('\n');
       sha256 = crypto.createHash('sha256').update(contentText, 'utf8').digest('hex');

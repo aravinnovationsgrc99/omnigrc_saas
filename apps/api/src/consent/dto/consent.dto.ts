@@ -24,6 +24,14 @@ export enum NoticeStatusDto {
   RETIRED = 'RETIRED',
 }
 
+export enum WithdrawalActionDto {
+  STOP_PROCESSING = 'STOP_PROCESSING',
+  ANONYMISE = 'ANONYMISE',
+  DELETE = 'DELETE',
+  QUARANTINE = 'QUARANTINE',
+  ARCHIVE = 'ARCHIVE',
+}
+
 export enum ConsentActionDto {
   GRANT = 'GRANT',
   DENY = 'DENY',
@@ -65,6 +73,14 @@ export class CreatePurposeDto {
   @IsOptional()
   @IsBoolean()
   required?: boolean;
+
+  @IsOptional()
+  @IsEnum(WithdrawalActionDto)
+  withdrawalAction?: WithdrawalActionDto;
+
+  @IsOptional()
+  @IsString()
+  exceptionNote?: string;
 
   @IsOptional()
   @IsArray()
@@ -109,6 +125,14 @@ export class UpdatePurposeDto {
   @IsOptional()
   @IsBoolean()
   required?: boolean;
+
+  @IsOptional()
+  @IsEnum(WithdrawalActionDto)
+  withdrawalAction?: WithdrawalActionDto;
+
+  @IsOptional()
+  @IsString()
+  exceptionNote?: string | null;
 
   @IsOptional()
   @IsArray()
@@ -322,6 +346,16 @@ export class CreateConsentApiKeyDto {
   @IsArray()
   @IsString({ each: true })
   allowedOrigins?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  registeredPurposes?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  scopes?: string[];
 
   @IsOptional()
   @Type(() => Number)

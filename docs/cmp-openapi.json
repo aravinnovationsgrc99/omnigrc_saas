@@ -54,6 +54,27 @@
           "noticeVersion": { "type": "integer", "nullable": true, "example": 2 },
           "reconsentRequired": { "type": "boolean", "example": false }
         }
+      },
+      "ConsentEventPayload": {
+        "type": "object",
+        "properties": {
+          "cursor": { "type": "integer", "example": 42 },
+          "eventId": { "type": "string" },
+          "eventType": { "type": "string", "enum": ["consent.granted", "consent.withdrawn", "consent.expired", "notice.updated"] },
+          "tenant": { "type": "string" },
+          "subjectRef": { "type": "string", "nullable": true },
+          "purposeCode": { "type": "string", "nullable": true },
+          "action": { "type": "string", "nullable": true },
+          "requiredAction": {
+            "type": "string",
+            "nullable": true,
+            "enum": ["STOP_PROCESSING", "ANONYMISE", "DELETE", "QUARANTINE", "ARCHIVE", null],
+            "description": "Enforcement action configured on the Purpose for withdrawal/expiry events"
+          },
+          "occurredAt": { "type": "string", "format": "date-time" },
+          "noticeVersion": { "type": "integer" },
+          "seq": { "type": "integer", "nullable": true }
+        }
       }
     }
   },
@@ -226,7 +247,25 @@
           { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "default": 50 } }
         ],
         "responses": {
-          "200": { "description": "Cursor page containing { since, nextCursor, hasMore, changes }" },
+          "200": {
+            "description": "Cursor page containing { since, nextCursor, hasMore, changes }",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "since": { "type": "integer" },
+                    "nextCursor": { "type": "integer" },
+                    "hasMore": { "type": "boolean" },
+                    "changes": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/ConsentEventPayload" }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "401": { "description": "Unauthorized" },
           "403": { "description": "SECRET key required" }
         }

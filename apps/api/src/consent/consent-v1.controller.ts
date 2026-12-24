@@ -85,7 +85,11 @@ export class ConsentV1Controller {
   @Post('check')
   @RequireConsentKeyType('SECRET')
   async check(@Req() req: any, @Body() dto: CheckConsentDto) {
-    return this.consentService.checkConsent(req.consentApiKey.organizationId, dto);
+    return this.consentService.checkConsent(
+      req.consentApiKey.organizationId,
+      dto,
+      req.consentApiKey,
+    );
   }
 
   @Post('subject-token')
@@ -157,6 +161,7 @@ export class ConsentV1Controller {
       req.consentApiKey.organizationId,
       req.user.userId,
       dto,
+      req.consentApiKey,
     );
   }
 

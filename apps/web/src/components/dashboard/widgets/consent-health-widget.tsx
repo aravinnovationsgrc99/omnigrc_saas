@@ -18,6 +18,10 @@ interface ConsentMetricsPayload {
   totalEvents: number;
   withdrawalsLast30Days: number;
   openDsrCount: number;
+  purposeDeviations?: {
+    alertCount: number;
+    totalOccurrences: number;
+  };
   grantRatePerPurpose: Array<{
     purposeId: string;
     code: string;
@@ -138,7 +142,7 @@ export function ConsentHealthWidget({ onNavigateToView }: ConsentHealthWidgetPro
 
       {!loading && data && (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
             <button
               type="button"
               onClick={() => onNavigateToView?.('consent', { initialTab: 'records' })}
@@ -206,6 +210,25 @@ export function ConsentHealthWidget({ onNavigateToView }: ConsentHealthWidgetPro
               <div className="text-[11px] text-slate-500 font-medium">Open DSRs</div>
               <div className="text-lg font-bold text-slate-900 mt-0.5">{data.openDsrCount}</div>
               <div className="text-[10px] text-slate-500">Rights &amp; Erasure</div>
+            </button>
+
+            <button
+              type="button"
+              data-testid="consent-deviation-counter"
+              onClick={() => onNavigateToView?.('consent', { initialTab: 'purposes' })}
+              className={`text-left p-3 rounded-lg border transition ${
+                (data.purposeDeviations?.alertCount || 0) > 0
+                  ? 'bg-amber-50 border-amber-200 hover:bg-amber-100'
+                  : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <div className="text-[11px] text-slate-500 font-medium">Purpose Deviations</div>
+              <div className="text-lg font-bold text-slate-900 mt-0.5">
+                {data.purposeDeviations?.alertCount ?? 0}
+              </div>
+              <div className="text-[10px] text-slate-500">
+                Calls: {data.purposeDeviations?.totalOccurrences ?? 0}
+              </div>
             </button>
           </div>
 
