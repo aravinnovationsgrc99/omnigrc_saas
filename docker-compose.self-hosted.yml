@@ -258,7 +258,9 @@ services:
       CONTROL_PLANE_M2M_SECRET: ${CONTROL_PLANE_M2M_SECRET:-}
       AI_ENABLED: "false"
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
-      ENABLE_MALWARE_SCANNER: "false"
+      ENABLE_MALWARE_SCANNER: ${CONSENT_ENABLE_MALWARE_SCANNER:-false}
+      CLAMAV_HOST: ${CONSENT_CLAMAV_HOST:-clamav-consent}
+      CLAMAV_PORT: ${CONSENT_CLAMAV_PORT:-3310}
     ports:
       - "${CONSENT_API_PORT:-4000}:4000"
     healthcheck:
@@ -273,6 +275,19 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  # Optional ClamAV scanner for consent-only deployments (OFF by default; opt in via --profile consent-clamav and CONSENT_ENABLE_MALWARE_SCANNER=true)
+  clamav-consent:
+    image: clamav/clamav:latest
+    profiles: ["consent-clamav"]
+    platform: linux/amd64
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
 
   web-consent:
     build:

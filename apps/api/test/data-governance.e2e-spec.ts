@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
 import * as bcrypt from 'bcrypt';
+import * as crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { PrismaClient as ConsentPrismaClient } from '@prisma/consent-client';
 import { Role, generateDevSignedLicenseArtifact } from '@omnigrc/shared';
@@ -21,13 +22,13 @@ function consentDbUrl(): string {
   return b.includes('schema=') ? b.replace(/schema=[^&]+/, 'schema=consent') : `${b}?schema=consent`;
 }
 
-function restrictedRoleDbUrl(): string | null {
+function restrictedRoleDbUrl(ephemeralPassword: string): string | null {
   const base = process.env.DIRECT_URL || process.env.DATABASE_URL;
   if (!base) return null;
   try {
     const u = new URL(base);
     u.username = 'omnigrc_app';
-    u.password = process.env.OMNIGRC_APP_PASSWORD || 'omnigrc_app_dev_pw_2026';
+    u.password = ephemeralPassword;
     return u.toString();
   } catch {
     return null;
@@ -42,6 +43,8 @@ describe('CMP Phase H — Data Inventory & Purpose Binding E2E (Postgres + Restr
   let consentPrisma: ConsentPrismaClient;
   let dataGovService: DataGovernanceService;
   let stateResolver: EffectiveServiceStateResolver;
+  let ephemeralAppPassword = '';
+  let roleWasLogin = false;
 
   const ts = Date.now();
   const orgAId = `ph-org-a-${ts}`;
@@ -98,6 +101,18 @@ describe('CMP Phase H — Data Inventory & Purpose Binding E2E (Postgres + Restr
     });
     await prisma.$connect();
     await consentPrisma.$connect();
+
+    const roleRows = await prisma.$queryRawUnsafe<
+      Array<{ rolname: string; rolcanlogin: boolean }>
+    >(`SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname = 'omnigrc_app'`);
+    if (roleRows[0]) {
+      roleWasLogin = roleRows[0].rolcanlogin;
+      ephemeralAppPassword = crypto.randomBytes(24).toString('hex');
+      const safePwd = ephemeralAppPassword.replace(/'/g, "''");
+      await prisma.$executeRawUnsafe(
+        `ALTER ROLE omnigrc_app NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE LOGIN PASSWORD '${safePwd}'`,
+      );
+    }
 
     const hash = await bcrypt.hash(password, 10);
     const depId = process.env.DEPLOYMENT_ID || 'deploy-dev-100';
@@ -337,6 +352,9 @@ describe('CMP Phase H — Data Inventory & Purpose Binding E2E (Postgres + Restr
       await consentPrisma.subject.deleteMany({ where: { organizationId: { in: [orgAId, orgBId] } } });
       await consentPrisma.purpose.deleteMany({ where: { organizationId: { in: [orgAId, orgBId] } } });
     } finally {
+      if (ephemeralAppPassword && !roleWasLogin) {
+        await prisma.$executeRawUnsafe(`ALTER ROLE omnigrc_app NOLOGIN PASSWORD NULL`).catch(() => {});
+      }
       await consentPrisma.$disconnect();
       await prisma.$disconnect();
       await app.close();
@@ -674,8 +692,8 @@ describe('CMP Phase H — Data Inventory & Purpose Binding E2E (Postgres + Restr
       .expect(200);
     expect(orgBDash.body.totalElements).toBe(0);
 
-    // Direct Postgres RLS check using restricted role omnigrc_app
-    const rUrl = restrictedRoleDbUrl();
+    // Direct Postgres RLS check using restricted role omnigrc_app (ephemeral password)
+    const rUrl = ephemeralAppPassword ? restrictedRoleDbUrl(ephemeralAppPassword) : null;
     if (rUrl) {
       const restrictedPrisma = new PrismaClient({ datasources: { db: { url: rUrl } } });
       try {

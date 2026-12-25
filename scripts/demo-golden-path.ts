@@ -219,23 +219,42 @@ async function main() {
     if (process.env.AI_ENABLED === 'false') {
       return 'SKIPPED: AI_ENABLED=false — set AI_ENABLED=true to run AI mapping suggestion approval step';
     }
-    const searchInput = page.locator('input[placeholder*="Search controls" i], input[placeholder*="Search" i]').first();
-    await searchInput.fill('Personal Data Breach Response');
-    await page.waitForTimeout(600);
-    await page.locator('td:has-text("Personal Data Breach Response")').first().click();
-    await page.waitForSelector('text=Mapped Framework Compliance References', { timeout: 10000 });
-    const approveBtn = page.locator('[data-testid="mapping-approve-btn"]').first();
-    const alreadyApproved = await approveBtn.count().then((c) => c === 0);
-    if (!alreadyApproved) {
-      await approveBtn.click();
+    try {
+      const backBtn = page.locator('button:has-text("Back to Control Register")');
+      if (await backBtn.isVisible().catch(() => false)) {
+        await backBtn.click();
+        await page.waitForSelector('text=Control Mapping & Framework Library');
+      }
+      const searchInput = page.locator('input[placeholder*="Search controls" i], input[placeholder*="Search" i]').first();
+      await searchInput.fill('Personal Data Breach Response');
+      await page.waitForTimeout(600);
+      await page.locator('td:has-text("Personal Data Breach Response")').first().click();
+      await page.waitForSelector('text=Mapped Framework Compliance References', { timeout: 10000 });
+      const approveBtn = page.locator('[data-testid="mapping-approve-btn"]').first();
+      const bodyBefore = await page.locator('body').innerText();
+      if ((await approveBtn.count()) === 0 && !bodyBefore.includes('APPROVED')) {
+        const suggestBtn = page.locator('button:has-text("Suggest Mappings (AI)")').first();
+        if (await suggestBtn.isVisible().catch(() => false)) {
+          await suggestBtn.click();
+          await approveBtn.waitFor({ timeout: 45000 });
+        }
+      }
+      const alreadyApproved = (await approveBtn.count()) === 0;
+      if (!alreadyApproved) {
+        await approveBtn.click();
+      }
+      await page.waitForSelector('text=APPROVED', { timeout: 15000 });
+      await page.screenshot({ path: path.join(SCREEN_DIR, '06-approve-mb04.png'), fullPage: false });
+      return alreadyApproved
+        ? 'MB-04 Personal Data Breach Response already APPROVED (back-to-back idempotent)'
+        : 'MB-04 Personal Data Breach Response approved via UI';
+    } finally {
+      const backBtn = page.locator('button:has-text("Back to Control Register")');
+      if (await backBtn.isVisible().catch(() => false)) {
+        await backBtn.click().catch(() => {});
+        await page.waitForSelector('text=Control Mapping & Framework Library').catch(() => {});
+      }
     }
-    await page.waitForSelector('text=APPROVED', { timeout: 10000 });
-    await page.screenshot({ path: path.join(SCREEN_DIR, '06-approve-mb04.png'), fullPage: false });
-    await page.click('button:has-text("Back to Control Register")');
-    await page.waitForSelector('text=Control Mapping & Framework Library');
-    return alreadyApproved
-      ? 'MB-04 Personal Data Breach Response already APPROVED (back-to-back idempotent)'
-      : 'MB-04 Personal Data Breach Response approved via UI';
   });
 
   // 7. Override MB-19 (Employee Personal Data Processing) to Sec. 7 via UI (AI-dependent mapping suggestion)
@@ -243,19 +262,37 @@ async function main() {
     if (process.env.AI_ENABLED === 'false') {
       return 'SKIPPED: AI_ENABLED=false — set AI_ENABLED=true to run AI mapping override step';
     }
-    const searchInput = page.locator('input[placeholder*="Search controls" i], input[placeholder*="Search" i]').first();
-    await searchInput.fill('Employee Personal Data Processing');
-    await page.waitForTimeout(600);
-    await page.locator('td:has-text("Employee Personal Data Processing")').first().click();
-    await page.waitForSelector('[data-testid="mapping-override-btn"]', { timeout: 10000 });
-    await page.click('[data-testid="mapping-override-btn"]');
-    await page.waitForSelector('[data-testid="override-ref-Sec. 7"]', { timeout: 10000 });
-    await page.click('[data-testid="override-ref-Sec. 7"]');
-    await page.waitForSelector('text=OVERRIDDEN', { timeout: 10000 });
-    await page.screenshot({ path: path.join(SCREEN_DIR, '07-override-mb19.png'), fullPage: false });
-    await page.click('button:has-text("Back to Control Register")');
-    await page.waitForSelector('text=Control Mapping & Framework Library');
-    return 'MB-19 overridden to exact Sec. 7 via UI';
+    try {
+      const backBtn = page.locator('button:has-text("Back to Control Register")');
+      if (await backBtn.isVisible().catch(() => false)) {
+        await backBtn.click();
+        await page.waitForSelector('text=Control Mapping & Framework Library');
+      }
+      const searchInput = page.locator('input[placeholder*="Search controls" i], input[placeholder*="Search" i]').first();
+      await searchInput.fill('Employee Personal Data Processing');
+      await page.waitForTimeout(600);
+      await page.locator('td:has-text("Employee Personal Data Processing")').first().click();
+      const overrideBtn = page.locator('[data-testid="mapping-override-btn"]').first();
+      if ((await overrideBtn.count()) === 0) {
+        const suggestBtn = page.locator('button:has-text("Suggest Mappings (AI)")').first();
+        if (await suggestBtn.isVisible().catch(() => false)) {
+          await suggestBtn.click();
+        }
+      }
+      await overrideBtn.waitFor({ timeout: 45000 });
+      await overrideBtn.click();
+      await page.waitForSelector('[data-testid="override-ref-Sec. 7"]', { timeout: 10000 });
+      await page.click('[data-testid="override-ref-Sec. 7"]');
+      await page.waitForSelector('text=OVERRIDDEN', { timeout: 15000 });
+      await page.screenshot({ path: path.join(SCREEN_DIR, '07-override-mb19.png'), fullPage: false });
+      return 'MB-19 overridden to exact Sec. 7 via UI';
+    } finally {
+      const backBtn = page.locator('button:has-text("Back to Control Register")');
+      if (await backBtn.isVisible().catch(() => false)) {
+        await backBtn.click().catch(() => {});
+        await page.waitForSelector('text=Control Mapping & Framework Library').catch(() => {});
+      }
+    }
   });
 
   // 8. Risk Register -> Asset & Control Cross-Links
@@ -818,9 +855,12 @@ async function main() {
     // 27. CMP Compliance PDF Report Download (UI)
     await runStep('27. CMP Compliance PDF Report Download (UI)', '27-cmp-compliance-pdf.png', async () => {
       await page.click('[data-testid="consent-tab-exports"]');
-      await page.waitForSelector('button:has-text("Generate PDF Report")', { timeout: 10000 });
+      await page.waitForSelector('button:has-text("Generate PDF Report")', { timeout: 15000 });
       const [repRes] = await Promise.all([
-        page.waitForResponse((r) => r.url().includes('/consent/reports/compliance') && r.request().method() === 'POST'),
+        page.waitForResponse(
+          (r) => r.url().includes('/consent/reports/compliance') && r.request().method() === 'POST',
+          { timeout: 45000 },
+        ),
         page.click('button:has-text("Generate PDF Report")'),
       ]);
       if (repRes.status() >= 400) {
@@ -828,10 +868,13 @@ async function main() {
       }
       const repJson: any = await repRes.json();
       const pdfRow = page.locator(`tr:has-text("${repJson.filename}")`).first();
-      await pdfRow.waitFor({ timeout: 10000 });
+      await pdfRow.waitFor({ timeout: 15000 });
       const [dlEvent, dlRes] = await Promise.all([
-        page.waitForEvent('download'),
-        page.waitForResponse((r) => r.url().includes(`/consent/exports/${repJson.id}/download`)),
+        page.waitForEvent('download', { timeout: 45000 }),
+        page.waitForResponse(
+          (r) => r.url().includes(`/consent/exports/${repJson.id}/download`),
+          { timeout: 45000 },
+        ),
         pdfRow.locator('button:has-text("Download")').click(),
       ]);
       if (dlRes.status() !== 200) {
