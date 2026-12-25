@@ -146,12 +146,35 @@ describe('LicenseVerificationService (Data Plane)', () => {
       expect(result.valid).toBe(true);
     });
 
-    it('B. missing LICENSE_VERIFICATION_PUBLIC_KEY in production -> fails closed', () => {
+    it('B. missing LICENSE_VERIFICATION_PUBLIC_KEY in production -> throws on startup', () => {
       process.env.NODE_ENV = 'production';
       delete process.env.LICENSE_VERIFICATION_PUBLIC_KEY;
-      const prodService = new LicenseVerificationService(prisma, service['frameworkEntitlementsService']);
-      const artifact = createValidArtifact();
-      expect(() => prodService.verifyArtifact(artifact)).toThrow(/Unknown or untrusted Key ID/i);
+      expect(
+        () => new LicenseVerificationService(prisma, service['frameworkEntitlementsService']),
+      ).toThrow(/LICENSE_VERIFICATION_PUBLIC_KEY must be set/i);
+    });
+
+    it('B2. missing LICENSE_VERIFICATION_PUBLIC_KEY in staging -> throws on startup', () => {
+      process.env.NODE_ENV = 'staging';
+      delete process.env.LICENSE_VERIFICATION_PUBLIC_KEY;
+      expect(
+        () => new LicenseVerificationService(prisma, service['frameworkEntitlementsService']),
+      ).toThrow(/LICENSE_VERIFICATION_PUBLIC_KEY must be set/i);
+    });
+
+    it('B3. LICENSE_VERIFICATION_PUBLIC_KEY equal to DEV_LICENSE_PUBLIC_KEY in production/staging -> throws on startup', () => {
+      const { DEV_LICENSE_PUBLIC_KEY } = require('@omnigrc/shared');
+      process.env.NODE_ENV = 'production';
+      process.env.LICENSE_VERIFICATION_PUBLIC_KEY = DEV_LICENSE_PUBLIC_KEY;
+      expect(
+        () => new LicenseVerificationService(prisma, service['frameworkEntitlementsService']),
+      ).toThrow(/must not equal DEV_LICENSE_PUBLIC_KEY/i);
+
+      process.env.NODE_ENV = 'staging';
+      process.env.LICENSE_VERIFICATION_PUBLIC_KEY = DEV_LICENSE_PUBLIC_KEY;
+      expect(
+        () => new LicenseVerificationService(prisma, service['frameworkEntitlementsService']),
+      ).toThrow(/must not equal DEV_LICENSE_PUBLIC_KEY/i);
     });
 
     it('C. invalid public key -> fails closed', () => {
@@ -163,11 +186,16 @@ describe('LicenseVerificationService (Data Plane)', () => {
       expect(() => prodService.verifyArtifact(artifact)).toThrow(/Signature verification error/i);
     });
 
-    it('D. DEV_LICENSE_PUBLIC_KEY is not registered as a production trust anchor', () => {
+    it('D. dev-signed licence is rejected when a production public key is set', () => {
+      const { generateDevSignedLicenseArtifact } = require('@omnigrc/shared');
+      const devSigned = generateDevSignedLicenseArtifact({
+        organizationId: 'org_dev_rejected',
+        keyId: 'arav-license-v1-2026',
+      });
       process.env.NODE_ENV = 'production';
-      delete process.env.LICENSE_VERIFICATION_PUBLIC_KEY;
+      process.env.LICENSE_VERIFICATION_PUBLIC_KEY = TEST_KEYPAIR.publicKey;
       const prodService = new LicenseVerificationService(prisma, service['frameworkEntitlementsService']);
-      expect(prodService.getTrustedPublicKey('arav-license-v1-2026')).toBeUndefined();
+      expect(() => prodService.verifyArtifact(devSigned)).toThrow(/signature verification failed/i);
     });
 
     it('E. non-production development/test fixture still works when intentionally supported', () => {

@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import * as net from 'net';
 import * as fs from 'fs';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
 import { DEFAULT_GEMINI_MODEL } from '@omnigrc/shared';
 
 function loadEnvFile(envPath: string): void {
@@ -48,7 +49,172 @@ function report(ok: boolean, label: string, detail: string): boolean {
   return reportStatus(ok ? 'GREEN' : 'RED', label, detail);
 }
 
+function parseComposeArg(argv: string[]): string | null {
+  const idx = argv.indexOf('--compose');
+  if (idx !== -1 && argv[idx + 1]) {
+    return argv[idx + 1].trim();
+  }
+  const eq = argv.find((a) => a.startsWith('--compose='));
+  return eq ? eq.slice('--compose='.length).trim() : null;
+}
+
+function runDocker(args: string[]): string {
+  return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function findComposeContainer(project: string, service: string): string | null {
+  const out = runDocker([
+    'ps',
+    '--filter',
+    `label=com.docker.compose.project=${project}`,
+    '--filter',
+    `label=com.docker.compose.service=${service}`,
+    '--filter',
+    'status=running',
+    '--format',
+    '{{.Names}}',
+  ]);
+  const line = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
+  return line || null;
+}
+
+async function runComposePreflight(project: string): Promise<void> {
+  console.log(`=== OMNiGRC Demo Preflight (Compose project: ${project}) ===`);
+  console.log(`Date/Time: ${new Date().toISOString()} (${new Date().toString()})`);
+  let allOk = true;
+
+  const pg = findComposeContainer(project, 'postgres');
+  const redis = findComposeContainer(project, 'redis');
+  const api = findComposeContainer(project, 'api') || findComposeContainer(project, 'api-consent');
+  const web = findComposeContainer(project, 'web') || findComposeContainer(project, 'web-consent');
+  const clamav = findComposeContainer(project, 'clamav');
+  const nginx = findComposeContainer(project, 'nginx') || findComposeContainer(project, 'nginx-consent');
+
+  allOk = report(Boolean(pg), 'Compose Postgres', pg ? `running (${pg})` : 'MISSING') && allOk;
+  allOk = report(Boolean(redis), 'Compose Redis', redis ? `running (${redis})` : 'MISSING') && allOk;
+  allOk = report(Boolean(api), 'Compose API', api ? `running (${api})` : 'MISSING') && allOk;
+  allOk = report(Boolean(web), 'Compose Web', web ? `running (${web})` : 'MISSING') && allOk;
+  if (nginx) report(true, 'Compose Nginx', `running (${nginx})`);
+
+  if (pg) {
+    try {
+      const ready = runDocker(['exec', pg, 'pg_isready', '-U', 'postgres']);
+      allOk = report(true, 'Postgres Ready', ready) && allOk;
+      const roles = runDocker([
+        'exec',
+        pg,
+        'psql',
+        '-U',
+        'postgres',
+        '-d',
+        'omnigrc',
+        '-t',
+        '-A',
+        '-c',
+        "SELECT rolname || ':super=' || rolsuper || ':bypassrls=' || rolbypassrls || ':login=' || rolcanlogin FROM pg_roles WHERE rolname IN ('omnigrc_app','omnigrc_consent_app') ORDER BY rolname;",
+      ]);
+      const roleLines = roles.split(/\r?\n/).filter(Boolean);
+      const rolesOk =
+        roleLines.length === 2 &&
+        roleLines.every((l) => l.includes('super=f') && l.includes('bypassrls=f') && l.includes('login=t'));
+      allOk = report(rolesOk, 'Restricted DB Roles', roleLines.join(' | ') || 'MISSING') && allOk;
+    } catch (err: any) {
+      allOk = report(false, 'Postgres Ready', err?.message || String(err)) && allOk;
+    }
+  }
+
+  if (redis) {
+    try {
+      const pong = runDocker(['exec', redis, 'redis-cli', 'ping']);
+      allOk = report(pong.includes('PONG'), 'Redis (in-container)', pong) && allOk;
+    } catch (err: any) {
+      allOk = report(false, 'Redis (in-container)', err?.message || String(err)) && allOk;
+    }
+  }
+
+  if (clamav) {
+    try {
+      const ping = runDocker(['exec', clamav, 'sh', '-c', 'echo PING | nc 127.0.0.1 3310']);
+      allOk = report(ping.includes('PONG'), 'ClamAV (in-container)', ping.trim()) && allOk;
+    } catch (err: any) {
+      allOk = report(false, 'ClamAV (in-container)', err?.message || String(err)) && allOk;
+    }
+  } else {
+    reportStatus('YELLOW', 'ClamAV (in-container)', 'not present in this profile (expected for consent-only)');
+  }
+
+  if (api) {
+    try {
+      const apiHealth = runDocker([
+        'exec',
+        api,
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:'+(process.env.PORT||process.env.API_PORT||4000)+'/health').then(r=>{console.log('HTTP',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error(e.message);process.exit(1)})",
+      ]);
+      allOk = report(true, 'API Health (in-container)', apiHealth) && allOk;
+      const envCheck = runDocker([
+        'exec',
+        api,
+        'node',
+        '-e',
+        "const db=process.env.DATABASE_URL||'';const cdb=process.env.CONSENT_DATABASE_URL||'';const h=process.env.CONSENT_HMAC_KEY||'';const e=process.env.CONSENT_SECRET_ENC_KEY||'';const pub=Boolean((process.env.LICENSE_VERIFICATION_PUBLIC_KEY||'').trim());const ok=pub&&h.length===64&&e.length===64&&h!==e&&(db.includes('omnigrc_app')||cdb.includes('omnigrc_consent_app'));console.log(JSON.stringify({pubSet:pub,hmac64:h.length===64,encSeparate:e.length===64&&h!==e,restrictedUrl:db.includes('omnigrc_app')||cdb.includes('omnigrc_consent_app'),aiEnabled:process.env.AI_ENABLED!=='false'}));process.exit(ok?0:1);",
+      ]);
+      allOk = report(true, 'API Runtime Env', envCheck) && allOk;
+    } catch (err: any) {
+      allOk = report(false, 'API Health/Env (in-container)', err?.message || String(err)) && allOk;
+    }
+  }
+
+  if (web) {
+    try {
+      const webHealth = runDocker([
+        'exec',
+        web,
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:3000/').then(r=>{console.log('HTTP',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error(e.message);process.exit(1)})",
+      ]);
+      allOk = report(true, 'Web Health (in-container)', webHealth) && allOk;
+    } catch (err: any) {
+      allOk = report(false, 'Web Health (in-container)', err?.message || String(err)) && allOk;
+    }
+  }
+
+  if (nginx) {
+    try {
+      const nxHealth = runDocker([
+        'exec',
+        nginx,
+        'sh',
+        '-c',
+        'wget -qO- http://127.0.0.1/api/health 2>/dev/null || curl -fsS http://127.0.0.1/api/health',
+      ]);
+      allOk = report(true, 'Nginx Proxy Health', nxHealth.slice(0, 120)) && allOk;
+    } catch (err: any) {
+      allOk = report(false, 'Nginx Proxy Health', err?.message || String(err)) && allOk;
+    }
+  }
+
+  try {
+    const stat = fs.statfsSync(process.cwd());
+    const freeGb = ((stat.bavail * stat.bsize) / (1024 ** 3)).toFixed(2);
+    allOk = report(Number(freeGb) >= 1.0, 'Free Disk Space', `${freeGb} GB available`) && allOk;
+  } catch (err: any) {
+    allOk = report(false, 'Free Disk Space', err?.message || String(err)) && allOk;
+  }
+
+  console.log(`\nPreflight result: ${allOk ? 'READY' : 'CHECKS_FAILED'}`);
+  process.exit(allOk ? 0 : 1);
+}
+
 async function main() {
+  const composeProject = parseComposeArg(process.argv.slice(2));
+  if (composeProject) {
+    await runComposePreflight(composeProject);
+    return;
+  }
+
   loadEnvFile(path.resolve(__dirname, '../apps/api/.env'));
   loadEnvFile(path.resolve(__dirname, '../.env'));
 

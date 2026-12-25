@@ -7,19 +7,19 @@ import {
   LicenseStatus,
   LicenseProduct,
   DEV_LICENSE_PUBLIC_KEY,
-  DEV_LICENSE_PRIVATE_KEY,
 } from '@omnigrc/shared';
 
 export { DEV_LICENSE_PUBLIC_KEY };
 export const DEFAULT_KEY_ID = 'arav-license-v1-2026';
 
-// Phase 10 Security Note:
-// CONTROL_PLANE_DEV_LICENSE_PRIVATE_KEY is an Ed25519 development-only key whose
-// paired public key (DEV_LICENSE_PUBLIC_KEY) is exported from @omnigrc/shared.
-// It is ONLY used by the Control Plane binary (never shipped to Data Plane or shared packages).
-// In production, this key MUST be overridden by CONTROL_PLANE_LICENSE_SIGNING_PRIVATE_KEY.
-// Failure to set the env var in production is flagged as a SECURITY CRITICAL error at startup.
-export const CONTROL_PLANE_DEV_LICENSE_PRIVATE_KEY = DEV_LICENSE_PRIVATE_KEY;
+function loadDevControlPlanePrivateKey(): string {
+  const fromEnv = (process.env.DEV_LICENSE_PRIVATE_KEY || '').trim();
+  if (fromEnv) return fromEnv.replace(/\\n/g, '\n');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const path = require('path');
+  const devModule = require(path.resolve(__dirname, '../../../../packages/shared/dev/dev-license-key'));
+  return devModule.DEV_LICENSE_PRIVATE_KEY;
+}
 
 @Injectable()
 export class LicenseSigningService {
@@ -60,7 +60,7 @@ export class LicenseSigningService {
       );
     }
 
-    return CONTROL_PLANE_DEV_LICENSE_PRIVATE_KEY;
+    return loadDevControlPlanePrivateKey();
   }
 
   /**

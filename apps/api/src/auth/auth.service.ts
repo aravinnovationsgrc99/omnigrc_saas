@@ -296,7 +296,8 @@ export class AuthService {
         createdAt: user.createdAt.toISOString(),
         mfaEnabled: Boolean((user as any).mfaEnabled),
         mfaEnrolmentRequired: Boolean(
-          Boolean((user.organization as any)?.requireMfaForPrivileged) &&
+          (user as any).authSource !== 'OIDC' &&
+            Boolean((user.organization as any)?.requireMfaForPrivileged) &&
             (user.role === Role.ADMIN || user.role === Role.PRIVACY_OFFICER) &&
             !(user as any).mfaEnabled,
         ),
@@ -554,7 +555,8 @@ export class AuthService {
         createdAt: user.createdAt.toISOString(),
         mfaEnabled: Boolean((user as any).mfaEnabled),
         mfaEnrolmentRequired: Boolean(
-          Boolean((user.organization as any)?.requireMfaForPrivileged) &&
+          (user as any).authSource !== 'OIDC' &&
+            Boolean((user.organization as any)?.requireMfaForPrivileged) &&
             (user.role === Role.ADMIN || user.role === Role.PRIVACY_OFFICER) &&
             !(user as any).mfaEnabled,
         ),

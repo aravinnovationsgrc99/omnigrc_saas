@@ -94,6 +94,7 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     image: omnigrc-api:v1.0.0
+    profiles: ["full"]
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-production}
@@ -148,6 +149,7 @@ services:
 
   clamav:
     image: clamav/clamav:latest
+    profiles: ["full"]
     platform: linux/amd64
     restart: unless-stopped
     healthcheck:
@@ -201,6 +203,7 @@ services:
       args:
         DEMO_MODE: ${DEMO_MODE:-false}
     image: omnigrc-web:v1.0.0
+    profiles: ["full"]
     restart: unless-stopped
     environment:
       HOSTNAME: 0.0.0.0
@@ -299,6 +302,7 @@ services:
   # Terminate TLS at AWS ALB in front of nginx, or uncomment 443 + ./certs mount below for local/VM TLS.
   nginx:
     image: nginx:alpine
+    profiles: ["full"]
     restart: unless-stopped
     ports:
       - "${NGINX_HTTP_PORT:-80}:80"

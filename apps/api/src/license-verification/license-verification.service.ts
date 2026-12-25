@@ -117,18 +117,30 @@ export class LicenseVerificationService {
    * Incoming artifacts can NEVER introduce new public keys into this registry.
    */
   private initializeTrustedKeyRegistry() {
-    // Register development fallback only in non-production environments (test or development).
     const isProd = process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
-    if (!isProd) {
-      this.trustedPublicKeyRegistry.set(DEFAULT_KEY_ID, DEV_LICENSE_PUBLIC_KEY);
-    }
-
     const envPublicKey = process.env.LICENSE_VERIFICATION_PUBLIC_KEY;
     const envKeyId = process.env.LICENSE_VERIFICATION_KEY_ID || DEFAULT_KEY_ID;
+    const normalizePem = (s: string) => s.replace(/\\n/g, '\n').replace(/\r\n/g, '\n').trim();
 
+    if (isProd) {
+      if (!envPublicKey || envPublicKey.trim().length === 0) {
+        throw new Error(
+          'SECURITY CRITICAL: LICENSE_VERIFICATION_PUBLIC_KEY must be set when NODE_ENV is production or staging.',
+        );
+      }
+      if (normalizePem(envPublicKey) === normalizePem(DEV_LICENSE_PUBLIC_KEY)) {
+        throw new Error(
+          'SECURITY CRITICAL: LICENSE_VERIFICATION_PUBLIC_KEY must not equal DEV_LICENSE_PUBLIC_KEY when NODE_ENV is production or staging.',
+        );
+      }
+      this.trustedPublicKeyRegistry.set(envKeyId, normalizePem(envPublicKey));
+      return;
+    }
+
+    // Register development fallback only in non-production environments (test or development).
+    this.trustedPublicKeyRegistry.set(DEFAULT_KEY_ID, DEV_LICENSE_PUBLIC_KEY);
     if (envPublicKey && envPublicKey.trim().length > 0) {
-      const formattedKey = envPublicKey.replace(/\\n/g, '\n');
-      this.trustedPublicKeyRegistry.set(envKeyId, formattedKey);
+      this.trustedPublicKeyRegistry.set(envKeyId, normalizePem(envPublicKey));
     }
   }
 

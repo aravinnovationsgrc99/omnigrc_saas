@@ -7,7 +7,6 @@
 import * as crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import {
-  DEV_LICENSE_PRIVATE_KEY,
   LicenseStatus,
   SignedLicensePayload,
   generateDevSignedLicenseArtifact,
@@ -41,9 +40,8 @@ async function main() {
 
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
-    const privPem = privPemRaw
-      ? privPemRaw.replace(/\\n/g, '\n')
-      : DEV_LICENSE_PRIVATE_KEY;
+    const privPem = privPemRaw ? privPemRaw.replace(/\\n/g, '\n') : '';
+    void privPem;
 
     const artifact = generateDevSignedLicenseArtifact({
       licenseId: `lic-cmp-${organizationId}`,

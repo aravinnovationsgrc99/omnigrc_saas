@@ -2,6 +2,7 @@ import { Controller, Post, Body, HttpCode, HttpStatus, UseGuards } from '@nestjs
 import { ProvisioningService } from './provisioning.service';
 import { ControlPlaneM2MGuard } from './guards/control-plane-m2m.guard';
 import { BypassLicenseCheck } from '../common/decorators/requires-active-license.decorator';
+import { TenantContext } from '../tenant/tenant.context';
 import { SaasProvisioningDto, ControlPlaneProvisioningDto, ProvisioningResultDto } from '@omnigrc/shared';
 
 @Controller('provisioning')
@@ -13,24 +14,32 @@ export class ProvisioningController {
   @Post('saas')
   @HttpCode(HttpStatus.OK)
   async provisionSaas(@Body() dto: SaasProvisioningDto): Promise<ProvisioningResultDto> {
-    return this.provisioningService.provisionSaasOrganization(dto);
+    return TenantContext.runSystemContext(() =>
+      this.provisioningService.provisionSaasOrganization(dto),
+    );
   }
 
   @Post('saas/webhook')
   @HttpCode(HttpStatus.OK)
   async provisionSaasWebhook(@Body() dto: SaasProvisioningDto): Promise<ProvisioningResultDto> {
-    return this.provisioningService.provisionSaasOrganization(dto);
+    return TenantContext.runSystemContext(() =>
+      this.provisioningService.provisionSaasOrganization(dto),
+    );
   }
 
   @Post('control-plane')
   @HttpCode(HttpStatus.OK)
   async provisionControlPlane(@Body() dto: ControlPlaneProvisioningDto): Promise<ProvisioningResultDto> {
-    return this.provisioningService.provisionControlPlaneDeployment(dto);
+    return TenantContext.runSystemContext(() =>
+      this.provisioningService.provisionControlPlaneDeployment(dto),
+    );
   }
 
   @Post('control-plane-deployment')
   @HttpCode(HttpStatus.OK)
   async provisionControlPlaneDeployment(@Body() dto: ControlPlaneProvisioningDto): Promise<ProvisioningResultDto> {
-    return this.provisioningService.provisionControlPlaneDeployment(dto);
+    return TenantContext.runSystemContext(() =>
+      this.provisioningService.provisionControlPlaneDeployment(dto),
+    );
   }
 }

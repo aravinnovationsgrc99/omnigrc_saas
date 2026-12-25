@@ -1783,7 +1783,45 @@ export function evaluateLicenseStatus(
 }
 
 export const DEV_LICENSE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEANIgAAK2sFhF0cEUhkO0hWrC3L+XBQ+FDe+mRXuaNHao=\n-----END PUBLIC KEY-----\n`;
-export const DEV_LICENSE_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEINcalHJqZoHCJNcRs8/svogmE4cjiMJM6NF/Mq27ZV7/\n-----END PRIVATE KEY-----\n`;
+
+function loadDevOnlySigningPrivateKey(): string {
+  const isProdLike =
+    typeof process !== 'undefined' &&
+    (process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging');
+  if (isProdLike && process.env.ALLOW_DEV_LICENSE_KEY !== 'true') {
+    throw new Error(
+      'Refusing to load dev licence signing key when NODE_ENV is production or staging.',
+    );
+  }
+  const fromEnv =
+    typeof process !== 'undefined' ? (process.env.DEV_LICENSE_PRIVATE_KEY || '').trim() : '';
+  if (fromEnv) {
+    return fromEnv.replace(/\\n/g, '\n');
+  }
+  if (typeof (globalThis as any).window !== 'undefined' || typeof process === 'undefined') {
+    throw new Error('Dev licence signing key is not available in browser contexts.');
+  }
+  // Load via Node built-in module loader at runtime so bundlers (Next.js/webpack)
+  // never statically resolve or embed packages/shared/dev/dev-license-key.ts.
+  const getBuiltin = (process as any).getBuiltinModule;
+  if (typeof getBuiltin !== 'function') {
+    throw new Error('DEV_LICENSE_PRIVATE_KEY is unset and Node builtin loader is unavailable.');
+  }
+  const nodeFs = getBuiltin('node:fs');
+  const nodePath = getBuiltin('node:path');
+  const devFile = nodePath.resolve(__dirname, '..', 'dev', 'dev-license-key.ts');
+  if (!nodeFs.existsSync(devFile)) {
+    throw new Error(
+      'Dev licence signing key file is absent (expected in production runtime images). Set DEV_LICENSE_PRIVATE_KEY for dev/test scripts.',
+    );
+  }
+  const src = String(nodeFs.readFileSync(devFile, 'utf8'));
+  const m = src.match(/-----BEGIN PRIVATE KEY-----[\s\S]*?-----END PRIVATE KEY-----/);
+  if (!m) {
+    throw new Error('Failed to read dev licence signing key from dev-only fixture.');
+  }
+  return `${m[0].replace(/\\n/g, '\n')}\n`;
+}
 
 export function generateDevSignedLicenseArtifact(
   overrides: Partial<SignedLicensePayload> = {},
@@ -1809,7 +1847,8 @@ export function generateDevSignedLicenseArtifact(
   };
 
   const canonicalJson = jcsCanonicalize(payload);
-  const signature = crypto.sign(null, Buffer.from(canonicalJson, 'utf-8'), DEV_LICENSE_PRIVATE_KEY).toString('base64');
+  const devPrivKey = loadDevOnlySigningPrivateKey();
+  const signature = crypto.sign(null, Buffer.from(canonicalJson, 'utf-8'), devPrivKey).toString('base64');
 
   return {
     formatVersion: '1.0',

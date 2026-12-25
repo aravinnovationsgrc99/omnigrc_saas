@@ -31,6 +31,10 @@ export const CONSENT_KEY_SCOPE_METADATA = 'consent_required_key_scope';
 export const RequireConsentKeyScope = (scope: string) =>
   SetMetadata(CONSENT_KEY_SCOPE_METADATA, scope);
 
+export const CONSENT_KEY_CAPABILITY_METADATA = 'consent_required_key_capability';
+export const RequireConsentKeyCapability = (capability: 'CONSENT_MANAGEMENT' | 'DATA_GOVERNANCE') =>
+  SetMetadata(CONSENT_KEY_CAPABILITY_METADATA, capability);
+
 // Sliding 60s window counters per API key ID
 const keyRateBuckets = new Map<string, number[]>();
 // Sliding window counters for public subjectToken endpoints (per-IP and per-token hash)
@@ -158,12 +162,42 @@ export class ConsentApiKeyGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or revoked Consent API key.');
     }
 
-    // 1. Check license/capability & grace state for resolved organization (503 if grace expired)
-    await assertRuntimeConsentLicenseAllowed(
-      this.licenseVerificationService,
-      this.mainPrisma,
-      resolvedKey.organizationId,
-    );
+    // 1. Check license/capability & grace state for resolved organization
+    const requiredCapability =
+      this.reflector.getAllAndOverride<'CONSENT_MANAGEMENT' | 'DATA_GOVERNANCE'>(
+        CONSENT_KEY_CAPABILITY_METADATA,
+        [context.getHandler(), context.getClass()],
+      ) || 'CONSENT_MANAGEMENT';
+
+    if (requiredCapability === 'DATA_GOVERNANCE') {
+      const licState = await TenantContext.run(
+        { organizationId: resolvedKey.organizationId },
+        () => this.licenseVerificationService.getEvaluatedStateForOrganization(
+          resolvedKey.organizationId,
+        ),
+      );
+      if (licState.state !== 'VALID' && licState.state !== 'EXPIRED') {
+        throw new ForbiddenException('Organization does not have an active license for DATA_GOVERNANCE.');
+      }
+      const caps: string[] = Array.isArray((licState as any).capabilities)
+        ? (licState as any).capabilities
+        : [];
+      const payloadEnts: any[] = Array.isArray((licState as any).payload?.entitlements)
+        ? (licState as any).payload.entitlements
+        : [];
+      const hasDataGov =
+        caps.includes('DATA_GOVERNANCE') ||
+        payloadEnts.some((e) => e?.code === 'service:DATA_GOVERNANCE' && e?.enabled !== false);
+      if (!hasDataGov) {
+        throw new ForbiddenException('Capability DATA_GOVERNANCE is not licensed for this organization.');
+      }
+    } else {
+      await assertRuntimeConsentLicenseAllowed(
+        this.licenseVerificationService,
+        this.mainPrisma,
+        resolvedKey.organizationId,
+      );
+    }
 
     // 2. Enforce required key type (PUBLISHABLE cannot call SECRET endpoints)
     const requiredType =

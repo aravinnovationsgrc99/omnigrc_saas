@@ -54,7 +54,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     // Live OrganizationMembership & control state checks scoped to effectiveOrgId
-    const { effectiveRole, controlProjection } = await TenantContext.run(
+    const { effectiveRole, controlProjection, requireMfaForPrivileged } = await TenantContext.run(
       {
         organizationId: effectiveOrgId,
         userId: user.id,
@@ -92,7 +92,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           select: { state: true },
         });
 
-        return { effectiveRole: resolvedRole, controlProjection: projection };
+        const org = await this.prisma.organization.findUnique({
+          where: { id: effectiveOrgId },
+          select: { requireMfaForPrivileged: true },
+        });
+
+        return {
+          effectiveRole: resolvedRole,
+          controlProjection: projection,
+          requireMfaForPrivileged: Boolean(org?.requireMfaForPrivileged),
+        };
       },
     );
 
@@ -107,6 +116,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       }
     }
 
+    const isPrivileged = effectiveRole === 'ADMIN' || effectiveRole === 'PRIVACY_OFFICER';
+    const isSsoUser = (user as any).authSource === 'OIDC';
+    const mfaEnrolmentRequired = Boolean(
+      !isSsoUser &&
+        !(user as any).mfaEnabled &&
+        isPrivileged &&
+        (Boolean((payload as any).mfaEnrolmentRequired) || requireMfaForPrivileged),
+    );
+
     return {
       id: user.id,
       sub: user.id,
@@ -116,6 +134,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       actingViaMsspId,
       role: effectiveRole,
       name: user.name,
+      mfaEnrolmentRequired,
     };
   }
 }

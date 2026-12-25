@@ -14,6 +14,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import {
   ConsentApiKeyGuard,
   ConsentApiKeyTenantInterceptor,
+  RequireConsentKeyCapability,
   RequireConsentKeyScope,
   RequireConsentKeyType,
 } from '../consent/consent-api-key.guard';
@@ -48,6 +49,7 @@ export class DataDiscoveryV1Controller {
   constructor(private readonly discoveryService: DataDiscoveryService) {}
 
   @Post('elements/batch')
+  @RequireConsentKeyCapability('DATA_GOVERNANCE')
   @RequireConsentKeyType('SECRET')
   @RequireConsentKeyScope('data:write')
   batchUpsertElements(@Req() req: any, @Body() body: { elements?: any[]; dryRun?: boolean }) {
@@ -60,6 +62,7 @@ export class DataDiscoveryV1Controller {
   }
 
   @Post('findings')
+  @RequireConsentKeyCapability('DATA_GOVERNANCE')
   @RequireConsentKeyType('SECRET')
   @RequireConsentKeyScope('data:write')
   ingestFinding(@Req() req: any, @Body() body: any) {

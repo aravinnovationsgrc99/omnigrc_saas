@@ -416,8 +416,8 @@ async function main() {
   let goldenPatSubjectRef = '';
   let hospitalProc: ChildProcess | null = null;
   let portalProc: ChildProcess | null = null;
-  const PORTAL_PORT = 4190;
-  const HOSPITAL_PORT = 4290;
+  const PORTAL_PORT = Number(process.env.GOLDEN_PORTAL_PORT || 4190);
+  const HOSPITAL_PORT = Number(process.env.GOLDEN_HOSPITAL_PORT || 4290);
 
   try {
     // 15. CMP API Keys + Webhook Integration Setup (UI)
@@ -579,7 +579,10 @@ async function main() {
       const saTs = Date.now();
       const saOrgId = `golden-sa-org-${saTs}`;
       const saEmail = `golden-sa-${saTs}@test.local`;
-      const saPrisma = new PrismaClient();
+      const saDbUrl = process.env.GOLDEN_DATABASE_URL || process.env.DATABASE_URL;
+      const saPrisma = new PrismaClient(
+        saDbUrl ? { datasources: { db: { url: saDbUrl } } } : undefined,
+      );
       try {
         const pwHash = await bcrypt.hash(DEMO_PASSWORD, 10);
         await saPrisma.$transaction(async (tx) => {

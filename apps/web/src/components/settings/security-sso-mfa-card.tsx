@@ -8,7 +8,7 @@ import { useToast } from '@/context/toast-context';
 import { apiRequest } from '@/lib/api-client';
 
 export function SecuritySsoMfaCard() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { addToast } = useToast();
   const isAdmin = user?.role === Role.ADMIN || user?.role === Role.MSSP_ADMIN;
 
@@ -84,6 +84,7 @@ export function SecuritySsoMfaCard() {
       setEnrolSecret(null);
       setEnrolUrl(null);
       setTotpCode('');
+      await refreshUser().catch(() => {});
       addToast('TOTP MFA enabled. Save your recovery codes.', 'success');
     } catch (err: any) {
       addToast(err?.message || 'MFA verification failed', 'error');

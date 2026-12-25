@@ -19,9 +19,10 @@ This document explains how to deploy OMNiGRC in **Standalone Consent Management 
 - Dashboard (`Consent Health` widget), Audit Log (`ADMIN`), and Settings.
 
 **Explicitly NOT Included in Standalone Consent Mode:**
+- **Exclusive `consent-only` Compose profile:** Running `docker compose -f docker-compose.self-hosted.yml --profile consent-only up -d` starts **only** `postgres`, `redis`, `migrate`, `api-consent`, `web-consent`, and `nginx-consent`. Full-profile services (`api`, `web`, `nginx`, `clamav`) belong exclusively to `--profile full` and do **not** start under `--profile consent-only`.
 - **No AI features** (`AI_ENABLED=false`, no Gemini or Anthropic calls, no AI mapping, no GRC Intelligence chat).
 - **No Compliance Frameworks** (ISO 27001, SOC 2, GDPR, DPDP, ISO 42001, NIST 800-53, NIST AI RMF endpoints return `403 Forbidden`).
-- **No GRC Core / TPRM / Evidence Vault / Vulnerability / Policy / Audit / Reporting modules** (hidden in the sidebar and blocked with `403` when not in the license; `clamav` malware scanner is disabled via `ENABLE_MALWARE_SCANNER=false`).
+- **No GRC Core / TPRM / Evidence Vault / Vulnerability / Policy / Audit / Reporting modules** (hidden in the sidebar and blocked with `403` when not in the license; `clamav` malware scanner is absent and disabled via `ENABLE_MALWARE_SCANNER=false`).
 
 ---
 

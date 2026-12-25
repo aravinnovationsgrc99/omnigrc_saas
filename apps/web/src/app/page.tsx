@@ -149,6 +149,14 @@ export default function MainPage() {
     }
   }, [organization, hasCapability]);
 
+  const mustEnrolMfa = Boolean((user as any)?.mfaEnrolmentRequired);
+
+  useEffect(() => {
+    if (user && mustEnrolMfa && view !== 'settings') {
+      setView('settings');
+    }
+  }, [user, mustEnrolMfa, view]);
+
   if (loading) {
     return (
       <div className="omni-root" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -185,6 +193,15 @@ export default function MainPage() {
           onToggleCollapse={toggleSidebarCollapsed}
         />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
+          {mustEnrolMfa && (
+            <div
+              data-testid="mfa-enrolment-required-banner"
+              className="bg-rose-600 text-white font-bold px-4 py-2 text-xs flex items-center justify-center gap-2 shadow-md shrink-0 border-b border-rose-700"
+            >
+              <ShieldAlert size={14} className="shrink-0" />
+              <span>MFA Enrolment Required — Limited-scope session active. Enrol TOTP MFA in Settings &gt; Security to unlock all modules.</span>
+            </div>
+          )}
           {isReadOnly && (
             <div className="bg-amber-500/90 text-slate-950 font-bold px-4 py-2 text-xs flex items-center justify-center gap-2 shadow-md shrink-0 border-b border-amber-600">
               <Lock size={14} className="shrink-0" />
