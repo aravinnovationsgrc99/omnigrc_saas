@@ -65,6 +65,7 @@ async function main() {
     });
 
     // I2: Where Is Data? (Subject Inventory Map)
+    await adminPage.click('[data-testid="consent-group-ledger"]');
     await adminPage.click('[data-testid="consent-tab-records"]');
     await adminPage.locator('button:has-text("Where Is Data?")').first().click();
     await adminPage.waitForSelector('[data-testid="subject-data-map-panel"]', { timeout: 15000 });

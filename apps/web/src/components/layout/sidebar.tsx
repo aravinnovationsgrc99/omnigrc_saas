@@ -64,10 +64,15 @@ export const NAV_SECTIONS: NavSection[] = [
       { key: 'audits', label: 'Audit Management', icon: ClipboardList, capabilityCode: 'BUSINESS_AUDITS', enabled: true },
       { key: 'vendors', label: 'Vendor Risk', icon: Building2, capabilityCode: 'VENDOR_RISK', enabled: true },
       { key: 'evidence', label: 'Evidence Vault', icon: FileArchive, capabilityCode: 'EVIDENCE_VAULT', enabled: true },
-      { key: 'consent', label: 'Consent', icon: UserCheck, capabilityCode: 'CONSENT_MANAGEMENT', hideUnlessLicensed: true, enabled: true },
-      { key: 'data-inventory', label: 'Data Inventory', icon: Database, capabilityCode: 'DATA_GOVERNANCE', hideUnlessLicensed: true, enabled: true },
-      { key: 'access-governance', label: 'Access', icon: KeyRound, capabilityCode: 'ACCESS_GOVERNANCE', hideUnlessLicensed: true, enabled: true },
       { key: 'board', label: 'Compliance Board', icon: KanbanSquare, capabilityCode: 'GRC_CORE_TASKS', enabled: true },
+    ],
+  },
+  {
+    label: 'Privacy & Consent',
+    items: [
+      { key: 'data-inventory', label: 'Data Inventory', icon: Database, capabilityCode: 'DATA_GOVERNANCE', hideUnlessLicensed: true, enabled: true },
+      { key: 'consent', label: 'Consent', icon: UserCheck, capabilityCode: 'CONSENT_MANAGEMENT', hideUnlessLicensed: true, enabled: true },
+      { key: 'access-governance', label: 'Access', icon: KeyRound, capabilityCode: 'ACCESS_GOVERNANCE', hideUnlessLicensed: true, enabled: true },
     ],
   },
   {

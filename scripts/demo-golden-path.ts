@@ -38,6 +38,25 @@ async function clickTopbarBack(page: Page): Promise<void> {
   await page.waitForTimeout(400);
 }
 
+const CONSENT_TAB_GROUP: Record<string, string> = {
+  purposes: 'purposes-notices',
+  notices: 'purposes-notices',
+  records: 'ledger',
+  standalone: 'ledger',
+  settings: 'setup',
+  integrations: 'setup',
+  deliveries: 'setup',
+};
+
+async function openConsentTab(page: Page, tab: string): Promise<void> {
+  const group = CONSENT_TAB_GROUP[tab];
+  if (group) {
+    await page.click(`[data-testid="consent-group-${group}"]`);
+  }
+  await page.waitForSelector(`[data-testid="consent-tab-${tab}"]`, { timeout: 15000 });
+  await page.click(`[data-testid="consent-tab-${tab}"]`);
+}
+
 async function main() {
   fs.mkdirSync(SCREEN_DIR, { recursive: true });
 
@@ -461,7 +480,7 @@ async function main() {
     await runStep('15. CMP API Keys & Integration Setup (UI)', '15-cmp-keys-integration.png', async () => {
       await navTo(page, 'Consent');
       await page.waitForSelector('text=Consent Management');
-      await page.click('[data-testid="consent-tab-settings"]');
+      await openConsentTab(page, 'settings');
       await page.waitForSelector('button:has-text("New API Key")');
 
       // Create PUBLISHABLE key via UI
@@ -489,7 +508,7 @@ async function main() {
       cmpSecretKey = skJson.plaintextKey;
 
       // Register Webhook integration via UI pointing to local mock hospital port
-      await page.click('[data-testid="consent-tab-integrations"]');
+      await openConsentTab(page, 'integrations');
       await page.click('button:has-text("New Integration")');
       const intModal = page.locator('form:has-text("Register Consent Integration")');
       await intModal.locator('input').first().fill('Golden Hospital Receiver');
@@ -566,7 +585,7 @@ async function main() {
       await portalPage.close();
 
       // Back to Deliveries tab -> click Dispatch Pending -> confirm ACKNOWLEDGED
-      await page.click('[data-testid="consent-tab-deliveries"]');
+      await openConsentTab(page, 'deliveries');
       await page.click('button:has-text("Dispatch Pending")');
       await page.waitForTimeout(1200);
       await page.click('button:has-text("Dispatch Pending")').catch(() => {});
@@ -688,8 +707,7 @@ async function main() {
     const noApiSubjRef = `GOLDEN-NOAPI-${Date.now()}`;
     await runStep('20. CMP No-API Subject Import & Link QR (UI)', '20-cmp-noapi-import-qr.png', async () => {
       await navTo(page, 'Consent');
-      await page.waitForSelector('[data-testid="consent-tab-standalone"]', { timeout: 15000 });
-      await page.click('[data-testid="consent-tab-standalone"]');
+      await openConsentTab(page, 'standalone');
       await page.fill('textarea[placeholder*="SUBJ-1001"]', `externalRef,language,isMinor,guardianRef\n${noApiSubjRef},en,false,`);
       await page.click('button:has-text("Dry-Run Preview")');
       await page.waitForSelector('[data-testid="subject-import-preview"]', { timeout: 10000 });
@@ -718,7 +736,7 @@ async function main() {
 
     // 22. CMP No-API: Manual Action Queue -> Mark Applied (UI)
     await runStep('22. CMP No-API Manual Action Mark Applied (UI)', '22-cmp-noapi-manual-ack.png', async () => {
-      await page.click('[data-testid="consent-tab-deliveries"]');
+      await openConsentTab(page, 'deliveries');
       await page.click('button:has-text("My Actions")');
       await page.waitForSelector(`tr:has-text("${noApiSubjRef}")`, { timeout: 10000 });
       await page.locator('tr', { hasText: noApiSubjRef }).first().locator('button:has-text("Act")').click();
@@ -750,7 +768,7 @@ async function main() {
     const materialNoticeTitle = `Golden Material Notice ${Date.now()}`;
     await runStep('24. CMP Notice Approval via UI Buttons (Request -> Approve -> Publish)', '24-cmp-notice-approval.png', async () => {
       await navTo(page, 'Consent');
-      await page.click('[data-testid="consent-tab-settings"]');
+      await openConsentTab(page, 'settings');
       const approvalCheckbox = page.locator('label:has-text("Require Approval Center review") input[type="checkbox"]');
       if (!(await approvalCheckbox.isChecked())) {
         await approvalCheckbox.check();
@@ -758,7 +776,7 @@ async function main() {
       await page.click('button:has-text("Save Consent Settings")');
       await page.waitForSelector('text=Consent settings', { timeout: 10000 }).catch(() => {});
 
-      await page.click('[data-testid="consent-tab-notices"]');
+      await openConsentTab(page, 'notices');
       await page.click('button:has-text("New Notice")');
       const nModal = page.locator('form:has-text("New Consent Notice")');
       await nModal.locator('input').first().fill(materialNoticeTitle);
@@ -778,7 +796,7 @@ async function main() {
         await reqPage.click('button[type="submit"]');
         await reqPage.waitForSelector('button.omni-navitem:has-text("Consent")', { timeout: 15000 });
         await navTo(reqPage, 'Consent');
-        await reqPage.click('[data-testid="consent-tab-notices"]');
+        await openConsentTab(reqPage, 'notices');
         const reqRow = reqPage.locator(`tr:has-text("${materialNoticeTitle}")`).first();
         await reqRow.locator('button:has-text("Request Approval")').click();
         await reqRow.locator('text=PENDING').waitFor({ timeout: 10000 });
@@ -789,7 +807,7 @@ async function main() {
       // Priya Nair (ADMIN) reloads Notices, clicks Approve, then clicks Publish
       await page.reload({ waitUntil: 'networkidle' });
       await navTo(page, 'Consent');
-      await page.click('[data-testid="consent-tab-notices"]');
+      await openConsentTab(page, 'notices');
       const adminRow = page.locator(`tr:has-text("${materialNoticeTitle}")`).first();
       await adminRow.locator('button:has-text("Approve")').waitFor({ timeout: 10000 });
       await adminRow.locator('button:has-text("Approve")').click();

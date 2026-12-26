@@ -72,8 +72,9 @@ export function DataInventoryView({
   initialFilter,
   initialPurposeCode,
   initialSubjectRef,
+  onNavigateToView,
 }: DataInventoryViewProps) {
-  const { user } = useAuth();
+  const { user, hasCapability } = useAuth();
   const { addToast } = useToast();
   const isReadOnly = user?.role === Role.EXTERNAL_AUDITOR;
 
@@ -637,34 +638,151 @@ export function DataInventoryView({
         </span>
       </div>
 
-      {/* Sub-navigation tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
-        {[
-          { key: 'elements', label: `Data Elements (${elements.length})` },
-          { key: 'schedules', label: `Retention Schedules (${schedules.length})` },
-          { key: 'reviews', label: `Retention Reviews (${reviews.filter((r) => r.status !== 'COMPLETED').length} open)` },
-          { key: 'reuse', label: `Purpose Reuse Requests (${reuseRequests.filter((r) => r.outcome === 'PENDING').length} pending)` },
-          { key: 'findings', label: `Findings Queue (${findingsSummary?.pending ?? 0} pending)` },
-          { key: 'systems', label: `Systems (${registeredSystems.length})` },
-          { key: 'subject-map', label: 'Where Is Data? (Subject Map)' },
-          { key: 'dpia', label: 'DPIA Input Pack' },
-          { key: 'sdf', label: 'SDF Checklist' },
-        ].map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            data-testid={`data-inv-tab-${t.key}`}
-            onClick={() => setTab(t.key as any)}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-              tab === t.key
-                ? 'bg-teal-600 text-white'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* Privacy Overview Cards — 4-step story at a glance */}
+      {(() => {
+        const openReviewsCount = reviews.filter((r) => r.status !== 'COMPLETED').length;
+        const pendingReuseCount = reuseRequests.filter((r) => r.outcome === 'PENDING').length;
+        const pendingSuggestionsCount = findingsSummary?.pending ?? 0;
+        const totalActionItems = openReviewsCount + pendingReuseCount + pendingSuggestionsCount;
+
+        const groups = [
+          {
+            key: 'inventory',
+            label: `1. Inventory (${elements.length})`,
+            defaultTab: 'elements',
+            subTabs: [
+              { key: 'elements', label: `Data Catalog (${elements.length})` },
+              { key: 'systems', label: `Systems (${registeredSystems.length})` },
+            ],
+          },
+          {
+            key: 'subject-map',
+            label: '2. Where Is Data?',
+            defaultTab: 'subject-map',
+            subTabs: [{ key: 'subject-map', label: 'Where Is Data?' }],
+          },
+          {
+            key: 'reviews',
+            label: `3. Reviews & Approvals (${totalActionItems})`,
+            defaultTab: 'reviews',
+            subTabs: [
+              { key: 'reviews', label: `Retention Reviews (${openReviewsCount} open)` },
+              { key: 'schedules', label: `Retention Schedules (${schedules.length})` },
+              { key: 'reuse', label: `Purpose Reuse (${pendingReuseCount} pending)` },
+              { key: 'findings', label: `Review Suggestions (${pendingSuggestionsCount} pending)` },
+            ],
+          },
+          {
+            key: 'packs',
+            label: '4. Compliance Packs',
+            defaultTab: 'dpia',
+            subTabs: [
+              { key: 'dpia', label: 'DPIA Input Pack' },
+              { key: 'sdf', label: 'Significant Data Fiduciary Checklist' },
+            ],
+          },
+        ];
+
+        const activeGroup = groups.find((g) => g.subTabs.some((s) => s.key === tab)) || groups[0];
+
+        return (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setTab('elements')}
+                className="text-left p-3 rounded-xl bg-white border border-slate-200 hover:border-teal-400 transition"
+              >
+                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Data Catalog</div>
+                <div className="text-xl font-bold text-slate-900 mt-0.5">{elements.length}</div>
+                <div className="text-[11px] text-teal-700 mt-0.5">{registeredSystems.length} systems linked →</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('reviews')}
+                className="text-left p-3 rounded-xl bg-white border border-slate-200 hover:border-teal-400 transition"
+              >
+                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Retention Reviews</div>
+                <div className="text-xl font-bold text-slate-900 mt-0.5">{openReviewsCount}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">{schedules.length} schedules configured</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('reuse')}
+                className="text-left p-3 rounded-xl bg-white border border-slate-200 hover:border-teal-400 transition"
+              >
+                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Purpose Reuse</div>
+                <div className="text-xl font-bold text-slate-900 mt-0.5">{pendingReuseCount}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Pending approval</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('findings')}
+                className="text-left p-3 rounded-xl bg-white border border-slate-200 hover:border-teal-400 transition"
+              >
+                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Review Suggestions</div>
+                <div className="text-xl font-bold text-slate-900 mt-0.5">{pendingSuggestionsCount}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Awaiting human review</div>
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
+                <div className="flex flex-wrap items-center gap-1">
+                  {groups.map((g) => {
+                    const active = activeGroup.key === g.key;
+                    const testId = g.subTabs.length === 1 ? `data-inv-tab-${g.subTabs[0].key}` : `data-inv-group-${g.key}`;
+                    return (
+                      <button
+                        key={g.key}
+                        type="button"
+                        data-testid={testId}
+                        onClick={() => setTab(g.defaultTab as any)}
+                        className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition ${
+                          active
+                            ? 'border-teal-700 text-teal-800 bg-teal-50/40'
+                            : 'border-transparent text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {onNavigateToView && hasCapability('CONSENT_MANAGEMENT') && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateToView('consent', { tab: 'purposes' })}
+                    className="mb-1 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold hover:bg-teal-100/70 transition"
+                  >
+                    Open Consent →
+                  </button>
+                )}
+              </div>
+
+              {activeGroup.subTabs.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {activeGroup.subTabs.map((s) => (
+                    <button
+                      key={s.key}
+                      type="button"
+                      data-testid={`data-inv-tab-${s.key}`}
+                      onClick={() => setTab(s.key as any)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                        tab === s.key
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ELEMENTS TAB */}
       {tab === 'elements' && (

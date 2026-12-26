@@ -49,6 +49,7 @@ import {
   PaginatedPolicyControlAssociationsDto,
   ControlDto,
   isEffectivelyApproved,
+  formatOwnerDisplay,
 } from '@omnigrc/shared';
 import { useToast } from '@/context/toast-context';
 import { PolicyEditor } from './policy-editor';
@@ -1312,7 +1313,7 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
                     <strong>Category:</strong> {p.category}
                   </div>
                   <div>
-                    <strong>Owner:</strong> {p.ownerId}
+                    <strong>Owner:</strong> {formatOwnerDisplay({ ownerId: p.ownerId, ownerName: p.ownerName })}
                   </div>
                   {p.publishedVersion && (
                     <div>
@@ -2786,7 +2787,7 @@ export function PolicyListView({ initialStatus, initialFilter, initialTab }: Pol
                   </div>
                   <div>
                     <span className="text-slate-400 block text-[10px] font-semibold uppercase">Owner</span>
-                    <strong className="text-slate-800 text-xs mt-0.5 block">{selectedPolicy.ownerId}</strong>
+                    <strong className="text-slate-800 text-xs mt-0.5 block">{formatOwnerDisplay({ ownerId: selectedPolicy.ownerId, ownerName: selectedPolicy.ownerName })}</strong>
                   </div>
                   <div>
                     <span className="text-slate-400 block text-[10px] font-semibold uppercase">Status</span>

@@ -110,6 +110,7 @@ async function main() {
     // Switch to Retention Reviews while Analyst, run sweep, and attach scanned proof
     await analystPage.click('[data-testid="close-drawer-btn"]');
     await analystPage.waitForTimeout(300);
+    await analystPage.click('[data-testid="data-inv-group-reviews"]');
     await analystPage.click('[data-testid="data-inv-tab-reviews"]');
     await analystPage.click('[data-testid="run-retention-sweep-btn"]');
     await analystPage.waitForSelector('tr:has-text("HLTH_Patient_Biometric_CheckIn_Template")', {
@@ -132,6 +133,7 @@ async function main() {
     await analystCtx.close();
 
     // Admin approves Reuse Request + Retention Review (confirming Approval Engine & SoD across distinct users)
+    await adminPage.click('[data-testid="data-inv-group-reviews"]');
     await adminPage.click('[data-testid="data-inv-tab-reuse"]');
     const reuseRow = adminPage
       .locator('tr:has-text("HLTH_Diagnostic_Lab_Result_Schema"):has-text("PENDING")')
@@ -142,6 +144,7 @@ async function main() {
       { timeout: 15000 },
     );
 
+    await adminPage.click('[data-testid="data-inv-group-inventory"]');
     await adminPage.click('[data-testid="data-inv-tab-elements"]');
     await adminPage.click('tr:has-text("HLTH_Diagnostic_Lab_Result_Schema")');
     await adminPage.waitForSelector('[data-testid="data-element-drawer"]', { timeout: 10000 });
@@ -155,6 +158,7 @@ async function main() {
     });
 
     await adminPage.click('[data-testid="close-drawer-btn"]');
+    await adminPage.click('[data-testid="data-inv-group-reviews"]');
     await adminPage.click('[data-testid="data-inv-tab-reviews"]');
     const adminRevRow = adminPage
       .locator('tr:has-text("HLTH_Patient_Biometric_CheckIn_Template")')

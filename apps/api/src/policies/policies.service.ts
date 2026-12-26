@@ -38,6 +38,7 @@ import {
   NotificationType,
   PolicyShareDto,
   PolicySharePermission,
+  formatOwnerDisplay,
 } from '@omnigrc/shared';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -242,8 +243,13 @@ export class PoliciesService {
       this.prisma.policy.count({ where }),
     ]);
 
+    const ownerNames = await this.resolveOwnerNameMap(
+      authCtx.organizationId,
+      items.map((p) => p.ownerId),
+    );
+
     return {
-      items: items.map((p) => this.mapToDto(p)),
+      items: items.map((p) => this.mapToDto(p, ownerNames.get(p.ownerId) || null)),
       total,
       page,
       limit,
@@ -267,7 +273,8 @@ export class PoliciesService {
 
     await this.verifyPolicyAccess(authCtx, policy, 'VIEW');
 
-    return this.mapToDto(policy);
+    const ownerNames = await this.resolveOwnerNameMap(authCtx.organizationId, [policy.ownerId]);
+    return this.mapToDto(policy, ownerNames.get(policy.ownerId) || null);
   }
 
   async create(authCtx: ResourceAuthContext, dto: CreatePolicyDto): Promise<PolicyDto> {
@@ -359,7 +366,8 @@ export class PoliciesService {
       });
     }
 
-    return this.mapToDto(policy);
+    const ownerNames = await this.resolveOwnerNameMap(authCtx.organizationId, [policy.ownerId]);
+    return this.mapToDto(policy, ownerNames.get(policy.ownerId) || null);
   }
 
   async updateMetadata(authCtx: ResourceAuthContext, id: string, dto: UpdatePolicyDto): Promise<PolicyDto> {
@@ -2303,6 +2311,12 @@ ${content.slice(0, 12000)}`;
     }
 
     // Build document control metadata table
+    const docxOwnerNames = await this.resolveOwnerNameMap(policy.organizationId, [policy.ownerId]);
+    const docxOwnerDisplay = formatOwnerDisplay({
+      ownerId: policy.ownerId,
+      ownerName: docxOwnerNames.get(policy.ownerId) || null,
+      fallback: 'CISO',
+    });
     const docControlTable = new DocxTable({
       width: { size: 100, type: DocxWidthType.PERCENTAGE },
       rows: [
@@ -2348,7 +2362,7 @@ ${content.slice(0, 12000)}`;
               children: [new DocxParagraph({ children: [new DocxTextRun({ text: 'Document Owner', bold: true })] })],
             }),
             new DocxTableCell({
-              children: [new DocxParagraph({ text: policy.ownerId || 'CISO' })],
+              children: [new DocxParagraph({ text: docxOwnerDisplay })],
             }),
             new DocxTableCell({
               children: [new DocxParagraph({ children: [new DocxTextRun({ text: 'Responsible Dept', bold: true })] })],
@@ -2845,7 +2859,30 @@ ${content.slice(0, 12000)}`;
     return new Date(date).toISOString();
   }
 
-  private mapToDto(policy: any): PolicyDto {
+  private async resolveOwnerNameMap(
+    organizationId: string,
+    ownerIds: Array<string | null | undefined>,
+  ): Promise<Map<string, string>> {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const uniqueUuids = Array.from(
+      new Set(ownerIds.filter((id): id is string => Boolean(id && uuidRegex.test(id)))),
+    );
+    const map = new Map<string, string>();
+    if (uniqueUuids.length === 0 || !this.prisma?.user?.findMany) {
+      return map;
+    }
+    const users = await this.prisma.user.findMany({
+      where: { organizationId, id: { in: uniqueUuids } },
+      select: { id: true, name: true, email: true },
+    });
+    for (const u of users) {
+      const label = (u.name && u.name.trim()) || u.email;
+      if (label) map.set(u.id, label);
+    }
+    return map;
+  }
+
+  private mapToDto(policy: any, ownerName?: string | null): PolicyDto {
     const store = this.loadMetadataStore();
     const ext = store.extensions[policy.id] || {};
 
@@ -2861,6 +2898,7 @@ ${content.slice(0, 12000)}`;
       policyType: ext.policyType || policy.policyType || 'INTERNAL',
       status: policy.status as PolicyStatus,
       ownerId: policy.ownerId,
+      ownerName: ownerName ?? formatOwnerDisplay({ ownerId: policy.ownerId }),
       businessUnit: policy.businessUnit,
       publishedVersionId: policy.publishedVersionId,
       publishedVersion: policy.publishedVersion

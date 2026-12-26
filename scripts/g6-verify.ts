@@ -27,6 +27,21 @@ async function login(page: any, email: string) {
   await page.waitForSelector('button.omni-navitem:has-text("Consent")', { timeout: 20000 });
 }
 
+const G6_TAB_GROUP: Record<string, string> = {
+  purposes: 'purposes-notices',
+  notices: 'purposes-notices',
+  records: 'ledger',
+  standalone: 'ledger',
+  settings: 'setup',
+  integrations: 'setup',
+  deliveries: 'setup',
+};
+async function openConsentTab(p: any, tab: string) {
+  const g = G6_TAB_GROUP[tab];
+  if (g) await p.click(`[data-testid="consent-group-${g}"]`);
+  await p.click(`[data-testid="consent-tab-${tab}"]`);
+}
+
 async function main() {
   const results: Array<{ check: string; status: 'PASS' | 'FAIL'; detail: string }> = [];
   const browser = await chromium.launch({ headless: true });
@@ -40,7 +55,7 @@ async function main() {
     try {
       await login(page1, ADMIN_EMAIL);
       await page1.click('button.omni-navitem:has-text("Consent")');
-      await page1.click('[data-testid="consent-tab-settings"]');
+      await openConsentTab(page1, 'settings');
       await page1.waitForSelector('[data-testid="dsr-response-templates-editor"]', { timeout: 15000 });
 
       const initialAccessTpl = await page1.locator('[data-testid="dsr-response-template-ACCESS"]').inputValue();
@@ -56,7 +71,7 @@ async function main() {
 
       await page1.reload({ waitUntil: 'networkidle' });
       await page1.click('button.omni-navitem:has-text("Consent")');
-      await page1.click('[data-testid="consent-tab-settings"]');
+      await openConsentTab(page1, 'settings');
       const reloadedTpl = await page1.locator('[data-testid="dsr-response-template-NOMINATION"]').inputValue();
       if (reloadedTpl !== customTpl) {
         throw new Error(`DSR template did not persist across reload (expected "${customTpl}", got "${reloadedTpl}")`);
@@ -109,7 +124,7 @@ async function main() {
         await page1.click('button:has-text("Save Consent Settings")');
         await page1.waitForTimeout(600);
       }
-      await page1.click('[data-testid="consent-tab-notices"]');
+      await openConsentTab(page1, 'notices');
       await page1.click('button:has-text("New Notice")');
       const nModal = page1.locator('form:has-text("New Consent Notice")');
       await nModal.locator('input').first().fill(noticeTitle);
@@ -123,7 +138,7 @@ async function main() {
       try {
         await login(pageAnalyst, ANALYST_EMAIL);
         await pageAnalyst.click('button.omni-navitem:has-text("Consent")');
-        await pageAnalyst.click('[data-testid="consent-tab-notices"]');
+        await openConsentTab(pageAnalyst, 'notices');
         const aRow = pageAnalyst.locator(`tr:has-text("${noticeTitle}")`).first();
         await aRow.locator('button:has-text("Request Approval")').click();
         await aRow.locator('text=PENDING').waitFor({ timeout: 10000 });
@@ -133,7 +148,7 @@ async function main() {
 
       await page1.reload({ waitUntil: 'networkidle' });
       await page1.click('button.omni-navitem:has-text("Consent")');
-      await page1.click('[data-testid="consent-tab-notices"]');
+      await openConsentTab(page1, 'notices');
       const adminRow = page1.locator(`tr:has-text("${noticeTitle}")`).first();
       await adminRow.locator('button:has-text("Approve")').click();
       await adminRow.locator('text=APPROVED').waitFor({ timeout: 10000 });
@@ -146,7 +161,7 @@ async function main() {
       });
 
       // 4. SDK data-auto-init="true" with live onChange on Accept
-      await page1.click('[data-testid="consent-tab-settings"]');
+      await openConsentTab(page1, 'settings');
       await page1.click('button:has-text("New API Key")');
       const kModal = page1.locator('form:has-text("Create Consent API Key")');
       await kModal.locator('input').first().fill(`G6 SDK Host ${Date.now()}`);

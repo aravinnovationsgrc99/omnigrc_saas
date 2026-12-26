@@ -51,6 +51,7 @@ async function main() {
     });
 
     await adminPage.click('button.omni-navitem:has-text("Data Inventory")');
+    await adminPage.click('[data-testid="data-inv-group-reviews"]');
     await adminPage.click('[data-testid="data-inv-tab-findings"]');
     await adminPage.waitForSelector(`text=J8 stale dataset ${extId}`, { timeout: 15000 });
     const row = adminPage.locator('[data-testid="findings-review-queue"] div:has-text("J8 stale dataset")').first();

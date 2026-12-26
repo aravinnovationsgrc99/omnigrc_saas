@@ -149,7 +149,7 @@ function statusVariant(status: string): StatusBadgeVariant {
 }
 
 export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }: ConsentViewProps = {}) {
-  const { user, capabilities, organization } = useAuth();
+  const { user, capabilities, organization, hasCapability } = useAuth();
   const { showToast } = useToast();
   const [consentLicenseState, setConsentLicenseState] = useState<{
     state: 'ACTIVE' | 'IN_GRACE' | 'GRACE_EXPIRED' | 'UNLICENSED';
@@ -1278,47 +1278,169 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto">
-        {(
-          [
-            { key: 'purposes', label: `Purposes (${purposes.length})`, icon: ShieldCheck },
-            { key: 'notices', label: `Notices (${notices.length})`, icon: FileText },
-            { key: 'records', label: `Records (${subjects.length})`, icon: History },
-            { key: 'standalone', label: 'Standalone Ops', icon: Upload },
-            { key: 'integrations', label: `Integrations (${integrations.length})`, icon: Webhook },
-            {
-              key: 'deliveries',
-              label: `Deliveries (${(deliveryCounts?.pending ?? 0) + (deliveryCounts?.pendingAction ?? 0) + (deliveryCounts?.delivered ?? 0) + (deliveryCounts?.acknowledged ?? 0) + (deliveryCounts?.failed ?? 0)})`,
-              icon: Activity,
-            },
-            ...(user?.role !== Role.EXTERNAL_AUDITOR
-              ? [{ key: 'exports' as const, label: 'Exports', icon: Download }]
-              : []),
-            { key: 'dsr', label: `DSR (${dsrList.length})`, icon: ShieldAlert },
-            { key: 'settings', label: 'Settings', icon: Settings },
-          ] as const
-        ).map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.key;
-          return (
+      {/* Plain-English Guided Story Strip */}
+      <div className="px-4 py-2.5 rounded-xl bg-teal-50/70 border border-teal-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-950">
+        <div className="flex flex-wrap items-center gap-1.5 font-medium">
+          <span className="font-bold text-teal-800">Flow:</span>
+          <button type="button" onClick={() => setTab('purposes')} className="hover:underline">1. Purposes &amp; Notices</button>
+          <span className="text-teal-500">→</span>
+          <button type="button" onClick={() => setTab('records')} className="hover:underline">2. Consent Ledger</button>
+          <span className="text-teal-500">→</span>
+          <button type="button" onClick={() => setTab('dsr')} className="hover:underline">3. Requests (DSR)</button>
+          {user?.role !== Role.EXTERNAL_AUDITOR && (
+            <>
+              <span className="text-teal-500">→</span>
+              <button type="button" onClick={() => setTab('exports')} className="hover:underline">4. Reports</button>
+            </>
+          )}
+        </div>
+        {onNavigateToView && hasCapability('DATA_GOVERNANCE') && (
+          <div className="flex items-center gap-2">
             <button
-              key={t.key}
               type="button"
-              data-testid={`consent-tab-${t.key}`}
-              onClick={() => setTab(t.key)}
-              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors ${
-                active
-                  ? 'border-teal-700 text-teal-800 bg-teal-50/40'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={() => onNavigateToView('data-inventory', { tab: 'subject-map' })}
+              className="px-2.5 py-1 rounded-lg bg-white border border-teal-200 text-teal-800 font-semibold hover:bg-teal-100/60 transition"
             >
-              <Icon size={14} />
-              {t.label}
+              Where Is Data? →
             </button>
-          );
-        })}
+          </div>
+        )}
       </div>
+
+      {/* Grouped Top-Level Tabs (5 plain-English stages instead of 9 flat tabs) */}
+      {(() => {
+        const totalDeliveries =
+          (deliveryCounts?.pending ?? 0) +
+          (deliveryCounts?.pendingAction ?? 0) +
+          (deliveryCounts?.delivered ?? 0) +
+          (deliveryCounts?.acknowledged ?? 0) +
+          (deliveryCounts?.failed ?? 0);
+        const canSeeExports = user?.role !== Role.EXTERNAL_AUDITOR;
+        const canSeeSetup = user?.role !== Role.EXTERNAL_AUDITOR;
+
+        const groups: Array<{
+          key: string;
+          label: string;
+          icon: any;
+          defaultTab: ConsentTab;
+          subTabs: Array<{ key: ConsentTab; label: string }>;
+          subtle?: boolean;
+        }> = [
+          {
+            key: 'purposes-notices',
+            label: `Purposes & Notices (${purposes.length + notices.length})`,
+            icon: ShieldCheck,
+            defaultTab: 'purposes',
+            subTabs: [
+              { key: 'purposes', label: `Purposes (${purposes.length})` },
+              { key: 'notices', label: `Notices (${notices.length})` },
+            ],
+          },
+          {
+            key: 'ledger',
+            label: `Consent Ledger (${subjects.length})`,
+            icon: History,
+            defaultTab: 'records',
+            subTabs: [
+              { key: 'records', label: `Subject Ledger (${subjects.length})` },
+              { key: 'standalone', label: 'Offline / Walk-In' },
+            ],
+          },
+          {
+            key: 'dsr',
+            label: `Requests (DSR) (${dsrList.length})`,
+            icon: ShieldAlert,
+            defaultTab: 'dsr',
+            subTabs: [{ key: 'dsr', label: `DSR Queue (${dsrList.length})` }],
+          },
+          ...(canSeeExports
+            ? [
+                {
+                  key: 'exports',
+                  label: 'Reports & Exports',
+                  icon: Download,
+                  defaultTab: 'exports' as ConsentTab,
+                  subTabs: [{ key: 'exports' as ConsentTab, label: 'Reports & Exports' }],
+                },
+              ]
+            : []),
+          ...(canSeeSetup
+            ? [
+                {
+                  key: 'setup',
+                  label: 'Setup & API',
+                  icon: Settings,
+                  defaultTab: 'settings' as ConsentTab,
+                  subtle: true,
+                  subTabs: [
+                    { key: 'settings' as ConsentTab, label: 'API Keys & Templates' },
+                    { key: 'integrations' as ConsentTab, label: `Integrations (${integrations.length})` },
+                    { key: 'deliveries' as ConsentTab, label: `Outbound Sync Status (${totalDeliveries})` },
+                  ],
+                },
+              ]
+            : []),
+        ];
+
+        const activeGroup = groups.find((g) => g.subTabs.some((s) => s.key === tab)) || groups[0];
+
+        return (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-200">
+              <div className="flex flex-wrap items-center gap-1">
+                {groups.map((g) => {
+                  const Icon = g.icon;
+                  const active = activeGroup.key === g.key;
+                  const singleTestId = g.subTabs.length === 1 ? `consent-tab-${g.subTabs[0].key}` : `consent-group-${g.key}`;
+                  return (
+                    <button
+                      key={g.key}
+                      type="button"
+                      data-testid={singleTestId}
+                      onClick={() => setTab(g.defaultTab)}
+                      className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors ${
+                        active
+                          ? 'border-teal-700 text-teal-800 bg-teal-50/40'
+                          : g.subtle
+                          ? 'border-transparent text-slate-500 hover:text-slate-800'
+                          : 'border-transparent text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon size={14} />
+                      {g.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {activeGroup.subTabs.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {activeGroup.key === 'setup' && (
+                  <span className="text-[11px] font-medium text-slate-500 mr-1">
+                    For IT / Administrators:
+                  </span>
+                )}
+                {activeGroup.subTabs.map((s) => (
+                  <button
+                    key={s.key}
+                    type="button"
+                    data-testid={`consent-tab-${s.key}`}
+                    onClick={() => setTab(s.key)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                      tab === s.key
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {error && <InlineErrorState message={error} onRetry={() => loadAll(subjectSearch)} />}
       {loading && <SkeletonTable rows={5} cols={5} />}
@@ -3520,7 +3642,7 @@ export function ConsentView({ initialTab, initialSubjectRef, onNavigateToView }:
                   <Download size={12} /> Timeline CSV
                 </button>
               </div>
-              {onNavigateToView && (
+              {onNavigateToView && hasCapability('DATA_GOVERNANCE') && (
                 <button
                   type="button"
                   onClick={() => {

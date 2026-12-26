@@ -1971,6 +1971,7 @@ export interface PolicyDto {
   policyType?: PolicyClassificationType | string;
   status: PolicyStatus;
   ownerId: string;
+  ownerName?: string | null;
   businessUnit?: string | null;
   departmentId?: string | null;
   targetFrameworks?: string[];
